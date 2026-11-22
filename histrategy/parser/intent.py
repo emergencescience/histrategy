@@ -11,6 +11,7 @@ Keyword-based fallback when no LLM is available.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from typing import TYPE_CHECKING
 
@@ -18,6 +19,111 @@ if TYPE_CHECKING:
     from histrategy_engine.world import Command
 
     from histrategy.llm.adapter import LLMAdapter
+
+_log = logging.getLogger("histrategy.parser")
+
+# ── Territory param normalisation ───────────────────────────────────────────
+# The LLM occasionally emits a single field holding several places, e.g.
+# ``{'target_territory': 'hefei', 'source_territory': 'chaisang, danyang'}``.
+# The engine expects one id per field; a comma string resolves to nothing, so
+# the command is dropped (or, worse, executes with no source and raises no
+# error). Collapse to one canonical id and LOG when it happens — silent
+# multi-value collapse is how this survived unnoticed.
+_TERRITORY_PARAM_KEYS = (
+    "territory",
+    "target_territory",
+    "source_territory",
+    "destination",
+    "from_territory",
+    "to_territory",
+)
+_TERRITORY_SPLIT_RE = re.compile(r"[,，、;；/／|]+")
+
+# Attack verbs, longest first so rfind() lands on the real verb.
+_ATTACK_KEYWORDS = (
+    "攻击", "进攻", "攻打", "讨伐", "出兵", "取", "夺取", "夺", "袭取", "袭",
+    "征伐", "伐", "攻克", "攻取", "南征", "北伐", "西征", "东征", "征讨",
+    "攻伐", "南下攻", "北上攻", "攻",
+)
+
+_ATTACK_VERBS = (
+    "攻击", "进攻", "攻打", "讨伐", "出兵", "夺取", "袭取", "攻克", "攻取",
+    "南征", "北伐", "西征", "东征", "征讨", "攻伐", "南下攻", "北上攻", "攻",
+)
+
+
+def _canonical_territory(token: str, known_ids: set[str] | None) -> str:
+    """Map one token to a canonical territory id, or '' when unresolvable."""
+    tok = token.strip()
+    if not tok:
+        return ""
+    mapped = TERRITORY_NAME_MAP.get(tok) or TERRITORY_NAME_MAP.get(tok.lower())
+    if mapped:
+        return mapped
+    low = tok.lower()
+    if known_ids is not None and low in known_ids:
+        return low
+    if known_ids is None and low.isascii() and re.fullmatch(r"[a-z_]+", low):
+        return low
+    return ""
+
+
+def name_in_text(name: str, text: str) -> bool:
+    """True when ``name`` occurs as a standalone token in ``text``.
+
+    ASCII ids must match on word boundaries: shortcut matching let "ji" (蓟)
+    match inside "lujiang" and "ye" (邺) inside "xinye", which silently produced
+    ``source_territory='ji'`` for ordinary Chinese sentences after
+    ``_resolve_names`` turned 庐江 into 庐江(lujiang).
+    """
+    if not name:
+        return False
+    if name.isascii():
+        return re.search(rf"(?<![a-z0-9_]){re.escape(name)}(?![a-z0-9_])", text, re.I) is not None
+    return name in text
+
+
+def normalize_territory_params(commands: list, known_ids: set[str] | None = None) -> int:
+    """Collapse multi-valued territory params to one canonical id.
+
+    Returns the number of fields that had to be split. Mutates command.params
+    in place (Command.params is a plain dict).
+    """
+    fixed = 0
+    for cmd in commands:
+        params = getattr(cmd, "params", None)
+        if not isinstance(params, dict):
+            continue
+        for key in _TERRITORY_PARAM_KEYS:
+            raw = params.get(key)
+            if not isinstance(raw, str) or not raw.strip():
+                continue
+            parts = [p for p in _TERRITORY_SPLIT_RE.split(raw) if p.strip()]
+            if not parts:
+                continue
+            if len(parts) == 1:
+                canonical = _canonical_territory(parts[0], known_ids)
+                if canonical:
+                    params[key] = canonical
+                continue
+            resolved = next(
+                (c for c in (_canonical_territory(p, known_ids) for p in parts) if c),
+                "",
+            )
+            if resolved:
+                _log.warning(
+                    "[intent] %s=%r holds %d places → collapsed to %r (command=%s)",
+                    key, raw, len(parts), resolved, getattr(cmd, "type", "?"),
+                )
+                params[key] = resolved
+                fixed += 1
+            else:
+                _log.warning(
+                    "[intent] %s=%r holds %d places and NONE resolve to a territory "
+                    "(command=%s) — left as-is for the validator to reject",
+                    key, raw, len(parts), getattr(cmd, "type", "?"),
+                )
+    return fixed
 
 
 # ─── Name → ID mappings (canonical source: faction_slot.py) ─────
@@ -253,6 +359,18 @@ class IntentParser:
             else:
                 # LLM unavailable/empty → keyword fallback is the only parser.
                 commands.extend(kw_commands)
+
+        # ── Normalise territory params BEFORE validation (P2) ──
+        # A param like source_territory="chaisang, danyang" is unresolvable and
+        # would otherwise pass straight through to the engine, which drops the
+        # command or applies it with no source — silently.
+        known_ids = set(getattr(ws, "territories", {}) or {}) if ws is not None else None
+        collapsed = normalize_territory_params(commands, known_ids)
+        if collapsed:
+            _log.info(
+                "[intent] collapsed %d multi-valued territory param(s) for faction=%s",
+                collapsed, faction_id,
+            )
 
         # ── Post-parse validation: redirect commands targeting non-owned territories ──
         if ws is not None:
@@ -549,15 +667,29 @@ class IntentParser:
         _is_diplomatic = any(
             kw in text_lower for kw in ("派遣", "使者", "盟约", "互不侵犯", "请求", "请", "求援", "协防")
         )
-        if not _is_diplomatic and any(kw in text_lower for kw in ("攻击", "进攻", "攻打", "讨伐", "出兵", "取", "夺取", "夺", "袭取", "袭", "征伐", "伐", "攻克", "攻取", "南征", "北伐", "西征", "东征", "征讨", "攻伐", "南下攻", "北上攻")):
-            target = self._extract_territory(text) or self._extract_target_faction(text, exclude_fid=faction_id) or ""
+        if not _is_diplomatic and any(kw in text_lower for kw in _ATTACK_KEYWORDS):
+            # Prefer the place AFTER the verb: "自庐江出兵两万，攻寿春" names 合肥
+            # second, and taking the first match sent the army to the staging city.
+            _tail_target = self._extract_territory_after_verb(text, _ATTACK_KEYWORDS)
+            _faction_target = self._extract_target_faction(text, exclude_fid=faction_id)
+            if _tail_target:
+                target = _tail_target
+            elif _faction_target:
+                target = _faction_target
+            elif any(v in text for v in _ATTACK_KEYWORDS):
+                # Verb present but no place after it → this clause is staging
+                # ("自庐江出兵两万"), not an order. Emitting an attack here fired
+                # a second, wrong attack at the staging city.
+                target = ""
+            else:
+                target = self._extract_territory(text) or ""
             if target:
                 params = {"target_territory": target}
 
                 # Extract source territory if another territory is mentioned
                 mentioned = []
                 for name, tid in TERRITORY_NAME_MAP.items():
-                    if len(name) > 1 and name in text and tid not in mentioned:
+                    if len(name) > 1 and name_in_text(name, text) and tid not in mentioned:
                         mentioned.append(tid)
                 if len(mentioned) > 1:
                     for tid in mentioned:
@@ -590,7 +722,7 @@ class IntentParser:
                 # Extract source territory if another territory is mentioned
                 mentioned = []
                 for name, tid in TERRITORY_NAME_MAP.items():
-                    if len(name) > 1 and name in text and tid not in mentioned:
+                    if len(name) > 1 and name_in_text(name, text) and tid not in mentioned:
                         mentioned.append(tid)
                 if len(mentioned) > 1:
                     for tid in mentioned:
@@ -843,9 +975,37 @@ class IntentParser:
         """
         sorted_names = sorted(TERRITORY_NAME_MAP.items(), key=lambda x: -len(x[0]))
         for name, tid in sorted_names:
-            if name in text:
+            if name_in_text(name, text):
                 return tid
         return None
+
+    def _extract_territory_after_verb(self, text: str, verbs: tuple[str, ...]) -> str | None:
+        """Territory named *after* the last attack verb — the usual target.
+
+        ``_extract_territory`` returns the first place mentioned anywhere, so
+        "自庐江出兵两万，攻寿春" resolved the target to 庐江 (the staging city).
+        Looking past the last verb fixes the source/target inversion that made
+        orders land on the wrong city.
+        """
+        idx = max((text.rfind(v) for v in verbs), default=-1)
+        if idx < 0:
+            return None
+        tail = text[idx:]
+        best: tuple[int, int, str] | None = None
+        for name, tid in TERRITORY_NAME_MAP.items():
+            if len(name) <= 1:
+                continue
+            if name.isascii():
+                m = re.search(rf"(?<![a-z0-9_]){re.escape(name)}(?![a-z0-9_])", tail, re.I)
+                pos = m.start() if m else -1
+            else:
+                pos = tail.find(name)
+            if pos < 0:
+                continue
+            cand = (pos, -len(name), tid)
+            if best is None or cand < best:
+                best = cand
+        return best[2] if best else None
 
     def _extract_target_faction(self, text: str, exclude_fid: str = "") -> str | None:
         """Extract faction ID from text, excluding the given faction_id (self)."""
