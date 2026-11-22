@@ -56,7 +56,10 @@
         "puyang",
         "beihai",
         "xiapi",
-        "changshan"
+        "changshan",
+        "fancheng",
+        "shouchun",
+        "hefei"
       ],
       "treasury": 50000,
       "food": 30000,
@@ -133,7 +136,10 @@
         "xiangyang",
         "jiangling",
         "jiangkou",
-        "changsha"
+        "changsha",
+        "guiyang",
+        "lingling",
+        "wuling"
       ],
       "treasury": 10000,
       "food": 8000,

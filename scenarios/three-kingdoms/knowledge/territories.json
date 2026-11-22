@@ -8,7 +8,10 @@
     "climate_zone": "north",
     "population": 45000,
     "development": 40,
-    "neighbors": ["puyang", "xiapi"],
+    "neighbors": [
+      "puyang",
+      "xiapi"
+    ],
     "has_coast": true
   },
   {
@@ -20,7 +23,13 @@
     "climate_zone": "south",
     "population": 40000,
     "development": 40,
-    "neighbors": ["jianye", "jiangkou", "lujiang", "yuzhang", "jiangxia"],
+    "neighbors": [
+      "jianye",
+      "jiangkou",
+      "lujiang",
+      "yuzhang",
+      "jiangxia"
+    ],
     "has_river": true
   },
   {
@@ -32,7 +41,42 @@
     "climate_zone": "south",
     "population": 50000,
     "development": 40,
-    "neighbors": ["xiangyang", "yuzhang"]
+    "neighbors": [
+      "xiangyang",
+      "yuzhang",
+      "guiyang",
+      "lingling",
+      "wuling"
+    ]
+  },
+  {
+    "id": "guiyang",
+    "name": "桂阳",
+    "owner_id": "liubiao",
+    "fertility": 5,
+    "terrain": "hills",
+    "climate_zone": "south",
+    "population": 30000,
+    "development": 25,
+    "neighbors": [
+      "changsha",
+      "lingling"
+    ]
+  },
+  {
+    "id": "lingling",
+    "name": "零陵",
+    "owner_id": "liubiao",
+    "fertility": 5,
+    "terrain": "hills",
+    "climate_zone": "south",
+    "population": 35000,
+    "development": 25,
+    "neighbors": [
+      "wuling",
+      "changsha",
+      "guiyang"
+    ]
   },
   {
     "id": "changshan",
@@ -43,7 +87,10 @@
     "climate_zone": "north",
     "population": 40000,
     "development": 30,
-    "neighbors": ["ye", "ji"]
+    "neighbors": [
+      "ye",
+      "ji"
+    ]
   },
   {
     "id": "chengdu",
@@ -54,7 +101,10 @@
     "climate_zone": "south",
     "population": 100000,
     "development": 60,
-    "neighbors": ["hanshui", "jiangzhou"],
+    "neighbors": [
+      "hanshui",
+      "jiangzhou"
+    ],
     "has_river": true
   },
   {
@@ -66,7 +116,10 @@
     "climate_zone": "south",
     "population": 55000,
     "development": 45,
-    "neighbors": ["jianye", "lujiang"]
+    "neighbors": [
+      "jianye",
+      "lujiang"
+    ]
   },
   {
     "id": "hanshui",
@@ -77,7 +130,10 @@
     "climate_zone": "central",
     "population": 40000,
     "development": 35,
-    "neighbors": ["chengdu", "luoyang"]
+    "neighbors": [
+      "chengdu",
+      "luoyang"
+    ]
   },
   {
     "id": "ji",
@@ -88,7 +144,10 @@
     "climate_zone": "north",
     "population": 60000,
     "development": 40,
-    "neighbors": ["ye", "changshan"]
+    "neighbors": [
+      "ye",
+      "changshan"
+    ]
   },
   {
     "id": "jiangkou",
@@ -99,7 +158,12 @@
     "climate_zone": "central",
     "population": 15000,
     "development": 20,
-    "neighbors": ["xiangyang", "jiangling", "chaisang", "jiangxia"],
+    "neighbors": [
+      "xiangyang",
+      "jiangling",
+      "chaisang",
+      "jiangxia"
+    ],
     "has_river": true
   },
   {
@@ -111,8 +175,29 @@
     "climate_zone": "central",
     "population": 60000,
     "development": 50,
-    "neighbors": ["xiangyang", "jiangkou", "nanjun", "jiangzhou"],
+    "neighbors": [
+      "xiangyang",
+      "jiangkou",
+      "nanjun",
+      "jiangzhou",
+      "wuling"
+    ],
     "has_river": true
+  },
+  {
+    "id": "wuling",
+    "name": "武陵",
+    "owner_id": "liubiao",
+    "fertility": 5,
+    "terrain": "hills",
+    "climate_zone": "south",
+    "population": 30000,
+    "development": 20,
+    "neighbors": [
+      "jiangling",
+      "changsha",
+      "lingling"
+    ]
   },
   {
     "id": "jiangxia",
@@ -123,7 +208,28 @@
     "climate_zone": "central",
     "population": 70000,
     "development": 30,
-    "neighbors": ["xinye", "chaisang", "jiangkou", "xiangyang"],
+    "neighbors": [
+      "xinye",
+      "chaisang",
+      "jiangkou",
+      "xiangyang"
+    ],
+    "has_river": true
+  },
+  {
+    "id": "shouchun",
+    "name": "寿春",
+    "owner_id": "cao",
+    "fertility": 7,
+    "terrain": "plains",
+    "climate_zone": "central",
+    "population": 60000,
+    "development": 45,
+    "neighbors": [
+      "hefei",
+      "lujiang",
+      "xiapi"
+    ],
     "has_river": true
   },
   {
@@ -135,7 +241,11 @@
     "climate_zone": "south",
     "population": 45000,
     "development": 35,
-    "neighbors": ["chengdu", "jiangling", "nanjun"]
+    "neighbors": [
+      "chengdu",
+      "jiangling",
+      "nanjun"
+    ]
   },
   {
     "id": "jianye",
@@ -146,7 +256,13 @@
     "climate_zone": "south",
     "population": 70000,
     "development": 55,
-    "neighbors": ["wu", "chaisang", "lujiang", "danyang"],
+    "neighbors": [
+      "wu",
+      "chaisang",
+      "lujiang",
+      "danyang",
+      "hefei"
+    ],
     "has_river": true,
     "has_coast": true
   },
@@ -159,7 +275,9 @@
     "climate_zone": "south",
     "population": 40000,
     "development": 35,
-    "neighbors": ["wu"],
+    "neighbors": [
+      "wu"
+    ],
     "has_coast": true
   },
   {
@@ -171,7 +289,14 @@
     "climate_zone": "south",
     "population": 50000,
     "development": 40,
-    "neighbors": ["jianye", "chaisang", "danyang", "xiapi"],
+    "neighbors": [
+      "jianye",
+      "chaisang",
+      "danyang",
+      "xiapi",
+      "shouchun",
+      "hefei"
+    ],
     "has_river": true
   },
   {
@@ -183,7 +308,11 @@
     "climate_zone": "north",
     "population": 80000,
     "development": 60,
-    "neighbors": ["xuchang", "ye", "hanshui"]
+    "neighbors": [
+      "xuchang",
+      "ye",
+      "hanshui"
+    ]
   },
   {
     "id": "nanjun",
@@ -194,7 +323,10 @@
     "climate_zone": "south",
     "population": 50000,
     "development": 45,
-    "neighbors": ["jiangling", "jiangzhou"]
+    "neighbors": [
+      "jiangling",
+      "jiangzhou"
+    ]
   },
   {
     "id": "puyang",
@@ -205,7 +337,11 @@
     "climate_zone": "north",
     "population": 50000,
     "development": 45,
-    "neighbors": ["ye", "xuchang", "beihai"]
+    "neighbors": [
+      "ye",
+      "xuchang",
+      "beihai"
+    ]
   },
   {
     "id": "wancheng",
@@ -216,7 +352,11 @@
     "climate_zone": "central",
     "population": 50000,
     "development": 45,
-    "neighbors": ["xinye", "xiangyang", "xuchang"]
+    "neighbors": [
+      "xinye",
+      "xiangyang",
+      "xuchang"
+    ]
   },
   {
     "id": "wu",
@@ -227,7 +367,10 @@
     "climate_zone": "south",
     "population": 50000,
     "development": 45,
-    "neighbors": ["jianye", "kuaiji"],
+    "neighbors": [
+      "jianye",
+      "kuaiji"
+    ],
     "has_coast": true
   },
   {
@@ -239,7 +382,30 @@
     "climate_zone": "central",
     "population": 80000,
     "development": 55,
-    "neighbors": ["xinye", "jiangling", "wancheng", "changsha", "jiangkou", "jiangxia"],
+    "neighbors": [
+      "xinye",
+      "jiangling",
+      "wancheng",
+      "changsha",
+      "jiangkou",
+      "jiangxia",
+      "fancheng"
+    ],
+    "has_river": true
+  },
+  {
+    "id": "fancheng",
+    "name": "樊城",
+    "owner_id": "cao",
+    "fertility": 6,
+    "terrain": "plains",
+    "climate_zone": "central",
+    "population": 35000,
+    "development": 40,
+    "neighbors": [
+      "xiangyang",
+      "xinye"
+    ],
     "has_river": true
   },
   {
@@ -251,8 +417,28 @@
     "climate_zone": "central",
     "population": 70000,
     "development": 50,
-    "neighbors": ["beihai", "xuchang", "lujiang"],
+    "neighbors": [
+      "beihai",
+      "xuchang",
+      "lujiang",
+      "shouchun"
+    ],
     "has_coast": true
+  },
+  {
+    "id": "hefei",
+    "name": "合肥",
+    "owner_id": "cao",
+    "fertility": 6,
+    "terrain": "hills",
+    "climate_zone": "central",
+    "population": 45000,
+    "development": 40,
+    "neighbors": [
+      "shouchun",
+      "lujiang",
+      "jianye"
+    ]
   },
   {
     "id": "xinye",
@@ -263,7 +449,12 @@
     "climate_zone": "central",
     "population": 30000,
     "development": 25,
-    "neighbors": ["xiangyang", "wancheng", "jiangxia"]
+    "neighbors": [
+      "xiangyang",
+      "wancheng",
+      "jiangxia",
+      "fancheng"
+    ]
   },
   {
     "id": "xuchang",
@@ -274,7 +465,12 @@
     "climate_zone": "central",
     "population": 100000,
     "development": 70,
-    "neighbors": ["wancheng", "luoyang", "puyang", "xiapi"]
+    "neighbors": [
+      "wancheng",
+      "luoyang",
+      "puyang",
+      "xiapi"
+    ]
   },
   {
     "id": "ye",
@@ -285,7 +481,12 @@
     "climate_zone": "north",
     "population": 120000,
     "development": 75,
-    "neighbors": ["luoyang", "ji", "puyang", "changshan"]
+    "neighbors": [
+      "luoyang",
+      "ji",
+      "puyang",
+      "changshan"
+    ]
   },
   {
     "id": "yuzhang",
@@ -296,6 +497,9 @@
     "climate_zone": "south",
     "population": 45000,
     "development": 35,
-    "neighbors": ["chaisang", "changsha"]
+    "neighbors": [
+      "chaisang",
+      "changsha"
+    ]
   }
 ]
