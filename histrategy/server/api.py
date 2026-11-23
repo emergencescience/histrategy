@@ -18,7 +18,38 @@ Usage:
 
 from __future__ import annotations
 
+import logging as _std_logging
+import time as _time
 from typing import Any
+
+_log = _std_logging.getLogger("histrategy.sse")
+
+# ── SSE lifecycle counters (per process) ────────────────────────────────────
+# The chronicle stream is the only place where a mobile client can lose a turn
+# it already paid for. Until now nothing recorded whether a stream finished, so
+# "SSE drops on phones" could not be measured — only guessed. These counters are
+# exposed on /api/health and every transition is logged with an [sse] prefix so
+# `railway logs` can slice them by device.
+_SSE_STATS: dict[str, int] = {
+    "started": 0,
+    "completed": 0,
+    "client_aborted": 0,   # generator closed before [DONE] → socket died / tab closed
+    "errored": 0,          # narrative generation raised
+    "client_reported": 0,  # client told us itself (beacon)
+    "heartbeats": 0,
+    "chunks": 0,
+    "bytes": 0,
+}
+_SSE_HEARTBEAT_S = 10.0
+
+
+def _sse_device(room) -> str:
+    """Device class recorded on the room at creation (mobile/desktop/tablet)."""
+    meta = getattr(room, "metadata", None)
+    if isinstance(meta, dict):
+        return str(meta.get("device_type") or "unknown")
+    return "unknown"
+
 
 # ─── Shared Helpers ──────────────────────────────────────────────
 
@@ -215,6 +246,8 @@ def create_app(llm_provider: str | None = None) -> Any:
 
     # ─── Health ─────────────────────────────────────────
 
+    from fastapi import Body  # used by /api/telemetry/sse below
+
     @app.get("/api/health")
     def health():
         """Health check: LLM availability, engine mode, DB type."""
@@ -276,7 +309,28 @@ def create_app(llm_provider: str | None = None) -> Any:
             "db": {
                 "type": db_type,
             },
+            # Per-process SSE lifecycle — the only way to see whether phone
+            # clients are losing the chronicle. Counters reset on redeploy;
+            # `railway logs | grep [sse]` has the per-event detail.
+            "sse": dict(_SSE_STATS),
         }
+
+    @app.post("/api/telemetry/sse")
+    def api_telemetry_sse(body: dict = Body(...)):  # noqa: B008
+        """Client-side report of a dead chronicle stream.
+
+        The server usually notices a dropped socket itself, but a phone that is
+        force-closed or suspended sends no FIN we can attribute. The portal
+        posts here (sendBeacon) when its own fallback fires, so the two sides
+        can be compared instead of assumed.
+        """
+        _SSE_STATS["client_reported"] = _SSE_STATS.get("client_reported", 0) + 1
+        _log.warning(
+            "[sse-client] reason=%s device=%s chunks=%s elapsed_ms=%s room=%s turn=%s",
+            body.get("reason"), body.get("device"), body.get("chunks"),
+            body.get("elapsed_ms"), body.get("room_id"), body.get("turn"),
+        )
+        return {"ok": True}
 
     # ═══════════════════════════════════════════════════════════
     # Multiplayer Room API (/api/rooms)
@@ -442,14 +496,77 @@ def create_app(llm_provider: str | None = None) -> Any:
             return StreamingResponse(_sse_error("Room not found"), media_type="text/event-stream")
 
         def _sse():
+            # Generation runs in a worker thread so the response can emit a
+            # heartbeat while the model is still silent. Two phones-per-100 on
+            # mobile networks drop a stream that sends nothing for a minute;
+            # ": ping" every 10s keeps it alive AND lets the client tell
+            # "model is slow" from "link is dead".
+            import json as _json
+            import queue as _queue
+            import threading as _threading
+
+            t0 = _time.time()
+            chunks = 0
+            nbytes = 0
+            completed = False
+            device = _sse_device(room)
+            _SSE_STATS["started"] += 1
+            _log.info("[sse] start room=%s device=%s", room_id, device)
+
+            q: _queue.Queue = _queue.Queue()  # unbounded: producer must finish so the narrative persists
+            _END = object()
+
+            def _produce():
+                try:
+                    for chunk in stream_and_persist_narrative(room):
+                        if chunk:
+                            q.put(chunk)
+                except BaseException as exc:  # noqa: BLE001 — forwarded to the client
+                    q.put(exc)
+                finally:
+                    q.put(_END)
+
+            _threading.Thread(target=_produce, daemon=True, name=f"sse-{room_id[:8]}").start()
             try:
-                for chunk in stream_and_persist_narrative(room):
-                    if chunk:
-                        yield f"data: {_json.dumps(chunk, ensure_ascii=False)}\n\n"
+                while True:
+                    try:
+                        item = q.get(timeout=_SSE_HEARTBEAT_S)
+                    except _queue.Empty:
+                        _SSE_STATS["heartbeats"] += 1
+                        yield ": ping\n\n"
+                        continue
+                    if item is _END:
+                        break
+                    if isinstance(item, BaseException):
+                        _SSE_STATS["errored"] += 1
+                        _log.warning("[sse] error room=%s device=%s err=%s", room_id, device, item)
+                        yield f"data: {_json.dumps({'error': str(item)}, ensure_ascii=False)}\n\n"
+                        break
+                    chunks += 1
+                    nbytes += len(item)
+                    _SSE_STATS["chunks"] += 1
+                    _SSE_STATS["bytes"] += len(item)
+                    yield f"data: {_json.dumps(item, ensure_ascii=False)}\n\n"
+                completed = True
                 yield "data: [DONE]\n\n"
-            except Exception as e:
-                yield f"data: {_json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
-                yield "data: [DONE]\n\n"
+            finally:
+                dur_ms = int((_time.time() - t0) * 1000)
+                if completed:
+                    _SSE_STATS["completed"] += 1
+                    _log.info(
+                        "[sse] done room=%s device=%s chunks=%d bytes=%d dur_ms=%d",
+                        room_id, device, chunks, nbytes, dur_ms,
+                    )
+                else:
+                    # Socket died (network drop, tab closed, phone powered off).
+                    # The narrative still finishes in the worker and is persisted,
+                    # so the client can recover it from /turns — see the portal's
+                    # stream fallback.
+                    _SSE_STATS["client_aborted"] += 1
+                    _log.warning(
+                        "[sse] aborted room=%s device=%s chunks=%d bytes=%d dur_ms=%d after_first_chunk=%s",
+                        room_id, device, chunks, nbytes, dur_ms, chunks > 0,
+                    )
 
         return StreamingResponse(
             _sse(),
@@ -797,7 +914,7 @@ def create_app(llm_provider: str | None = None) -> Any:
                         return None  # 没解析出东西就不发，让前端继续走文本解析
                     return frame
                 except Exception:
-                    logger.warning("advisor structured frame failed", exc_info=True)
+                    _log.warning("advisor structured frame failed", exc_info=True)
                     return None
 
             def _parsed_commands_frame(frame_dict: dict) -> str | None:
@@ -816,7 +933,7 @@ def create_app(llm_provider: str | None = None) -> Any:
                         return None
                     return f"data: {_json_adv.dumps(parsed, ensure_ascii=False)}\n\n"
                 except Exception:
-                    logger.warning("parsed_commands frame failed", exc_info=True)
+                    _log.warning("parsed_commands frame failed", exc_info=True)
                     return None
 
             def _emit_structured(frame_dict: dict | None) -> list[str]:
