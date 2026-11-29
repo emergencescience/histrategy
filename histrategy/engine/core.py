@@ -72,35 +72,12 @@ class GameEngineCore:
         self.military_engine = MilitaryEngine()
         self.decision_engine = DecisionEngine()
 
-        # Turn controller orchestrates the 5 core engines
-        # NPC Planner for FOW-aware NPC AI (optional LLM-based strategic advisor)
-        npc_planner = None
-        try:
-            from histrategy_engine.ai.npc_planner import NPCPlanner
-
-            advisor = None
-            if llm and llm.is_available:
-                try:
-                    from ..llm.advisor import StrategicAdvisor
-
-                    advisor = StrategicAdvisor(llm)
-                except Exception:
-                    pass
-
-            npc_planner = NPCPlanner(
-                decision_engine=self.decision_engine,
-                advisor=advisor,
-            )
-        except Exception:
-            pass
-
         self.turn_controller = TurnController(
             map_engine=self.map_engine,
             char_engine=self.char_engine,
             domestic_engine=self.domestic_engine,
             military_engine=self.military_engine,
             decision_engine=self.decision_engine,
-            npc_planner=npc_planner,
         )
 
         # History engine + RAG

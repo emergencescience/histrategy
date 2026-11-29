@@ -4,25 +4,28 @@ User Story: Can the farmer faction survive and turn the tide against Qing, Nanmi
 """
 from __future__ import annotations
 
-import os, sys, time, contextlib, logging
+import contextlib
+import json
+import logging
+import os
+import sys
+import time
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(__file__))
 os.environ.setdefault("HISTRATEGY_ENGINE", "v3")
 os.environ.setdefault("HISTRATEGY_MACRO", "1")
-os.environ.setdefault("HISTRATEGY_STREAMING", "0")
+os.environ.setdefault("HISTRATEGY_ALLOW_RETIRED_SCENARIOS", "1")
+os.environ.setdefault("HISTRATEGY_NPC_PREGEN_ASYNC", "0")
 os.environ.pop("HISTRATEGY_DATABASE_URL", None)
 DB_PATH = f"/tmp/histrategy_farmer_{os.getpid()}.db"
 os.environ["HISTRATEGY_DATABASE_URL"] = f"sqlite:///{DB_PATH}"
 
 logging.basicConfig(level=logging.WARNING)
 
-from histrategy.db.connection import init_db; init_db()
-from histrategy.server.room_manager import (
-    create_room, _get_room, _resolve_v2_or_v3,
-    _try_save, _get_llm, _capture_faction_state,
-    _territories_to_list,
-)
-from histrategy.engine.decision_bus import DecisionResult
+from histrategy.db.connection import init_db
+from histrategy.db.models import get_quarter_turns, load_room
+from histrategy.server.room_manager import create_room, submit_decision
 
 # ── Strategy templates ──
 FARMER_STRATEGIES = [
@@ -40,6 +43,7 @@ FARMER_STRATEGIES = [
 
 
 def main():
+    init_db()
     print("=" * 60)
     print("  农民军 (nongminjun) — 10轮生存测试")
     print("=" * 60)
@@ -51,16 +55,13 @@ def main():
         metadata={"lang": "zh"}
     )
     room_id = room_data["room_id"]
-    room = _get_room(room_id)
+    room = load_room(room_id)
     ws = room.world_state
 
     print(f"\n🌍 {room.year}年 {room.season}")
     for fid, f in ws.factions.items():
         t = list(f.territories)
         print(f"  {f.name}: {f.strength_actual:,}💂 {f.food:,}🍚 {t}")
-
-    llm = _get_llm()
-    print(f"🤖 LLM: {getattr(llm, 'provider_name', 'auto')}")
 
     total_start = time.time()
 
@@ -72,29 +73,17 @@ def main():
         # Human decision
         strategy = FARMER_STRATEGIES[min(turn_idx, len(FARMER_STRATEGIES) - 1)]
 
-        # Submit human decision
-        from histrategy.server.room_manager import submit_decision
-        submit_decision(
-            room_id=room_id,
-            faction_id="nongminjun",
-            decision=strategy,
-        )
-
-        # Collect all decisions (this generates NPC decisions internally)
-        from histrategy.engine.decision_bus import collect_all_decisions
-        decisions = collect_all_decisions(room, ws, llm, lang="zh")
-
-        # Show decisions
-        for fid, dr in decisions.items():
-            cmds = dr.commands or []
-            csum = ", ".join(
-                f"{c.get('type','?')}→{c.get('params',{}).get('target_territory','?')}"
-                for c in cmds[:2]
-            ) if cmds else "—"
-            print(f"  {fid[:10]:<10} {dr.decision_text[:50]}... [{csum[:30]}]")
-
-        # Resolve
-        result = _resolve_v2_or_v3(room, ws, decisions, llm, "v3", skip_narrative=True)
+        with patch("histrategy.server.room_manager._check_rate_limit", return_value=True):
+            result = submit_decision(room_id, "nongminjun", strategy)
+        if not result["ok"]:
+            raise RuntimeError(result["error"])
+        room = load_room(room_id)
+        if room.quarter_number != turn_idx + 1:
+            raise RuntimeError("Quarter did not advance")
+        ws = room.world_state
+        latest = get_quarter_turns(room_id, limit=1)[0]
+        for fid, decision in json.loads(latest["faction_decisions"]).items():
+            print(f"  {fid[:10]:<10} {decision['decision'][:50]}")
 
         # Show state
         for fid, f in ws.factions.items():
@@ -104,12 +93,6 @@ def main():
         elapsed = time.time() - q_start
         print(f"  ⏱ {elapsed:.1f}s")
 
-        # Advance
-        room.quarter_number += 1
-        room.year = ws.year
-        room.season = str(ws.season.value) if hasattr(ws.season, "value") else str(ws.season)
-        _try_save(room)
-
     total_elapsed = time.time() - total_start
     print(f"\n{'=' * 60}")
     print(f"  FINAL: {room.year}年 {room.season}")
@@ -118,15 +101,17 @@ def main():
     survived = False
     for fid, f in ws.factions.items():
         t = list(f.territories)
-        status = "✅" if fid == "nongminjun" and len(t) > 0 else ("❌ 亡国" if fid == "nongminjun" else "")
-        print(f"  {f.name[:8]:<8} {f.strength_actual:>6,}💂 {f.food:>8,}🍚 {getattr(f,'morale_actual',50):>3}❤️ {t} {status}")
+        status = ("✅" if t else "❌ 亡国") if fid == "nongminjun" else ""
+        morale = getattr(f, "morale_actual", 50)
+        print(f"  {f.name[:8]:<8} {f.strength_actual:>6,}💂 {f.food:>8,}🍚 {morale:>3}❤️ {t} {status}")
         if fid == "nongminjun" and len(t) > 0:
             survived = True
 
     print(f"\n⏱ 总耗时: {total_elapsed:.1f}s ({total_elapsed/10:.1f}s/轮)")
     print("✅ 农民军存活!" if survived else "❌ 农民军亡国")
 
-    contextlib.suppress(Exception, os.unlink(DB_PATH))
+    with contextlib.suppress(OSError):
+        os.unlink(DB_PATH)
 
 
 if __name__ == "__main__":

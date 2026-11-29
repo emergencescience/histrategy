@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Production E2E for streaming turn resolution (HISTRATEGY_STREAMING=1).
+"""Production E2E for streaming turn resolution.
 
 Verifies against the live Railway histrategy server:
  1. command() returns narrative_pending=true + settled state, and returns FAST

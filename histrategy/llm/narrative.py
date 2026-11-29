@@ -560,7 +560,7 @@ class NarrativeEngine:
                 "[room=%s] Global narrative LLM stream FAILED, falling back to offline: %s",
                 room_id, str(e)[:200],
             )
-            yield self._offline_global_narrative(ws, faction_decisions)
+            yield self._offline_global_narrative(ws, faction_decisions, year=year, season=season)
 
     def _offline_global_narrative(
         self, ws, faction_decisions: dict[str, str], year: int | None = None, season=None

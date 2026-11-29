@@ -11,7 +11,6 @@ PRD §D1：每轮记录玩家选了哪个选项（`top|bottom|custom|timeout`）
 
 **不依赖 PostHog**（founder 指示 PostHog 需账号、暂不启动），灰度期用 SQL 人工核对。
 """
-import re
 import sys
 from pathlib import Path
 
@@ -79,8 +78,8 @@ def test_single_player_command_path_threads_option():
     """
     sp = (REPO / "histrategy" / "server" / "single_player.py").read_text(encoding="utf-8")
     assert 'option: str = "",' in sp, "single_player.command 必须接收 option"
-    assert "skip_narrative=streaming, option=option" in sp, "主路径必须透传"
-    assert "submit_decision(game_id, human_fid, decision, option=option)" in sp, "重试路径必须透传"
+    assert "skip_narrative=True, option=option" in sp, "主路径必须透传"
+    assert "submit_decision(game_id, human_fid, decision, skip_narrative=True, option=option)" in sp, "重试路径必须透传"
 
     api = API.read_text(encoding="utf-8")
     assert api.count('option=str(body.get("option", "") or "")') >= 2, (

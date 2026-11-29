@@ -23,15 +23,16 @@ class _Room:
 
 @pytest.fixture
 def client(monkeypatch):
+    import histrategy.db.models as models
     import histrategy.server.api as api
     import histrategy.server.room_manager as rm
 
-    def fake_stream(room):
+    def fake_stream(room, quarter=None):
         time.sleep(0.2)          # enough silence to trigger several heartbeats
         yield "甲"
         yield "乙"
 
-    monkeypatch.setattr(rm, "_get_room", lambda rid: _Room())
+    monkeypatch.setattr(models, "load_room", lambda rid: _Room())
     monkeypatch.setattr(rm, "stream_and_persist_narrative", fake_stream)
     monkeypatch.setattr(api, "_SSE_HEARTBEAT_S", 0.05)
     for key in api._SSE_STATS:
@@ -76,7 +77,7 @@ def test_error_in_generation_is_reported_not_swallowed(client, monkeypatch):
     import histrategy.server.api as api
     import histrategy.server.room_manager as rm
 
-    def boom(room):
+    def boom(room, quarter=None):
         yield "甲"
         raise RuntimeError("narrative provider 502")
 

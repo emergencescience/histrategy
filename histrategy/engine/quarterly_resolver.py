@@ -41,8 +41,9 @@ _SCENARIO_DISPLAY = {
 def _get_max_quarters(scenario: str) -> int:
     """Read scenario.toml [engine] max_quarters. 0 = unlimited."""
     try:
-        import tomllib
         from pathlib import Path
+
+        import tomllib
 
         root = Path(__file__).resolve().parents[2]
         fp = root / "scenarios" / scenario / "scenario.toml"
@@ -297,6 +298,7 @@ class QuarterlyResolver:
         _year_at_start = getattr(world_state, "year", 1644)
 
         # H38a: Capture BEFORE snapshots so narrative can reference actual deltas
+        previous_territories = dict(world_state.territories)
         _before_snapshots = _snapshot_factions(world_state)
 
         # ── Step 1: 解析所有势力决策 ──
@@ -636,6 +638,15 @@ class QuarterlyResolver:
                 if new_total and new_total != reserve:
                     faction.strength_actual = new_total
 
+        # Recover a missing map before deriving any player-facing output.
+        if not world_state.territories and previous_territories:
+            logger.warning("[room=%s] Restoring missing territory map", room.id)
+            world_state.territories.update(previous_territories)
+        if world_state.territories:
+            from histrategy.server.room_manager import _sync_faction_territories
+
+            _sync_faction_territories(world_state)
+
         # ── Step 5.7: Guardrail clamp BEFORE narrative (H39b) ──
         # Production previously applied _clamp_extreme_changes AFTER resolve
         # returned, so the narrative (generated inside resolve) never saw the
@@ -929,7 +940,7 @@ def _extract_policies_from_delta(macro_delta: dict, world_state, room_id: str) -
 
     Converts political_events and diplomatic npc_faction_actions into
     structured policy entries on each faction. These are then saved to
-    the policy_state table by _save_v3_state_to_db.
+    the policy_state table by _save_quarter_state.
 
     Policy types matched:
     - court_intrigue → law (e.g. "马士英党争", "史可法被参")

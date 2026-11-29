@@ -1192,7 +1192,7 @@ class TurnProcessorMixin:
                     name = fid
                 npc_actions.append(f"{name}: {dr.decision_text[:80]}")
                 # ── Persist NPC policies from parsed commands ──
-                # Extract policy-type entries so _save_v3_state_to_db can persist them.
+                # Extract policy-type entries so _save_quarter_state can persist them.
                 # This ensures NPC strategic continuity across turns.
                 try:
                     existing = getattr(faction, "policies", None) if faction else None

@@ -1,107 +1,122 @@
-"""Phase A: streaming vs completion turn-resolution modes.
+"""Exercise shared single-player chronicles through FastAPI and SQLite."""
 
-Verifies the dual-mode contract added for the streaming turn-resolution design
-(emergence-meta/internal/design/2026-06-18-histrategy-streaming-turn-resolution.md):
-
-- Completion mode (default): command() returns the narrative inline.
-- Streaming mode (HISTRATEGY_STREAMING=1): command() settles state and defers
-  the narrative (narrative_pending=True, empty narrative); narrative-live-stream
-  generates + streams + persists the chronicle afterward.
-
-Runs offline (no LLM key) — exercises the plumbing, not narrative quality.
-"""
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 
 import pytest
 from fastapi.testclient import TestClient
 
+from histrategy.db import connection, models
+from histrategy.engine import quarterly_resolver
+from histrategy.llm.narrative import NarrativeEngine
+from histrategy.server import room_manager, turn_narrative
+from histrategy.server.api import create_app
+
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/test.db")
+    url = f"sqlite:///{tmp_path / 'test.db'}"
     monkeypatch.setenv("HISTRATEGY_DATA_DIR", str(tmp_path))
-    # 《山河鼎革》(nanming) 云端已软下线（create_room 返回 409 SCENARIO_RETIRED）。
-    # 本测试要覆盖的是**流式回合结算的管线**，与剧本无关，而 nanming 的 4 回合作战
-    # 文本本来就是这个测试写的 —— 所以按自建部署的方式打开闸门，而不是换剧本丢掉覆盖。
-    monkeypatch.setenv("HISTRATEGY_ALLOW_RETIRED_SCENARIOS", "1")
     monkeypatch.setenv("HISTRATEGY_ENGINE", "v3")
-    monkeypatch.setenv("HISTRATEGY_SYMMETRIC", "1")
-    monkeypatch.setenv("HISTRATEGY_MACRO", "1")
-    for k in ("DEEPSEEK_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY", "LLM_API_KEY", "TONGYI_API_KEY"):
-        monkeypatch.delenv(k, raising=False)
-
-    import histrategy.server.room_manager as rm
-    from histrategy.server.api import create_app
-
-    # Disable the 30s inter-turn rate limit for test speed.
-    monkeypatch.setattr(rm, "_check_rate_limit", lambda *a, **k: True)
-
-    return TestClient(create_app(llm_provider=None))
+    monkeypatch.setattr(connection, "DATABASE_URL", url)
+    monkeypatch.setattr(connection, "_IS_SQLITE", True)
+    monkeypatch.setattr(connection, "_SCHEMA_LOADED", False)
+    monkeypatch.setattr(room_manager, "_get_llm", lambda: None)
+    monkeypatch.setattr(room_manager, "_check_rate_limit", lambda _: True)
+    with TestClient(create_app(llm_provider=None)) as local_client:
+        yield local_client
 
 
-def _play_to_v3(client, monkeypatch):
-    """Start a nanming game and play 4 turns through the normal resolution path."""
-    monkeypatch.setenv("HISTRATEGY_STREAMING", "1")
-    r = client.post("/api/single-player/start",
-                    json={"faction": "nanming", "scenario": "nanming", "lang": "zh"})
-    assert r.status_code == 200, r.text
-    gid = r.json()["game_id"]
-    for t in range(1, 5):
-        d = client.post(f"/api/single-player/{gid}/command",
-                        json={"decision": "固守江淮，安抚百姓", "lang": "zh"})
-        assert d.status_code == 200, d.text
-    return gid
+def _start(client):
+    response = client.post("/api/single-player/start", json={"faction": "shu", "scenario": "three-kingdoms"})
+    assert response.status_code == 200
+    return response.json()["game_id"]
 
 
-def test_streaming_mode_defers_and_streams_narrative(client, monkeypatch):
-    monkeypatch.setenv("HISTRATEGY_STREAMING", "1")
-    gid = _play_to_v3(client, monkeypatch)
-
-    # Turn 5 (V3) — streaming: state settles, narrative deferred.
-    d = client.post(f"/api/single-player/{gid}/command",
-                    json={"decision": "固守江淮，联络郑氏水师", "lang": "zh"})
-    assert d.status_code == 200, d.text
-    body = d.json()
-    assert body["_debug"]["streaming"] is True
-    assert body["narrative_pending"] is True
-    # 延迟的契约：**真叙事不在这个响应里**，稍后由 narrative-live-stream 流式产出。
-    # 注意不是空串 —— 实现用一个"本季概况"占位文本顶上
-    # （llm/narrative.py 里的「史官如实记录本季度各势力概况…将在下一回合中生成」）。
-    # 空串与占位都合规，但**必须**是占位性质：真叙事一旦漏进这里，本测试就该红。
-    assert "下一回合中生成" in body["narrative"] or body["narrative"] == "", (
-        "延迟模式下不得把真叙事塞进响应: " + body["narrative"][:120]
-    )
-    assert body["faction_status"]             # state already settled
-
-    # narrative-live-stream yields at least one content chunk + [DONE].
-    with client.stream("GET", f"/api/rooms/{gid}/narrative-live-stream") as s:
-        assert s.status_code == 200
-        frames = [ln[6:] for ln in s.iter_lines() if ln and ln.startswith("data: ")]
-    assert "[DONE]" in frames
-    content = [f for f in frames if f != "[DONE]"]
-    assert content, "stream must yield a content chunk"
-    # JSON-encoded string frames concatenate into the narrative.
-    text = "".join(json.loads(f) for f in content)
-    assert text.strip()
-
-    # Narrative persisted to the quarter_turn row.
-    turns = client.get(f"/api/rooms/{gid}/turns").json()["turns"]
-    glob = (turns[-1].get("narratives") or {}).get("global", "")
-    assert glob and glob.strip()
+def _command(client, room_id):
+    return client.post(f"/api/single-player/{room_id}/command", json={"decision": "固守新野"}).json()
 
 
-def test_completion_mode_returns_narrative_inline(client, monkeypatch):
-    monkeypatch.setenv("HISTRATEGY_STREAMING", "1")
-    gid = _play_to_v3(client, monkeypatch)
+def _read_stream(client, room_id, quarter):
+    url = f"/api/rooms/{room_id}/narrative-live-stream"
+    with client.stream("GET", url, params={"quarter": quarter}) as stream:
+        assert stream.status_code == 200
+        frames = [line[6:] for line in stream.iter_lines() if line.startswith("data: ")]
+    assert frames[-1] == "[DONE]"
+    return "".join(json.loads(frame) for frame in frames[:-1])
 
-    # Turn 5 in COMPLETION mode: narrative returned inline, no pending flag.
-    monkeypatch.setenv("HISTRATEGY_STREAMING", "")
-    d = client.post(f"/api/single-player/{gid}/command",
-                    json={"decision": "休养生息，安抚百姓", "lang": "zh"})
-    assert d.status_code == 200, d.text
-    body = d.json()
-    assert body["_debug"]["streaming"] is False
-    assert not body.get("narrative_pending")
-    assert body["narrative"].strip()
-    # Regression: the fallback must not leak the _npc_actions JSON as narrative.
-    assert "_npc_actions" not in body["narrative"]
+
+def test_subscribers_and_background_share_the_right_quarter(client, monkeypatch):
+    first_started = Event()
+    first_release = Event()
+    second_saved = Event()
+    calls = []
+    save_narrative = turn_narrative.update_quarter_turn_narratives
+
+    def generate(self, **kwargs):
+        key = (kwargs["year"], kwargs["season"])
+        calls.append(key)
+        if len(calls) == 1:
+            first_started.set()
+            yield "Q1 first\n"
+            assert first_release.wait(5)
+            yield "Q1 last"
+        else:
+            yield "Q2 complete"
+
+    def save(room_id, quarter, narratives):
+        save_narrative(room_id, quarter, narratives)
+        if quarter == 2:
+            second_saved.set()
+
+    monkeypatch.setattr(NarrativeEngine, "generate_global_narrative_stream", generate)
+    monkeypatch.setattr(turn_narrative, "update_quarter_turn_narratives", save)
+    monkeypatch.setattr(quarterly_resolver, "_get_max_quarters", lambda _: 2)
+    room_id = _start(client)
+    q1 = _command(client, room_id)
+    assert q1["ok"] and q1["turn"] == 1 and q1["narrative_pending"]
+    assert first_started.wait(5)
+    disconnected = turn_narrative.stream_narrative(models.load_room(room_id), 1)
+    assert next(disconnected) == "Q1 first\n"
+    disconnected.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        clients = [pool.submit(_read_stream, client, room_id, 1) for _ in range(2)]
+        try:
+            q2 = _command(client, room_id)
+            assert q2["ok"] and q2["turn"] == 2 and q2["narrative_pending"]
+            assert second_saved.wait(5)
+            assert _read_stream(client, room_id, 2) == "Q2 complete"
+        finally:
+            first_release.set()
+
+        assert [subscriber.result(timeout=5) for subscriber in clients] == ["Q1 first\nQ1 last"] * 2
+
+    assert _read_stream(client, room_id, 1) == "Q1 first\nQ1 last"
+    rows = client.get(f"/api/rooms/{room_id}/turns").json()["turns"]
+    assert [row["narratives"]["global"] for row in rows] == ["Q1 first\nQ1 last", "Q2 complete"]
+    assert all("_npc_actions" in row["narratives"] for row in rows)
+    assert rows[1]["narratives"]["_conclusion"]
+    assert calls == [(row["year"], row["season"]) for row in rows]
+
+
+def test_failed_quarter_save_rolls_back_and_allows_retry(client, monkeypatch):
+    room_id = _start(client)
+    save_turn = models.save_quarter_turn
+
+    def fail(*args, **kwargs):
+        raise OSError("injected quarter save failure")
+
+    monkeypatch.setattr(models, "save_quarter_turn", fail)
+    assert not _command(client, room_id)["ok"]
+    assert models.load_room(room_id).quarter_number == 0
+    assert models.get_quarter_turns(room_id) == []
+    assert models.get_game_state(room_id, 1, "shu") is None
+    assert models.get_turn_deltas(room_id, 1) == []
+
+    monkeypatch.setattr(models, "save_quarter_turn", save_turn)
+    result = _command(client, room_id)
+    assert result["ok"] and result["turn"] == 1
+    assert _read_stream(client, room_id, 1)
+    assert len(models.get_quarter_turns(room_id)) == 1

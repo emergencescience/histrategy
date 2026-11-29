@@ -141,9 +141,7 @@ def command(
 
     from histrategy.server.room_manager import (
         _get_room,
-        _streaming_enabled,
         _trigger_npc_decisions,
-        _try_save,
         build_aftermath_text,
         build_faction_status_for_api,
         build_strategic_suggestions,
@@ -173,12 +171,9 @@ def command(
     # Record quarter before submit (must happen BEFORE submit_decision!)
     prev_quarter = room.quarter_number
 
-    # Streaming mode: settle state now, defer narrative to narrative-live-stream.
-    streaming = _streaming_enabled()
-
-    # 1. Submit decision → synchronous resolve (submit_decision calls _resolve_and_advance internally)
+    # Settle the turn synchronously and let the chronicle stream independently.
     submit_result = submit_decision(
-        game_id, human_fid, decision, skip_narrative=streaming, option=option
+        game_id, human_fid, decision, skip_narrative=True, option=option
     )
     parsed_commands = submit_result.get("commands", []) if submit_result.get("ok") else []
     if not submit_result.get("ok"):
@@ -241,7 +236,7 @@ def command(
             )
             try:
                 _trigger_npc_decisions(room)
-                submit_decision(game_id, human_fid, decision, option=option)
+                submit_decision(game_id, human_fid, decision, skip_narrative=True, option=option)
             except Exception as e:
                 logger.warning(f"Room {game_id}: sync NPC trigger failed: {e}")
 
@@ -272,16 +267,12 @@ def command(
     # Retrieve state_changes from resolution result (stored on room by _resolve_and_advance)
     state_changes = getattr(room, "_last_state_changes", {}) or {}
 
-    # Streaming mode: narrative was deferred. Signal the client to open the
-    # narrative-live-stream SSE endpoint. State/map/ranking are already final.
-    from histrategy.server.room_manager import _peek_narrative_context
-
-    narrative_pending = bool(streaming and _peek_narrative_context(game_id))
     # ── 终局结论：优先内存（本回合刚由 resolve 设置），否则从最近回合 narratives._conclusion 恢复 ──
     game_over = getattr(room, "_last_game_over", None)
     if not game_over:
         try:
             import json as _json_go2
+
             from histrategy.db.models import get_quarter_turns as _gqt_go
             _turns_go = _gqt_go(game_id, limit=1)
             if _turns_go:
@@ -292,16 +283,11 @@ def command(
                     game_over = _json_go2.loads(_c_go) if isinstance(_c_go, str) else _c_go
         except Exception:
             pass
-    logger.info(
-        "[room=%s] command() returning: streaming=%s narrative_pending=%s stash_exists=%s",
-        game_id, streaming, narrative_pending, bool(_peek_narrative_context(game_id)),
-    )
-
     return {
         "ok": True,
         "game_id": game_id,
-        "narrative": narrative or ("" if narrative_pending else "The realm is at peace."),
-        "narrative_pending": narrative_pending,
+        "narrative": narrative,
+        "narrative_pending": True,
         "commands": parsed_commands,
         "aftermath": build_aftermath_text(faction_status, lang),
         "state_changes": state_changes,
@@ -313,7 +299,7 @@ def command(
         "year": faction_status.get("year", 207),
         "season": faction_status.get("season", "春"),
         "turn": faction_status.get("turn", 0),
-        "_debug": {"streaming": streaming},
+        "_debug": {"streaming": True},
     }
 
 

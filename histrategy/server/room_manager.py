@@ -363,19 +363,6 @@ def start_game(room_id: str) -> dict:
 # ── Decision & Status ───────────────────────────────
 
 
-def _streaming_enabled() -> bool:
-    """Whether the server runs in streaming mode (HISTRATEGY_STREAMING=1).
-
-    Streaming mode: command() returns after state settles (skip narrative),
-    and narrative-live-stream generates + streams the chronicle afterward.
-    Completion mode (default): command() runs the full resolve incl. narrative
-    and returns everything at once — backward-compatible for library/CLI use.
-    """
-    import os as _os
-
-    return _os.environ.get("HISTRATEGY_STREAMING", "").strip() in ("1", "true", "True", "yes")
-
-
 def submit_decision(
     room_id: str,
     faction_id: str,
@@ -389,7 +376,7 @@ def submit_decision(
     身份由 faction_id 识别（不再需要 user_id）。
 
     Args:
-        skip_narrative: 流式模式下跳过叙事生成（见 _streaming_enabled）。
+        skip_narrative: Defer the chronicle for the web single-player endpoint.
         option: advisor-first 埋点 —— 玩家本轮在三个选项里选了哪个
             （top 上策 / bottom 下策 / custom 玩家决策解析）；自由文本直接提交记 direct。
     """
@@ -504,7 +491,7 @@ def submit_decision(
             return {"ok": False, "error": str(exc), "code": "rate_limited"}
         except Exception as exc:
             logger.exception("[room=%s] resolve failed: %s", room.id, exc)
-            room.phase = type(room.phase).WAITING  # reset on error
+            return {"ok": False, "error": "Resolution failed, please retry"}
 
     status = "resolving" if not pending else "waiting"
     return {
@@ -517,240 +504,11 @@ def submit_decision(
     }
 
 
-def stream_and_persist_narrative(room):
-    """Generator: stream the deferred narrative for a room's latest quarter,
-    then persist it to the quarter_turn row. Used by narrative-live-stream (SSE).
+def stream_and_persist_narrative(room, quarter: int | None = None):
+    """Read the shared chronicle stream or replay its saved result."""
+    from histrategy.server.turn_narrative import stream_narrative
 
-    Streaming mode flow: command() settled state + stashed narrative context on
-    the room (_pending_narrative_ctx). This generator regenerates the chronicle
-    via the narrative engine's streaming API, yields chunks as they arrive, and
-    on completion writes the full text back to the DB (+ in-memory caches) so
-    page reloads and the shared page can replay it.
-
-    Fallbacks:
-      - No stash (pod restart / already generated): if the DB already has a
-        global narrative, replay it in one chunk; else yield an offline chronicle.
-      - LLM failure mid-stream: yield the offline chronicle.
-    """
-    import json as _json
-
-    stashed = _pop_narrative_context(room.id)
-    ctx = stashed.get("ctx") if stashed else None
-    quarter = stashed.get("quarter") if stashed else room.quarter_number
-    ws = room.world_state
-    lang = getattr(room, "metadata", {}).get("lang", "zh") if getattr(room, "metadata", None) else "zh"
-
-    logger.info(
-        "[room=%s] narrative-live-stream: stash=%s quarter=%d ws=%s",
-        room.id, "AVAILABLE" if ctx else "MISSING", quarter, "AVAILABLE" if ws else "MISSING",
-    )
-
-    # ── No stashed context: try to generate narrative from DB data ──
-    if not ctx or not ws:
-        cached = ""
-        faction_decisions = {}
-        try:
-            from histrategy.db.models import get_quarter_turns as _gqt
-
-            db_turns = _gqt(room.id, limit=1)
-            if db_turns:
-                nr = db_turns[-1].get("narratives")
-                loaded = _json.loads(nr) if isinstance(nr, str) else (nr or {})
-                cached = loaded.get("global", "") if isinstance(loaded, dict) else ""
-                # Try to extract faction decisions from quarter_turn for fresh generation
-                fd_raw = db_turns[-1].get("faction_decisions")
-                if fd_raw:
-                    fd_loaded = _json.loads(fd_raw) if isinstance(fd_raw, str) else (fd_raw or {})
-                    if isinstance(fd_loaded, dict):
-                        for fid, data in fd_loaded.items():
-                            if isinstance(data, dict):
-                                faction_decisions[fid] = data.get("decision", "")
-                            elif isinstance(data, str):
-                                faction_decisions[fid] = data
-        except Exception:
-            cached = ""
-
-        # If we have cached narrative, replay it (backward compat)
-        if cached and cached.strip():
-            for para in cached.split("\n"):
-                if para.strip():
-                    yield para
-            return
-
-        # If we have world_state + faction decisions, try to generate fresh
-        if ws and faction_decisions:
-            logger.info(
-                "[room=%s] narrative-live-stream: stash MISSING, generating from DB data",
-                room.id,
-            )
-            # Build a narrative engine and generate fresh
-            llm = _get_llm()
-            narrative_engine = None
-            try:
-                from histrategy.llm.narrative import NarrativeEngine
-                narrative_engine = NarrativeEngine(
-                    llm_adapter=llm, language=lang, scenario=getattr(room, "scenario", "")
-                )
-            except Exception as e:
-                logger.warning("[room=%s] NarrativeEngine init failed: %s", room.id, e)
-
-            chunks: list[str] = []
-            if narrative_engine:
-                try:
-                    for chunk in narrative_engine.generate_global_narrative_stream(
-                        ws=ws,
-                        faction_decisions=faction_decisions,
-                        baseline=None,
-                        macro_delta=None,
-                        history_events=None,
-                        room_id=room.id,
-                        scenario=getattr(room, "scenario", ""),
-                    ):
-                        if chunk:
-                            chunks.append(chunk)
-                            yield chunk
-                except Exception:
-                    logger.error(
-                        "[room=%s] Fallback narrative stream failed: %s",
-                    )
-
-            full = "".join(chunks).strip()
-            if not full and narrative_engine:
-                try:
-                    full = narrative_engine._offline_global_narrative(ws, faction_decisions)
-                except Exception:
-                    full = ""
-                if full:
-                    yield full
-
-            # Persist the generated narrative
-            if full:
-                try:
-                    from histrategy.db.models import update_quarter_turn_narratives
-
-                    narratives = dict.fromkeys(faction_decisions, full)
-                    narratives["global"] = full
-                    update_quarter_turn_narratives(room.id, quarter, narratives)
-                except Exception as e:
-                    logger.warning("[room=%s] Narrative DB persist failed: %s", room.id, e)
-            return
-
-        # No stashed context, no cached narrative, no world_state to generate from.
-        # ── Poll DB: the background thread (_bg_generate_narrative) may still be
-        #     generating the narrative. Instead of immediately returning a fallback
-        #     that makes the user think the command failed, poll every 2s for up to
-        #     30s until the narrative appears in the DB. ──
-        poll_attempts = 0
-        max_poll_attempts = 15  # 15 × 2s = 30s max
-        while poll_attempts < max_poll_attempts:
-            poll_attempts += 1
-            import time as _poll_t
-            _poll_t.sleep(2)
-            try:
-                from histrategy.db.models import get_quarter_turns as _gqt_poll
-                db_turns_poll = _gqt_poll(room.id, limit=1)
-                if db_turns_poll:
-                    nr_poll = db_turns_poll[-1].get("narratives")
-                    loaded_poll = _json.loads(nr_poll) if isinstance(nr_poll, str) else (nr_poll or {})
-                    cached_poll = loaded_poll.get("global", "") if isinstance(loaded_poll, dict) else ""
-                    if cached_poll and cached_poll.strip():
-                        logger.info(
-                            "[room=%s] narrative-live-stream: narrative appeared in DB after %d polls (%.1fs)",
-                            room.id, poll_attempts, poll_attempts * 2.0,
-                        )
-                        for para in cached_poll.split("\n"):
-                            if para.strip():
-                                yield para
-                        return
-            except Exception:
-                pass
-        # Exhausted all polls — genuinely no narrative available.
-        fallback = (
-            "本回合尚未推演完成，请刷新页面查看最新状态。若问题持续，请重新下达政令。"
-            if lang == "zh"
-            else "This turn has not been resolved yet. Please refresh the page. If the problem persists, please re-issue your command."
-        )
-        yield fallback
-        return
-
-    # ── Build a narrative engine (transient — not stored on room) ──
-    llm = _get_llm()
-    narrative_engine = None
-    try:
-        from histrategy.engine.game import GameEngine
-
-        engine = GameEngine(scenario=room.scenario, new_game=True, llm=llm)
-        narrative_engine = getattr(engine, "narrative_engine", None)
-        if narrative_engine:
-            narrative_engine.lang = lang
-    except Exception as e:
-        logger.warning(f"[room={room.id}] narrative engine init failed: {e}")
-        narrative_engine = None
-
-    # Fallback: construct a standalone NarrativeEngine (works offline too — its
-    # _offline_global_narrative needs no LLM). Ensures the stream always yields.
-    if narrative_engine is None:
-        try:
-            from histrategy.llm.narrative import NarrativeEngine
-
-            narrative_engine = NarrativeEngine(
-                llm_adapter=llm, language=lang, scenario=getattr(room, "scenario", "")
-            )
-        except Exception as e:
-            logger.warning(f"[room={room.id}] standalone NarrativeEngine failed: {e}")
-            narrative_engine = None
-
-    chunks: list[str] = []
-    if narrative_engine:
-        try:
-            for chunk in narrative_engine.generate_global_narrative_stream(
-                ws=ws,
-                faction_decisions=ctx.get("all_decisions", {}) or {},
-                baseline=ctx.get("baseline"),
-                macro_delta=ctx.get("macro_delta"),
-                history_events=ctx.get("history_events"),
-                room_id=room.id,
-                scenario=getattr(room, "scenario", ""),
-                # H39c: use the PROCESSED season/year so the streamed chronicle
-                # era matches the turn record (pre-advance), not the advanced one.
-                year=ctx.get("processed_year"),
-                season=ctx.get("processed_season"),
-            ):
-                if chunk:
-                    chunks.append(chunk)
-                    yield chunk
-        except Exception as e:
-            logger.warning(f"[room={room.id}] narrative stream failed: {e}")
-
-    full = "".join(chunks).strip()
-    if not full and narrative_engine:
-        try:
-            full = narrative_engine._offline_global_narrative(ws, ctx.get("all_decisions", {}) or {})
-        except Exception:
-            full = ""
-        if full:
-            yield full
-
-    # ── Persist the full narrative back to the quarter_turn row + caches ──
-    if full:
-        try:
-            from histrategy.db.models import update_quarter_turn_narratives
-
-            narratives = dict(getattr(room, "_last_narratives", {}) or {})
-            narratives["global"] = full
-            for fid in room.slots:
-                narratives[fid] = full
-            room._last_narratives = narratives
-            update_quarter_turn_narratives(room.id, quarter, narratives)
-            # Update in-memory replay history for the matching quarter
-            for h in getattr(room, "_narrative_history", []) or []:
-                if h.get("quarter") == quarter:
-                    h["narrative"] = full
-                    break
-        except Exception as e:
-            logger.warning(f"[room={room.id}] narrative persist failed: {e}")
-
-    # Stash already popped at the top (_pop_narrative_context) — nothing to clear.
+    yield from stream_narrative(room, quarter)
 
 
 def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
@@ -1008,9 +766,7 @@ def _trigger_npc_decisions(room: GameRoom):
     Quarter 0 decisions are cached to disk to avoid redundant LLM calls
     on room creation (same initial state for each scenario).
 
-    Thread-safe: uses _NPC_DECISION_LOCK to prevent concurrent generation
-    for the same room.  Persists via _try_save() inside this function so
-    no window exists between generation and DB write.
+    Prefetched orders are merged into the current quarter's persisted slots.
     """
 
     # ── Re-entry guard ──
@@ -1089,6 +845,7 @@ def _trigger_npc_decisions(room: GameRoom):
                     f"Room {room.id}: NPC Q{room.quarter_number} decisions "
                     f"loaded from repo — {list(ai_only.keys())}"
                 )
+                _persist_npc_decisions(room, ai_only)
                 return
 
     # ── Acquire lock before LLM generation ──
@@ -1104,17 +861,37 @@ def _trigger_npc_decisions(room: GameRoom):
         )
         # 将 AI 决策写入对应的 slot
         for fid, dr in decisions.items():
-            if fid in room.slots:
+            if fid in ai_only:
                 room.slots[fid].submit_decision(dr.decision_text, dr.commands)
 
-        # ── Persist immediately so concurrent _get_room() loads see the decisions ──
-        _try_save(room)
+        _persist_npc_decisions(room, ai_only)
 
         logger.info(f"Room {room.id}: NPC decisions ready — {list(decisions.keys())}")
     except Exception as e:
         logger.error("[room=%s] NPC decision trigger failed: %s", room.id, e)
     finally:
         _NPC_DECISION_LOCK.discard(room.id)
+
+
+def _persist_npc_decisions(room: GameRoom, ai_slots: dict) -> None:
+    """Merge prefetched NPC orders into the same quarter's current slots."""
+    from histrategy.db.connection import execute_one, execute_write, json_dumps, json_loads, transaction
+
+    with transaction():
+        claimed = execute_write(
+            """UPDATE game_room SET quarter_number = quarter_number
+               WHERE id = ? AND quarter_number = ? AND phase = 'waiting'""",
+            (room.id, room.quarter_number),
+        )
+        if not claimed:
+            return
+        row = execute_one("SELECT slots FROM game_room WHERE id = ?", (room.id,))
+        slots = json_loads(row["slots"]) or {}
+        for fid, slot in ai_slots.items():
+            saved = slots.get(fid)
+            if saved and saved.get("pending_decision") is None and slot.has_submitted():
+                slots[fid] = slot.to_dict()
+        execute_write("UPDATE game_room SET slots = ? WHERE id = ?", (json_dumps(slots), room.id))
 
 
 def _get_room(room_id: str) -> GameRoom | None:
@@ -1148,15 +925,6 @@ def _get_room(room_id: str) -> GameRoom | None:
     return None
 
 
-# ── Streaming mode: transient narrative context stash ──
-# _get_room() creates a NEW object from DB each call (no in-memory cache, so it
-# survives pod restarts), which means in-memory attributes set on the room
-# during _resolve_and_advance are lost once command() reloads the room to build
-# its response. This module-level dict bridges that gap: keyed by room_id, it
-# only needs to survive the submit → reload → response → stream window (~1s).
-# stream_and_persist_narrative pops it after generating + persisting the text.
-_NARRATIVE_CONTEXT_STASH: dict[str, dict] = {}
-
 # ── NPC decision generation guard (prevents concurrent triggers) ──
 # When multiple requests hit _get_room() while _trigger_npc_decisions() is
 # running in a background thread, each load sees the stale DB state (NPC
@@ -1164,115 +932,6 @@ _NARRATIVE_CONTEXT_STASH: dict[str, dict] = {}
 # rooms that currently have an NPC generation in flight so concurrent
 # callers skip instead of duplicating LLM work.
 _NPC_DECISION_LOCK: set[str] = set()
-
-
-def _stash_narrative_context(room_id: str, ctx: dict, quarter: int) -> None:
-    """Stash deferred narrative context for pickup across _get_room reloads."""
-    _NARRATIVE_CONTEXT_STASH[room_id] = {"ctx": ctx, "quarter": quarter}
-
-
-def _peek_narrative_context(room_id: str) -> dict | None:
-    """Return the stashed narrative context without removing it."""
-    return _NARRATIVE_CONTEXT_STASH.get(room_id)
-
-
-def _pop_narrative_context(room_id: str) -> dict | None:
-    """Pop (retrieve + remove) the stashed narrative context."""
-    return _NARRATIVE_CONTEXT_STASH.pop(room_id, None)
-
-
-def _bg_generate_narrative(room_id: str, quarter: int, scenario: str, lang: str = "zh") -> None:
-    """Background: generate and persist narrative from stashed context.
-
-    Streaming mode defers narrative generation via _stash_narrative_context.
-    This function consumes the stash in a daemon thread so the narrative is
-    persisted to DB even if the SSE endpoint (narrative-live-stream) is never
-    called or the client disconnects mid-stream.
-
-    After generation the stash is popped so the SSE endpoint doesn't double-
-    generate — it will find the persisted narrative in DB and replay it.
-    """
-    import time as _t
-    _t0 = _t.time()
-
-    stashed = _peek_narrative_context(room_id)
-    if not stashed:
-        logger.warning("[room=%s] bg_narrative: no stashed context, skipping", room_id)
-        print(f"⏱ [room={room_id}] bg_narrative NO_STASH", flush=True)
-        return
-
-    ctx = stashed.get("ctx")
-    if not ctx:
-        logger.warning("[room=%s] bg_narrative: empty context, skipping", room_id)
-        print(f"⏱ [room={room_id}] bg_narrative EMPTY_CTX", flush=True)
-        return
-
-    # Build a narrative engine
-    llm = _get_llm()
-    narrative_engine = None
-    try:
-        from histrategy.llm.narrative import NarrativeEngine
-        narrative_engine = NarrativeEngine(
-            llm_adapter=llm, language=lang, scenario=scenario
-        )
-    except Exception as e:
-        logger.warning("[room=%s] bg_narrative: NarrativeEngine init failed: %s", room_id, e)
-        print(f"⏱ [room={room_id}] bg_narrative INIT_FAIL {_t.time()-_t0:.1f}s: {e}", flush=True)
-        return
-
-    if not narrative_engine:
-        return
-
-    # Generate narrative from stashed context
-    try:
-        all_decisions = ctx.get("all_decisions", {})
-        baseline = ctx.get("baseline")
-        macro_delta = ctx.get("macro_delta")
-        history_events = ctx.get("history_events")
-
-        # Reload room to get WorldState (persisted by _save_v3_state_to_db before this thread runs)
-        room = _get_room(room_id)
-        ws = room.world_state if room else None
-
-        full_text = narrative_engine.generate_global_narrative(
-            ws=ws,
-            faction_decisions=all_decisions,
-            baseline=baseline,
-            macro_delta=macro_delta,
-            history_events=history_events,
-            room_id=room_id,
-            scenario=scenario,
-        )
-    except Exception as e:
-        logger.warning("[room=%s] bg_narrative: generation failed: %s", room_id, e)
-        print(f"⏱ [room={room_id}] bg_narrative GEN_FAIL {_t.time()-_t0:.1f}s: {e}", flush=True)
-        return
-
-    if not full_text or not full_text.strip():
-        logger.warning("[room=%s] bg_narrative: empty output, skipping persist", room_id)
-        # Don't pop stash — SSE can still regenerate
-        print(f"⏱ [room={room_id}] bg_narrative EMPTY {_t.time()-_t0:.1f}s", flush=True)
-        return
-
-    # Persist to DB
-    try:
-        from histrategy.db.models import update_quarter_turn_narratives
-        narratives = dict.fromkeys(all_decisions, full_text)
-        narratives["global"] = full_text
-        update_quarter_turn_narratives(room_id, quarter, narratives)
-        logger.info(
-            "[room=%s] bg_narrative: persisted %d chars in %.1fs",
-            room_id, len(full_text), _t.time() - _t0,
-        )
-        print(f"⏱ [room={room_id}] bg_narrative PERSISTED {len(full_text)} chars {_t.time()-_t0:.1f}s", flush=True)
-    except Exception as e:
-        logger.warning("[room=%s] bg_narrative: DB persist failed: %s", room_id, e)
-        print(f"⏱ [room={room_id}] bg_narrative PERSIST_FAILED {_t.time()-_t0:.1f}s: {e}", flush=True)
-        # Don't pop stash — let SSE regenerate and persist
-        return
-
-    # Only pop the stash if persist succeeded (so SSE finds cached narrative)
-    _pop_narrative_context(room_id)
 
 
 def _init_world_state(room: GameRoom) -> None:
@@ -1386,7 +1045,7 @@ def _check_credit_before_turn(room) -> bool:
 
 def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
     from histrategy.engine.decision_bus import collect_all_decisions
-    from histrategy.engine.engine_switch import EngineMode, detect_engine_mode
+    from histrategy.engine.engine_switch import detect_engine_mode
     from histrategy.engine.game_room import RoomPhase
 
     if room.phase.value == "resolving":
@@ -1419,11 +1078,9 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
         llm.set_room_context(room.id, room.quarter_number + 1, room.scenario, lang=lang)
     decisions = collect_all_decisions(room, ws, llm=llm, turn_memory=room.turn_summaries, lang=lang)
 
-    if engine_mode == EngineMode.V2:
-        result = _resolve_v2_or_v3(room, ws, decisions, llm, mode="v2")
-    else:
-        # V3 (merged V3+Macro)
-        result = _resolve_v2_or_v3(room, ws, decisions, llm, mode="v3", skip_narrative=skip_narrative)
+    previous_quarter = room.quarter_number
+    old_state = _capture_faction_state(ws, room=room)
+    result = _resolve_v2_or_v3(room, ws, decisions, llm, engine_mode, old_state, skip_narrative)
 
     # H39c: 记录本回合实际推演的（推进前）年/季，供回合记录使用。
     # 避免回合记录显示"推进后的季节"（Q1 实际在冬推演却记成春）。
@@ -1471,14 +1128,6 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
     if len(room._narrative_history) > 20:
         room._narrative_history = room._narrative_history[-20:]
 
-    # ── NPC territory combat resolution ──
-    # After LLM generates NPC decisions, run deterministic combat for any
-    # military actions. Without this, NPC battles are pure narrative fiction
-    # that never changes territory ownership.
-    _resolve_npc_territory_combat(room, ws, decisions)
-
-    # 势力永生：不再有灭亡同步（无势力会被标记 inactive）。
-
     if result.turn_summary:
         room.turn_summaries.append(result.turn_summary)
         if len(room.turn_summaries) > 8:
@@ -1493,18 +1142,6 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
     #     response and the background thread handles it correctly.
     #     collect_all_decisions() during resolution serves as a safety
     #     net if the background thread hasn't finished yet.
-
-    # ── Auto-expire stale policies ──
-    try:
-        from histrategy.db.models import advance_policies
-        expired = advance_policies(room.id, room.quarter_number)
-        if expired:
-            logging.getLogger("histrategy.room").info(
-                "[room=%s] Policy auto-expiry: %d policies expired at quarter %d",
-                room.id, expired, room.quarter_number,
-            )
-    except Exception as e:
-        logger.warning("[room=%s] Policy auto-expiry check failed: %s", room.id, e)
 
     # 同步 WorldState 的 year/season 到 room（否则网页永远显示初始值）
     if hasattr(ws, "year"):
@@ -1535,138 +1172,40 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
         )
         logger.info("[room=%s] 终局: max_quarters 到达, phase=FINISHED, conclusion persisted", room.id)
 
-    _try_save(room, ws_dict)
-    _save_quarter(room, decisions, result)
+    from histrategy.db.connection import execute_write, transaction
+    from histrategy.db.models import advance_policies, save_room
+
+    with transaction():
+        claimed = execute_write(
+            "UPDATE game_room SET quarter_number = quarter_number WHERE id = ? AND quarter_number = ?",
+            (room.id, previous_quarter),
+        )
+        if not claimed:
+            raise RuntimeError("Room advanced while this quarter was resolving")
+        _save_quarter_state(room, ws, old_state)
+        advance_policies(room.id, room.quarter_number)
+        save_room(room, ws_dict)
+        _save_quarter(room, decisions, result)
     _write_backup(room, ws_dict)
 
-    # ── Streaming mode: stash the deferred narrative context (module-level, so
-    #    it survives the _get_room reload in command()). Keyed by room_id +
-    #    just-produced quarter so narrative-live-stream updates the right row. ──
-    if skip_narrative and getattr(result, "narrative_context", None):
-        _stash_narrative_context(room.id, result.narrative_context, room.quarter_number)
-        print(
-            f"⏱ [room={room.id}] STASHED narrative: quarter={room.quarter_number} keys={list(result.narrative_context.keys())}",
-            flush=True,
-        )
-        # ── Background: generate real LLM narrative and persist to DB ──
-        # The SSE endpoint (narrative-live-stream) remains the interactive path,
-        # but shared pages and page reloads need the real narrative regardless
-        # of whether the client called SSE. This background thread guarantees
-        # the DB gets a real LLM chronicle within ~30s.
-        import threading as _thr
+    if result.narrative_context:
+        from histrategy.server.turn_narrative import start_narrative
 
-        def _bg_generate_narrative(r, stashed_ctx, stashed_quarter, stashed_lang, stashed_scenario):
-            import time as _t
-            _t0 = _t.time()
-            try:
-                llm2 = _get_llm()
-                from histrategy.llm.narrative import NarrativeEngine
-                eng = NarrativeEngine(
-                    llm_adapter=llm2, language=stashed_lang,
-                    scenario=stashed_scenario,
-                )
-                ws_current = r.world_state
-                if not ws_current:
-                    return
-                faction_decisions = stashed_ctx.get("all_decisions", {}) or {}
-                if isinstance(faction_decisions, dict):
-                    # Convert DecisionResult objects to plain decision text
-                    fd_plain = {}
-                    for fid, val in faction_decisions.items():
-                        if hasattr(val, "decision_text"):
-                            fd_plain[fid] = val.decision_text
-                        elif isinstance(val, dict):
-                            fd_plain[fid] = val.get("decision", str(val))
-                        else:
-                            fd_plain[fid] = str(val)
-                    faction_decisions = fd_plain
+        start_narrative(room, result.narrative_context, llm)
 
-                chunks = []
-                for chunk in eng.generate_global_narrative_stream(
-                    ws=ws_current,
-                    faction_decisions=faction_decisions,
-                    baseline=stashed_ctx.get("baseline"),
-                    macro_delta=stashed_ctx.get("macro_delta"),
-                    history_events=stashed_ctx.get("history_events"),
-                    room_id=r.id,
-                    scenario=stashed_scenario,
-                ):
-                    if chunk:
-                        chunks.append(chunk)
-                full = "".join(chunks).strip()
-                if full:
-                    from histrategy.db.models import update_quarter_turn_narratives
-                    narratives = {"global": full}
-                    update_quarter_turn_narratives(r.id, stashed_quarter, narratives)
-                    logger.info(
-                        "[room=%s] bg narrative persisted: %d chars in %.1fs",
-                        r.id, len(full), _t.time() - _t0,
-                    )
-            except Exception as e:
-                logger.warning(
-                    "[room=%s] bg narrative generation failed: %s",
-                    r.id, str(e)[:200],
-                )
+    if room.phase == RoomPhase.FINISHED:
+        return
 
-        _thr.Thread(
-            target=_bg_generate_narrative,
-            args=(room, result.narrative_context, room.quarter_number,
-                  getattr(room, "metadata", {}).get("lang", "zh") if getattr(room, "metadata", None) else "zh",
-                  getattr(room, "scenario", "") or ""),
-            daemon=True,
-        ).start()
-        print(
-            f"⏱ [room={room.id}] BG narrative thread started: quarter={room.quarter_number}",
-            flush=True,
-        )
+    # Prefetch next-quarter NPC orders without rewriting the committed world.
+    import threading
 
-    # ── H31a-B2: pre-generate NEXT quarter's NPC decisions in the BACKGROUND ──
-    # This is ~30-40s of LLM latency that used to block the /command response.
-    # Moving it off the critical path lets it overlap with the human's
-    # think-time (reading the narrative + typing the next decision).
-    #
-    # Race-safety (the reason a prior async attempt was reverted): the previous
-    # version let the main thread's _try_save run BEFORE the worker submitted
-    # decisions, persisting an empty NPC slot. Here the worker owns its OWN
-    # _try_save AFTER submitting, so the DB always ends up with the decisions.
-    # If a reload/command arrives before the worker finishes (or the pod
-    # restarts), the _get_room safety net re-triggers synchronously — correct,
-    # just without the speedup. Worst case == old behavior; best case saves ~30s.
-    def _bg_pregen_next_npc(r, wsd):
-        import time as _t
-
-        _t0 = _t.time()
+    if os.environ.get("HISTRATEGY_NPC_PREGEN_ASYNC", "1") == "1" and not os.environ.get("PYTEST_CURRENT_TEST"):
         try:
-            _trigger_npc_decisions(r)
-            _try_save(r, wsd)
-            print(f"⏱ [room={r.id}] bg npc pre-gen {_t.time() - _t0:.1f}s", flush=True)
-        except Exception as e:
-            logger.warning("[room=%s] bg NPC pre-gen failed: %s", r.id, e)
-
-    try:
-        import os
-        import threading
-
-        # Run synchronously under pytest (daemon-thread DB writes race with the
-        # shared test SQLite DB and cause flaky "database is locked" errors) or
-        # when explicitly disabled. Async is the production default.
-        _async_pregen = (
-            os.environ.get("HISTRATEGY_NPC_PREGEN_ASYNC", "1") == "1"
-            and not os.environ.get("PYTEST_CURRENT_TEST")
-        )
-        if _async_pregen:
-            threading.Thread(
-                target=_bg_pregen_next_npc, args=(room, ws_dict), daemon=True
-            ).start()
-        else:
-            _trigger_npc_decisions(room)
-            _try_save(room, ws_dict)
-    except Exception as e:
-        # If we can't spawn the thread, fall back to synchronous generation
-        logger.warning("[room=%s] bg thread spawn failed, running sync: %s", room.id, e)
+            threading.Thread(target=_trigger_npc_decisions, args=(room,), daemon=True).start()
+        except RuntimeError:
+            logger.exception("Could not prefetch NPC decisions for room %s", room.id)
+    else:
         _trigger_npc_decisions(room)
-        _try_save(room, ws_dict)
-
 
 
 def _capture_faction_state(ws, room=None) -> dict:
@@ -1820,123 +1359,40 @@ def _resolve_faction_population(faction, ws, territories_list, old_row) -> int:
     return 0
 
 
-def _resolve_v2_or_v3(room, ws, decisions, llm, mode, skip_narrative: bool = False):
-    """Resolve using QuarterlyResolver — V2 (deterministic) or V3 (LLM-augmented).
+def _resolve_v2_or_v3(room, ws, decisions, llm, mode, old_state, skip_narrative: bool):
+    """Settle the quarter using the configured engine and return its result."""
+    from histrategy.engine.engine_switch import EngineMode
+    from histrategy.engine.game import GameEngine
+    from histrategy.engine.quarterly_resolver import QuarterlyResolver
 
-    V2: TurnController + IntentParser only (zero LLM).
-    V3: Full engine stack (MacroPolicy, Narrative, BlackSwan, Guardrail, StateApplier).
-
-    skip_narrative: V3 streaming mode — settle state but defer narrative (see
-    QuarterlyResolver.resolve). Ignored for V2 (no narrative engine).
-    """
-    from histrategy.engine.quarterly_resolver import QuarterlyResolver, _extract_state_changes
-
-    # ── Capture pre-resolution state ──
-    old_state = _capture_faction_state(ws, room=room)
-
-    # ── Snapshot territory ownership BEFORE simulation (Bug H35k) ──
-    # The V3 baseline engine clears ws.territories during execute_turn.
-    # Save the territory→owner mapping now so _save_v3_state_to_db can
-    # restore it even if ws.territories is empty after simulation.
-    pre_territories: dict[str, list[dict]] = {}
-    for tid, t in ws.territories.items():
-        owner = getattr(t, "owner_id", "") or ""
-        if owner and owner in ws.factions:
-            pop = getattr(t, "population", 0)
-            pre_territories.setdefault(owner, []).append(
-                {"id": tid, "name": getattr(t, "name", tid), "population": pop}
-            )
-    # Also deep-copy ws.territories dict itself (Territory objects) so we
-    # can restore it after simulation for world_state serialization.
-    _saved_territories = dict(ws.territories) if ws.territories else {}
-
-    # ── Create temporary GameEngine to access sub-engines ──
     try:
-        from histrategy.engine.game import GameEngine
         engine = GameEngine(scenario=room.scenario, new_game=True, llm=llm)
-        engine.world_state_v2 = ws
-        if mode == "v3":
-            for slot in room.human_slots():
-                engine.set_player_faction(slot.faction_id)
-                break
-    except Exception as e:
-        logger.warning(f"GameEngine init for {mode.upper()} failed: {e}, using bare resolver")
+    except Exception:
+        logger.exception("Could not initialize %s; using the bare quarterly resolver", mode.value)
         resolver = QuarterlyResolver()
-        # H39b: guardrail now runs INSIDE resolve (before narrative) so the
-        # narrative, state_changes and turn_delta all reflect the final values.
-        result = resolver.resolve(
-            room, ws, decisions, llm=llm, skip_narrative=skip_narrative,
-            guardrail_pre_state=old_state,
-        )
-        _sync_faction_territories(ws)
-        # Re-extract state_changes AFTER _sync_faction_territories so the API
-        # returns post-sync territory lists.
-        from histrategy.engine.quarterly_resolver import _extract_state_changes
-        result.state_changes = _extract_state_changes(ws, decisions)
-        _save_v3_state_to_db(room, ws, decisions, result, old_state, pre_territories)
-        # Restore ws.territories for world_state serialization (Bug H35k)
-        if _saved_territories and not ws.territories:
-            ws.territories.clear()
-            ws.territories.update(_saved_territories)
-        return result
+    else:
+        if mode == EngineMode.V2:
+            resolver = QuarterlyResolver(intent_parser=engine.intent_parser, turn_controller=engine.turn_controller)
+        else:
+            resolver = QuarterlyResolver(
+                intent_parser=engine._macro_parser,
+                turn_controller=engine.turn_controller,
+                history_engine=engine.history_engine,
+                macro_policy_engine=engine._macro_sim,
+                narrative_engine=engine.narrative_engine,
+                black_swan_injector=engine._black_swan,
+                guardrail_validator=getattr(engine, "guardrail_validator", None),
+                state_applier=getattr(engine, "state_applier", None),
+            )
+            lang = getattr(room, "metadata", {}).get("lang", "zh")
+            if resolver.macro_policy_engine:
+                resolver.macro_policy_engine.lang = lang
+            if resolver.narrative_engine:
+                resolver.narrative_engine.lang = lang
 
-    # ── Build resolver based on mode ──
-    if mode == "v2":
-        resolver = QuarterlyResolver(
-            intent_parser=getattr(engine, "intent_parser", None),
-            turn_controller=getattr(engine, "turn_controller", None),
-        )
-    else:  # v3
-        resolver = QuarterlyResolver(
-            intent_parser=getattr(engine, "_macro_parser", None),
-            turn_controller=getattr(engine, "turn_controller", None),
-            history_engine=getattr(engine, "history_engine", None),
-            macro_policy_engine=getattr(engine, "_macro_sim", None),
-            narrative_engine=getattr(engine, "narrative_engine", None),
-            black_swan_injector=getattr(engine, "_black_swan", None),
-            guardrail_validator=getattr(engine, "guardrail_validator", None),
-            state_applier=getattr(engine, "state_applier", None),
-        )
-        # Override language from room metadata on all LLM engines
-        lang = getattr(room, "metadata", {}).get("lang", "zh")
-        if resolver.macro_policy_engine:
-            resolver.macro_policy_engine.lang = lang
-        if resolver.narrative_engine:
-            resolver.narrative_engine.lang = lang
-
-    # H39b: guardrail clamp now runs INSIDE resolve() BEFORE narrative generation,
-    # so narrative / state_changes / turn_delta all reflect the same final values.
-    # (Previously clamped post-resolve → narrative showed pre-clamp numbers.)
-    result = resolver.resolve(
-        room, ws, decisions, llm=llm, skip_narrative=skip_narrative,
-        guardrail_pre_state=old_state,
+    return resolver.resolve(
+        room, ws, decisions, llm=llm, skip_narrative=skip_narrative, guardrail_pre_state=old_state
     )
-
-    # ── Sync faction.territories from ws.territories[].owner_id ──
-    # The baseline (execute_turn) mutates ws.territories[].owner_id but does
-    # NOT update faction.territories. Without this sync, _territories_to_list
-    # and _serialize_world_state produce empty territory lists, and the next
-    # turn loads a WorldState with all factions reset to defaults (Bug H35g).
-    _sync_faction_territories(ws)
-
-    _save_v3_state_to_db(room, ws, decisions, result, old_state, pre_territories)
-
-    # ── Restore ws.territories after simulation (Bug H35k) ──
-    # The V3 engine clears ws.territories during execute_turn. Restore from
-    # pre-simulation snapshot so _serialize_world_state (called later in
-    # _try_save) saves correct territory data for the next turn's reload.
-    if _saved_territories and not ws.territories:
-        logger.warning(
-            "[room=%s] H35k: restoring ws.territories (%d territories) after simulation cleared them",
-            room.id, len(_saved_territories))
-        ws.territories.clear()
-        ws.territories.update(_saved_territories)
-    elif not _saved_territories:
-        logger.warning(
-            "[room=%s] H35k: _saved_territories was EMPTY at start — world_state already corrupted!",
-            room.id)
-
-    return result
 
 
 # ── DB Save Helpers ─────────────────────────────────────────────
@@ -1959,19 +1415,7 @@ def _safe_float(val, default=0.0):
 
 
 def _sync_faction_territories(ws):
-    """Sync faction.territories from ws.territories[].owner_id.
-
-    The V2/V3 baseline (execute_turn) mutates ws.territories[].owner_id for
-    territory ownership but does NOT update faction.territories. Without this
-    sync, _territories_to_list returns [] and _serialize_world_state saves
-    factions with empty territory lists — causing every faction to reset to
-    dataclass defaults (strength=5000, territories=[]) on the next DB round-trip.
-
-    H18e-fix: factions with NO territories are now explicitly cleared (previously
-    they retained stale territory lists → 一城多主). H18d: empty/invalid owner_id
-    values are logged for diagnosis.
-    """
-    # Build {faction_id: [territory_ids]} from territory.owner_id
+    """Rebuild faction territory lists from the authoritative owner of each city."""
     owner_map: dict[str, list[str]] = {}
     for tid, territory in ws.territories.items():
         owner = getattr(territory, "owner_id", "") or ""
@@ -1991,22 +1435,8 @@ def _sync_faction_territories(ws):
         faction.territories = list(owner_map.get(fid, []))
 
 
-def _territories_to_list(ws, faction) -> list[dict]:
-    """Serialize faction territories to [{id, name, population}] list."""
-    result = []
-    for tid in faction.territories:
-        t = ws.territories.get(tid)
-        pop = getattr(t, "population", 0) if t else 0
-        result.append({"id": tid, "name": t.name if t else tid, "population": pop})
-    return result
-
-
 def _territories_from_owner(ws, faction_id: str) -> list[dict]:
-    """Build territory list by scanning ws.territories for matching owner_id.
-
-    More robust than _territories_to_list — doesn't depend on faction.territories
-    being synced. Used as fallback when faction.territories is stale/empty (Bug H35i).
-    """
+    """Serialize the territories owned by one faction."""
     result = []
     for tid, t in ws.territories.items():
         owner = getattr(t, "owner_id", "") or ""
@@ -2170,170 +1600,67 @@ def _clamp_extreme_changes(ws, old_state: dict):
                 faction.food = _FOOD_FLOOR_ABSOLUTE
 
 
-def _save_v3_state_to_db(room, ws, decisions, result, old_state: dict, pre_territories: dict | None = None):
-    """将 V3 仿真结果写入 game_state + policy_state + turn_delta 表。
-
-    使用逐势力 try/except 保障：单个势力故障不影响其他势力持久化。
-
-    pre_territories: {faction_id: [{id, name, population}]} captured BEFORE
-        simulation. Used as fallback when ws.territories is cleared by engine.
-    """
+def _save_quarter_state(room, ws, old_state: dict) -> None:
+    """Store snapshots, policies, and deltas from the final world state."""
     from histrategy.db.models import save_game_state, save_policy_state, save_turn_delta
 
-    success_count = 0
-    error_count = 0
-
-    # quarter_number 策略：resolve 在 advance_quarter() 之前执行（见 resolve() line ~1014）。
-    # room.quarter_number 是「即将过去的季度」。写入时使用 +1 表示「刚产出的新季度」。
-    # 与 V1 save_v1_state_to_db 的 room.quarter_number + 1 策略一致。
-    next_quarter = room.quarter_number + 1
-
+    quarter = room.quarter_number
     for fid, faction in ws.factions.items():
-        try:
-            if not faction.is_active:
-                continue
+        if not faction.is_active or not _is_settled_faction(ws, fid):
+            continue
 
-            # 2026-10-04：布景势力（minor_npc / npc_only）不写 game_state /
-            # turn_delta。用户裁定「罗马 4 个、三国 3 个势力需要每回合结算
-            # 状态」；替他们算出来的漂移只会污染分享页与统计。
-            if not _is_settled_faction(ws, fid):
-                continue
-
-            # ── 城池列表 ──
-            # Bug H35i: _territories_to_list depends on faction.territories,
-            # which may be stale/empty after simulation. Fall back to scanning
-            # ws.territories by owner_id to ensure territories are never lost.
-            territories_list = _territories_to_list(ws, faction)
-            if not territories_list and ws:
-                territories_list = _territories_from_owner(ws, fid)
-            # Bug H35k: ws.territories may be entirely empty after simulation.
-            # Use pre-simulation snapshot as final fallback — but ONLY when the
-            # whole world map is missing (true engine data loss). A faction with
-            # 0 owned territories while ws.territories is intact is the LEGITIMATE
-            # post-war outcome (full wipe → exile). Resurrecting pre_territories
-            # there ghost-writes lost cities into game_state for a quarter
-            # (90a7cac Q1: shu wiped by cao yet saved with xinye+jiangxia →
-            # 一城双主 until Q2's save). state_changes (extracted from the same
-            # ws AFTER _sync_faction_territories) was already correct — only the
-            # DB snapshot lied.
-            if (not territories_list and pre_territories
-                    and fid in pre_territories
-                    and ws and not getattr(ws, "territories", None)):
-                territories_list = list(pre_territories[fid])
-
-            # ── 政策字典（输入验证） ──
-            policies = getattr(faction, "policies", {}) or {}
-            if not isinstance(policies, dict):
-                logger.warning(
-                    f"V3 DB save: policies is not a dict for {fid} "
-                    f"(type={type(policies).__name__}), falling back to empty dict. "
-                    f"room={room.id}"
-                )
-                policies = {}
-
-            # ── 保存完整状态快照 (game_state) ──
-            # 使用 quarter_number + 1：V1 一致策略。
-            # resolve 在 advance_quarter() 之前执行，当前 quarter 尚未递增。
-            # 写入的 quarter 是「这个 resolve 产出的数据对应的新季度」。
-            next_quarter = room.quarter_number + 1
-
-            # Compute population from territory objects (FactionState has no
-            # native population field — it's derived from Territory.population).
-            # Territory.population defaults to 50000. Use getattr for safety
-            # against serialized Territory dicts or missing keys after DB round-trip.
-            computed_population = _resolve_faction_population(
-                faction, ws, territories_list, old_state.get(fid)
-            )
-
-            save_game_state(
-                room_id=room.id,
-                quarter_number=next_quarter,
-                faction_id=fid,
-                population=computed_population,
-                troops=_safe_int(getattr(faction, "strength_actual", 0)),
-                food=_safe_float(faction.food),
-                treasury=_safe_float(faction.treasury),
-                morale=_safe_int(getattr(faction, "morale_actual", 50)),
-                territories=territories_list if isinstance(territories_list, list) else [],
-                policies=policies,
-                is_active=bool(faction.is_active),
-            )
-
-            # ── 保存政策变更 (policy_state) ──
-            if policies:
-                for policy_name, policy_info in policies.items():
-                    try:
-                        if isinstance(policy_info, dict):
-                            save_policy_state(
-                                room_id=room.id,
-                                quarter_number=next_quarter,
-                                faction_id=fid,
-                                policy_type=policy_info.get("type", "law"),
-                                policy_name=policy_name,
-                                policy_level=policy_info.get("level", 1),
-                                params=policy_info.get("params", {}),
-                                status=policy_info.get("status", "active"),
-                            )
-                    except Exception as policy_err:
-                        logger.warning(
-                            f"V3 DB save: policy_state failed for {fid}/{policy_name}: {policy_err}",
-                            exc_info=True,
-                        )
-
-            # ── 保存五项增量 (turn_delta) ──
-            if fid in old_state:
-                try:
-                    old = old_state[fid]
-                    delta_map = [
-                        (
-                            # 必须复用**真正落库的那个值**（computed_population）。
-                            # 旧代码在这里另调用 _capture_faction_population()，它对
-                            # "无城池"势力返回 0 → 与 game_state 的 50000 自相矛盾，
-                            # 玩家屏幕上每回合演一次"人口 50000 → 0"的假灾难
-                            # （全库 25.1% 的 population delta 都是这么来的）。
-                            "population",
-                            _safe_int(old.get("population", 0)),
-                            _safe_int(computed_population),
-                        ),
-                        ("troops", _safe_int(old.get("troops", 0)), _safe_int(getattr(faction, "strength_actual", 0))),
-                        ("food", _safe_float(old.get("food", 0)), _safe_float(faction.food)),
-                        ("treasury", _safe_float(old.get("treasury", 0)), _safe_float(faction.treasury)),
-                        ("morale", _safe_int(old.get("morale", 50)), _safe_int(getattr(faction, "morale_actual", 50))),
-                    ]
-                    for delta_type, old_val, new_val in delta_map:
-                        if old_val == new_val:
-                            continue
-                        save_turn_delta(
-                            room_id=room.id,
-                            quarter_number=next_quarter,
-                            faction_id=fid,
-                            delta_type=delta_type,
-                            old_value=old_val,
-                            new_value=new_val,
-                            reason="V3 hybrid simulation",
-                            source="v3_hybrid",
-                        )
-                except Exception as delta_err:
-                    logger.warning(
-                        f"V3 DB save: turn_delta failed for {fid}: {delta_err}",
-                        exc_info=True,
-                    )
-
-            success_count += 1
-
-        except Exception as faction_err:
-            error_count += 1
-            logger.warning(
-                f"V3 DB save failed for faction '{fid}': {faction_err}",
-                exc_info=True,
-            )
-
-    if error_count > 0:
-        logger.warning(
-            f"V3 DB save: {success_count} factions saved, {error_count} failed. room={room.id} q={room.quarter_number}"
+        territories = _territories_from_owner(ws, fid)
+        previous = old_state.get(fid)
+        values = {
+            "population": _resolve_faction_population(faction, ws, territories, previous),
+            "troops": _safe_int(faction.strength_actual),
+            "food": _safe_float(faction.food),
+            "treasury": _safe_float(faction.treasury),
+            "morale": _safe_int(faction.morale_actual, 50),
+        }
+        policies = getattr(faction, "policies", {})
+        if not isinstance(policies, dict):
+            policies = {}
+        save_game_state(
+            room_id=room.id,
+            quarter_number=quarter,
+            faction_id=fid,
+            territories=territories,
+            policies=policies,
+            is_active=True,
+            **values,
         )
-    elif success_count > 0:
-        logger.info(f"V3 DB save: {success_count} factions saved successfully. room={room.id} q={room.quarter_number}")
+
+        for name, policy in policies.items():
+            if isinstance(policy, dict):
+                save_policy_state(
+                    room_id=room.id,
+                    quarter_number=quarter,
+                    faction_id=fid,
+                    policy_type=policy.get("type", "law"),
+                    policy_name=name,
+                    policy_level=policy.get("level", 1),
+                    params=policy.get("params", {}),
+                    status=policy.get("status", "active"),
+                )
+
+        if previous is None:
+            continue
+        for kind, value in values.items():
+            default = 50 if kind == "morale" else 0
+            convert = _safe_float if kind in ("food", "treasury") else _safe_int
+            old_value = convert(previous.get(kind), default)
+            if old_value != value:
+                save_turn_delta(
+                    room_id=room.id,
+                    quarter_number=quarter,
+                    faction_id=fid,
+                    delta_type=kind,
+                    old_value=old_value,
+                    new_value=value,
+                    reason="V3 hybrid simulation",
+                    source="v3_hybrid",
+                )
 
 
 def _get_llm():
@@ -2394,357 +1721,103 @@ def _resolve_decision_option(source: str, recorded: str | None) -> str | None:
 
 
 def _save_quarter(room, decisions, result):
-    try:
-        from histrategy.db.models import save_quarter_turn
+    from histrategy.db.models import save_quarter_turn
 
-        # advisor-first 埋点：玩家本轮选了哪个选项（由 submit_decision 写入 metadata）
-        room_options = {}
-        _meta = getattr(room, "metadata", None)
-        if isinstance(_meta, dict) and isinstance(_meta.get("decision_options"), dict):
-            room_options = _meta["decision_options"]
+    # advisor-first 埋点：玩家本轮选了哪个选项（由 submit_decision 写入 metadata）
+    room_options = {}
+    _meta = getattr(room, "metadata", None)
+    if isinstance(_meta, dict) and isinstance(_meta.get("decision_options"), dict):
+        room_options = _meta["decision_options"]
 
-        fd = {}
-        for fid, dr in decisions.items():
-            # Serialize commands to plain dicts — PolicyCommand / Command objects
-            # must be converted before JSON storage, otherwise they become
-            # Python repr strings like "Command(type=...)".
-            raw_cmds = dr.commands if dr.commands else []
-            serialized_cmds = []
-            for c in raw_cmds:
-                if hasattr(c, 'to_dict'):
-                    serialized_cmds.append(c.to_dict())
-                elif hasattr(c, '__dataclass_fields__'):
-                    # dataclasses.asdict fallback
-                    import dataclasses
-                    serialized_cmds.append(dataclasses.asdict(c))
-                elif isinstance(c, dict):
-                    serialized_cmds.append(c)
-                else:
-                    # Last resort: try dict() constructor
-                    try:
-                        serialized_cmds.append(dict(c))
-                    except (TypeError, ValueError):
-                        serialized_cmds.append(str(c))
-
-            entry = {
-                "decision": dr.decision_text,
-                "commands": serialized_cmds,
-                "source": dr.source,
-            }
-            # advisor-first 埋点：只对人类玩家写 `_option`（NPC 不关心）
-            _opt = _resolve_decision_option(
-                getattr(dr, "source", ""), (room_options or {}).get(fid)
-            )
-            if _opt:
-                entry["_option"] = _opt
-            fd[fid] = entry
-        # Collect per-turn token usage from llm_call_log
-        token_usage = _collect_quarter_tokens(room.id, room.quarter_number)
-
-        # Serialize baseline TurnResult to dict for DB storage
-        baseline_dict = None
-        baseline = getattr(result, "baseline", None)
-        if baseline is not None:
-            from histrategy.db.models import _json_safe_deep_convert
-            try:
+    fd = {}
+    for fid, dr in decisions.items():
+        # Serialize commands to plain dicts — PolicyCommand / Command objects
+        # must be converted before JSON storage, otherwise they become
+        # Python repr strings like "Command(type=...)".
+        raw_cmds = dr.commands if dr.commands else []
+        serialized_cmds = []
+        for c in raw_cmds:
+            if hasattr(c, 'to_dict'):
+                serialized_cmds.append(c.to_dict())
+            elif hasattr(c, '__dataclass_fields__'):
+                # dataclasses.asdict fallback
                 import dataclasses
-                raw = dataclasses.asdict(baseline)
-                baseline_dict = _json_safe_deep_convert(raw)
-            except (TypeError, Exception):
-                baseline_dict = {"_serialization_error": str(type(baseline))}
+                serialized_cmds.append(dataclasses.asdict(c))
+            elif isinstance(c, dict):
+                serialized_cmds.append(c)
+            else:
+                # Last resort: try dict() constructor
+                try:
+                    serialized_cmds.append(dict(c))
+                except (TypeError, ValueError):
+                    serialized_cmds.append(str(c))
 
-        # Serialize macro_delta (already a dict)
-        macro_dict = getattr(result, "macro_delta", None) or None
-
-        # Extract notable_events from baseline (auto-recruitment, maintenance, desertion)
-        # for shared page visibility (H35y).
-        notable = getattr(baseline, "notable_events", None) if baseline is not None else None
-
-        save_quarter_turn(
-            room.id,
-            room.quarter_number,
-            # H39c: 用本回合实际推演的（推进前）年/季，而非推进后的值 —
-            # 否则回合记录的季节永远比实际推演季节快一季（Q1 冬推演却记春）。
-            getattr(room, "_turn_processed_year", None) or room.year,
-            getattr(room, "_turn_processed_season", None) or room.season,
-            faction_decisions=fd,
-            baseline_result=baseline_dict,
-            macro_delta=macro_dict,
-            narratives=_enrich_narratives_with_npc(
-                result.narratives or {}, decisions, room, baseline_notable=notable
-            ),
-            state_changes=result.state_changes,
-            token_usage=token_usage,
+        entry = {
+            "decision": dr.decision_text,
+            "commands": serialized_cmds,
+            "source": dr.source,
+        }
+        # advisor-first 埋点：只对人类玩家写 `_option`（NPC 不关心）
+        _opt = _resolve_decision_option(
+            getattr(dr, "source", ""), (room_options or {}).get(fid)
         )
-    except Exception as e:
-        logger.warning(f"Quarter save failed: {e}")
+        if _opt:
+            entry["_option"] = _opt
+        fd[fid] = entry
+    # Collect per-turn token usage from llm_call_log
+    token_usage = _collect_quarter_tokens(room.id, room.quarter_number)
+
+    # Serialize baseline TurnResult to dict for DB storage
+    baseline_dict = None
+    baseline = getattr(result, "baseline", None)
+    if baseline is not None:
+        from histrategy.db.models import _json_safe_deep_convert
+
+        try:
+            import dataclasses
+            raw = dataclasses.asdict(baseline)
+            baseline_dict = _json_safe_deep_convert(raw)
+        except TypeError:
+            baseline_dict = {"_serialization_error": str(type(baseline))}
+
+    # Serialize macro_delta (already a dict)
+    macro_dict = getattr(result, "macro_delta", None) or None
+
+    # Extract notable_events from baseline (auto-recruitment, maintenance, desertion)
+    # for shared page visibility (H35y).
+    notable = getattr(baseline, "notable_events", None) if baseline is not None else None
+
+    save_quarter_turn(
+        room.id,
+        room.quarter_number,
+        # H39c: 用本回合实际推演的（推进前）年/季，而非推进后的值 —
+        # 否则回合记录的季节永远比实际推演季节快一季（Q1 冬推演却记春）。
+        getattr(room, "_turn_processed_year", None) or room.year,
+        getattr(room, "_turn_processed_season", None) or room.season,
+        faction_decisions=fd,
+        baseline_result=baseline_dict,
+        macro_delta=macro_dict,
+        narratives=_enrich_narratives_with_npc(
+            result.narratives or {}, decisions, room, baseline_notable=notable
+        ),
+        state_changes=result.state_changes,
+        token_usage=token_usage,
+    )
 
 
 def _ensure_narrative_fallback(room, decisions, result):
-    """Generate a deterministic offline narrative and attach it to result.narratives.
+    """Save a chronicle the share page can read while the model is working."""
+    from histrategy.llm.narrative import NarrativeEngine
 
-    Called in streaming mode (skip_narrative=True) BEFORE _save_quarter, so the
-    DB always has a narrative — even if the SSE endpoint never runs.
-
-    Uses NPC decision texts to build a chronicle paragraph, which is far more
-    readable than the old statistics-only fallback.
-    """
-    try:
-        ws = room.world_state
-        if ws is None:
-            return
-        scenario = getattr(room, "scenario", "") or ""
-
-        # Collect NPC decision summaries
-        npc_summaries: list[str] = []
-        for fid, dr in decisions.items():
-            if room.slots.get(fid) and room.slots[fid].is_ai():
-                fname = room.slots[fid].display_name or fid
-                text = dr.decision_text[:120].strip()
-                if text:
-                    npc_summaries.append(f"**{fname}**：{text}")
-
-        # Build era-aware header
-        year = ws.year
-        season_val = getattr(ws, "season", None)
-        if hasattr(season_val, "cn"):
-            season_cn = season_val.cn
-        elif hasattr(season_val, "value"):
-            season_cn = str(season_val.value)
-        else:
-            season_cn = str(season_val or "?")
-
-        # Era line
-        era_line = f"{year}年{season_cn}，天下纷争未休。"
-        # Try scenario-aware era
-        if scenario == "nanming":
-            # 南明: 1644 winter → 1645 spring
-            # 弘光: 1644 → era_year = year - 1643
-            era_year = year - 1643
-            if era_year < 1:
-                era_str = f"崇祯{18 + year - 1644}年" if year <= 1644 else f"弘光前{1 - era_year}年"
-            elif era_year == 1:
-                era_str = "弘光元年"
-            else:
-                era_str = f"弘光{era_year}年"
-            era_line = f"{era_str}{season_cn}，天下纷争未休。"
-
-        lines = [f"### {year}年{season_cn} · 大事纪", "", era_line, ""]
-
-        # ── P0-1: 用真实 NPC 决策摘要生成确定性叙事（势力永生，无灭亡事件）──
-
-        if npc_summaries:
-            lines.append("")
-            lines.append("### 各方动向")
-            for s in npc_summaries[:6]:
-                lines.append(f"- {s}")
-
-        lines.append("")
-        lines.append("_（完整战报正在由史官撰写，稍后呈现。）_")
-
-        narrative = "\n".join(lines)
-        if not getattr(result, "narratives", None):
-            result.narratives = {}
-        result.narratives["global"] = narrative
-        logger.info("[room=%s] Offline narrative generated: %d chars", room.id, len(narrative))
-    except Exception as e:
-        logger.warning("[room=%s] _ensure_narrative_fallback failed: %s", room.id, e)
-
-
-def _defender_is_dug_in(defender_fid: str, decisions: dict) -> bool:
-    """Determine whether a defender has a defensive military posture this turn.
-
-    True when the defender's parsed commands contain a ``military_posture``
-    command with ``stance="defensive"`` (e.g. 玩家「不许出城野战」→ defensive),
-    or — as a keyword fallback for unparsed text — the decision text explicitly
-    indicates holding the walls (据城死守/坚守/固守/收缩防线).
-    """
-    dr = decisions.get(defender_fid)
-    if dr is None:
-        return False
-
-    commands = getattr(dr, "commands", None) or []
-    for cmd in commands:
-        if isinstance(cmd, dict):
-            cmd_type = cmd.get("type", "")
-            if cmd_type == "defend":
-                return True  # 防守某城 = 据守
-            if cmd_type == "military_posture":
-                params = cmd.get("params") or {}
-                stance = params.get("stance", "") if isinstance(params, dict) else ""
-                return stance == "defensive"
-        else:
-            cmd_type = getattr(cmd, "type", "")
-            if cmd_type == "defend":
-                return True
-            if cmd_type == "military_posture":
-                params = getattr(cmd, "params", None) or {}
-                stance = params.get("stance", "") if isinstance(params, dict) else ""
-                return stance == "defensive"
-
-    # Keyword fallback (unparsed human text)
-    text = getattr(dr, "decision_text", "") or ""
-    return any(kw in text for kw in ("据城死守", "坚守不出", "死守", "固守", "不许出", "收缩防线"))
-
-
-# Fraction of a fallen city's population that flees to the defender's remaining
-# cities (refugee mechanism) instead of being absorbed by the attacker.
-# If the defender has no remaining cities, the full population transfers.
-_REFUGEE_FRACTION = 0.4
-
-
-def _resolve_npc_territory_combat(room, ws, decisions):
-    """After LLM generates NPC decisions, run deterministic combat for any
-    military actions that should result in territory transfers.
-
-    The LLM writes dramatic battle narratives but the engine never changes
-    territory ownership. This function bridges that gap: it scans NPC decision
-    text for keywords, finds valid targets from _FACTION_ATTACK_TARGETS,
-    runs _resolve_combat deterministically, and applies territory transfers
-    when city_falls.
-    """
-    try:
-        from histrategy.engine.combat import (
-            _FACTION_ATTACK_TARGETS,
-            _YANGTZE_SOUTH,
-            _resolve_combat,
-        )
-        from histrategy.engine.names import (
-            _TERRITORY_ZH as _TERR_ZH,
-        )
-    except ImportError:
-        return
-
-    factions = getattr(ws, "factions", {})
-    if not factions:
-        return
-
-    # ── Q1-Q2 block: only for Three Kingdoms scenario (208 AD timeline
-    #    where Cao Cao consolidates north during spring/summer).
-    #    Other scenarios (nanming, rome) have different timelines and
-    #    should allow combat from Q1 onward.
-    quarter = getattr(room, "quarter_number", 0)
-    scenario = getattr(room, "scenario", "") or ""
-    if quarter <= 1 and scenario in ("three-kingdoms", ""):
-        logger.info(
-            "[room=%s Q%d] _resolve_npc_territory_combat: SKIPPED (TK Q1-Q2 no combat)",
-            room.id, quarter + 1,
-        )
-        return
-
-    # Build a mutable snapshot of factions for combat resolution
-    fstate = {}
-    for fid, f in factions.items():
-        fstate[fid] = {
-            "troops": getattr(f, "strength", 0) or getattr(f, "strength_actual", 0),
-            "territories": list(getattr(f, "territories", [])),
-            "morale": getattr(f, "morale_actual", 0) or getattr(f, "morale", 0),
-            "population": getattr(f, "population", 0),
-            "food": getattr(f, "food", 0),
-        }
-
-    military_kw = ["攻", "伐", "征", "战", "取", "夺", "击", "袭", "破",
-                   "attack", "invade", "strike", "march", "assault",
-                   "siege", "raid", "capture", "conquer"]
-
-    for fid, dr in decisions.items():
-        if not (room.slots.get(fid) and room.slots[fid].is_ai()):
-            continue
-        decision_text = dr.decision_text.lower()
-        if not any(kw in decision_text for kw in military_kw):
-            continue
-
-        fs = fstate.get(fid)
-        if not fs or fs["troops"] <= 0:
-            continue
-
-        # Find an enemy target from the attack table
-        targets_map = _FACTION_ATTACK_TARGETS.get(fid, {})
-        best_target = None
-        best_enemy = None
-        for enemy_fid, targets in targets_map.items():
-            for t in targets:
-                enemy_fs = fstate.get(enemy_fid)
-                if not enemy_fs:
-                    continue
-                if t not in enemy_fs["territories"]:
-                    continue  # Already controlled by someone else
-                best_target = t
-                best_enemy = enemy_fid
-                break
-            if best_target:
-                break
-
-        if not best_target:
-            continue
-
-        enemy_fs = fstate[best_enemy]
-        atk_ratio = 0.6  # commit 60% of faction troops to an offensive (was 0.35 — too timid, froze the map)
-        atk = int(fs["troops"] * atk_ratio)
-        def_troops = int(enemy_fs["troops"] / max(len(enemy_fs["territories"]), 1))
-        is_south = best_target in _YANGTZE_SOUTH
-
-        result = _resolve_combat(atk, def_troops, is_south,
-                                 defender_dug_in=_defender_is_dug_in(best_enemy, decisions))
-
-        if result["city_falls"]:
-            fs["territories"].append(best_target)
-            enemy_fs["territories"].remove(best_target)
-            fs["troops"] = max(0, fs["troops"] - result["attacker_losses"])
-            enemy_fs["troops"] = max(0, enemy_fs["troops"] - result["defender_losses"])
-            fs["morale"] = min(100, fs["morale"] + 5)
-            enemy_fs["morale"] = max(0, enemy_fs["morale"] - 8)
-            # Transfer population with refugee mechanism:
-            # when a city falls, part of its population flees to the defender's
-            # remaining cities instead of being absorbed by the attacker.
-            city_pop = min(enemy_fs["population"] // max(len(enemy_fs["territories"]) + 1, 1), 50000)
-            if len(enemy_fs["territories"]) > 0:
-                # ~40% of the city's population flees to the defender's other cities
-                refugee_pop = int(city_pop * _REFUGEE_FRACTION)
-                transferred = city_pop - refugee_pop
-            else:
-                # defender has no cities left — all population goes to the attacker
-                transferred = city_pop
-            fs["population"] += transferred
-            enemy_fs["population"] = max(0, enemy_fs["population"] - transferred)
-            tname = _TERR_ZH.get(best_target, best_target)
-            logger.info(
-                f"Room {room.id}: NPC {fid} captured {best_target}({tname}) from {best_enemy}"
-            )
-        elif result["siege_only"]:
-            fs["troops"] = max(0, fs["troops"] - result["attacker_losses"])
-            enemy_fs["troops"] = max(0, enemy_fs["troops"] - result["defender_losses"])
-            enemy_fs["food"] = max(0, enemy_fs["food"] - int(enemy_fs["food"] * 0.1))
-            enemy_fs["morale"] = max(0, enemy_fs["morale"] - 2)
-        else:
-            fs["troops"] = max(0, fs["troops"] - result["attacker_losses"])
-            enemy_fs["troops"] = max(0, enemy_fs["troops"] - result["defender_losses"])
-
-    # Write back to world_state
-    for fid, fs in fstate.items():
-        f = factions.get(fid)
-        if f is None:
-            continue
-        if hasattr(f, "strength"):
-            f.strength = fs["troops"]
-        if hasattr(f, "territories"):
-            f.territories = list(fs["territories"])
-        if hasattr(f, "morale_actual"):
-            f.morale_actual = fs["morale"]
-        if hasattr(f, "population"):
-            # Recompute aggregate population from the territory sum instead of
-            # trusting fs["population"]. The combat loop decrements the aggregate
-            # without updating per-territory populations, which let the two drift
-            # apart until the aggregate hit the max(1, …) clamp (observed as
-            # "population = 1" while territories still summed to ~700k).
-            _terr_map = getattr(ws, "territories", {})
-            _pop = sum(
-                getattr(_terr_map.get(t, None), "population", 0)
-                for t in getattr(f, "territories", [])
-            )
-            f.population = _pop if _pop > 0 else fs["population"]
-        if hasattr(f, "food"):
-            f.food = fs["food"]
+    engine = NarrativeEngine(
+        llm_adapter=None, language=getattr(room, "metadata", {}).get("lang", "zh"), scenario=room.scenario
+    )
+    result.narratives["global"] = engine._offline_global_narrative(
+        room.world_state,
+        {fid: decision.decision_text for fid, decision in decisions.items()},
+        year=result.processed_year,
+        season=result.processed_season,
+    )
 
 
 def _collect_quarter_tokens(room_id: str, quarter_number: int) -> dict | None:

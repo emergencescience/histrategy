@@ -8,7 +8,6 @@ JSON fields are serialized/deserialized via json.dumps/loads.
 from __future__ import annotations
 
 import contextlib
-import os
 import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -156,9 +155,9 @@ def save_room(room: GameRoom, world_state_dict: dict | None = None):
         execute_write(
             """UPDATE game_room SET
                 year = ?, season = ?, quarter_number = ?, phase = ?,
-                world_state = ?, slots = ?, turn_summaries = ?,
+                world_state = ?, slots = ?, turn_summaries = ?, metadata = ?,
                 is_public = ?, engine_version = ?, updated_at = ?
-            WHERE id = ?""",
+            WHERE id = ? AND quarter_number <= ?""",
             (
                 room.year,
                 room.season,
@@ -167,18 +166,14 @@ def save_room(room: GameRoom, world_state_dict: dict | None = None):
                 ws_json,
                 slots_json,
                 summaries_json,
+                metadata_json,
                 1 if room.is_public else 0,
                 _engine_version(),
                 now,
                 room.id,
+                room.quarter_number,
             ),
         )
-        # If metadata column exists, update it too
-        with contextlib.suppress(Exception):
-            execute_write(
-                "UPDATE game_room SET metadata = ? WHERE id = ?",
-                (metadata_json, room.id),
-            )
     else:
         execute_write(
             """INSERT INTO game_room

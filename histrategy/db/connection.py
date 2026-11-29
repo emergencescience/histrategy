@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 logger = logging.getLogger("histrategy.db")
@@ -129,22 +131,53 @@ def _load_schema() -> str:
 # ── Query Helpers ──────────────────────────────────
 
 
+_transaction_connection: ContextVar[Any] = ContextVar("transaction_connection", default=None)
+
+
+@contextmanager
+def transaction():
+    """Commit a group of model writes on one connection or roll them back together."""
+    conn = get_connection()
+    token = _transaction_connection.set(conn)
+    try:
+        yield
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        _transaction_connection.reset(token)
+        conn.close()
+
+
+@contextmanager
+def _cursor(*, write: bool = False):
+    current = _transaction_connection.get()
+    conn = current if current is not None else get_connection()
+    cur = conn.cursor()
+    try:
+        yield cur
+        if write and current is None:
+            conn.commit()
+    except Exception:
+        if write and current is None:
+            conn.rollback()
+        raise
+    finally:
+        cur.close()
+        if current is None:
+            conn.close()
+
+
 def execute(sql: str, params: tuple = ()) -> list[dict]:
     """Execute a query and return all rows as dicts."""
-    conn = get_connection()
-    try:
+    with _cursor() as cur:
+        cur.execute(sql if _IS_SQLITE else sql.replace("?", "%s"), params)
+        rows = cur.fetchall()
         if _IS_SQLITE:
-            rows = conn.execute(sql, params).fetchall()
             return [dict(row) for row in rows]
-        else:
-            sql = sql.replace("?", "%s")
-            with conn.cursor() as cur:
-                cur.execute(sql, params)
-                columns = [desc[0] for desc in cur.description] if cur.description else []
-                rows = cur.fetchall()
-                return [dict(zip(columns, row, strict=False)) for row in rows]
-    finally:
-        conn.close()
+        columns = [desc[0] for desc in cur.description] if cur.description else []
+        return [dict(zip(columns, row, strict=False)) for row in rows]
 
 
 def execute_one(sql: str, params: tuple = ()) -> dict | None:
@@ -154,45 +187,17 @@ def execute_one(sql: str, params: tuple = ()) -> dict | None:
 
 
 def execute_write(sql: str, params: tuple = ()) -> int:
-    """Execute a write query (INSERT/UPDATE/DELETE) and return rowcount."""
-    conn = get_connection()
-    try:
-        if _IS_SQLITE:
-            cur = conn.execute(sql, params)
-            conn.commit()
-            return cur.rowcount
-        else:
-            sql = sql.replace("?", "%s")
-            with conn.cursor() as cur:
-                cur.execute(sql, params)
-                conn.commit()
-                return cur.rowcount
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    """Execute a write query and return its row count."""
+    with _cursor(write=True) as cur:
+        cur.execute(sql if _IS_SQLITE else sql.replace("?", "%s"), params)
+        return cur.rowcount
 
 
 def execute_many(sql: str, params_list: list[tuple]) -> int:
     """Execute a write query with multiple parameter sets."""
-    conn = get_connection()
-    try:
-        if _IS_SQLITE:
-            cur = conn.executemany(sql, params_list)
-            conn.commit()
-            return cur.rowcount
-        else:
-            sql = sql.replace("?", "%s")
-            with conn.cursor() as cur:
-                cur.executemany(sql, params_list)
-                conn.commit()
-                return cur.rowcount
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+    with _cursor(write=True) as cur:
+        cur.executemany(sql if _IS_SQLITE else sql.replace("?", "%s"), params_list)
+        return cur.rowcount
 
 
 def json_dumps(obj: Any) -> str:

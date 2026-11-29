@@ -1,14 +1,4 @@
-"""Strategic Advisor — unified AI counselor for players and NPCs.
-
-Implements the 'AI 军师' pattern: a single class that provides strategic
-analysis to both human players (via natural language Q&A) and NPC factions
-(via structured command weights).
-
-Key design principle (from asymmetric-loop-design.md):
-  Human player and NPC planner are SYMMETRIC. Both receive a LocalWorldState
-  (limited fog-of-war view) and faction personality traits. The only
-  difference is the output format: text for humans, JSON weights for NPCs.
-"""
+"""Player-facing strategic advice and structured evaluation of supplied state."""
 
 from __future__ import annotations
 
@@ -34,11 +24,7 @@ class AdvisorRecommendation:
 
 
 class StrategicAdvisor:
-    """Unified AI advisor for both human players and NPC AI.
-
-    Symmetric design: human players get text advice, NPCs get structured
-    command weights. Both use the same LLM and projected LocalWorldState.
-    """
+    """Generate advice from the world state supplied by the caller."""
 
     def __init__(self, llm: LLMAdapter, language: str = "zh"):
         self._llm = llm
@@ -58,7 +44,7 @@ class StrategicAdvisor:
         """Provide natural language advice to a human player.
 
         Args:
-            local_state: Projected LocalWorldState (fog-of-war view)
+            local_state: World state provided by the caller
             personality: Optional faction personality profile
             query: Player's question (e.g., "我军现在进攻宛城胜算几何？")
 
@@ -300,7 +286,7 @@ class StrategicAdvisor:
         """Unified entry point for both human and NPC strategic analysis.
 
         Args:
-            local_state: Projected LocalWorldState dict
+            local_state: World state provided by the caller
             personality: Faction personality profile (aggression, caution, etc.)
             query: If provided, returns text advice. If None, returns JSON weights.
 
@@ -353,7 +339,7 @@ class StrategicAdvisor:
         personality: dict | None,
         query: str = "",
     ) -> str:
-        """Build LLM context from LocalWorldState."""
+        """Build LLM context from the supplied world state."""
         parts = []
         en = self._is_en
 

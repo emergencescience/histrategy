@@ -9,14 +9,13 @@ Covers:
 """
 
 import json
-from types import SimpleNamespace
 
 import pytest
 
 from histrategy.db import init_db
 from histrategy.db.models import deserialize_world_state, get_game_state, load_room, save_room
 from histrategy.engine.scenario_loader import ScenarioLoader
-from histrategy.server.room_manager import _save_v3_state_to_db, _serialize_world_state
+from histrategy.server.room_manager import _serialize_world_state
 
 
 @pytest.fixture(autouse=True)
@@ -202,29 +201,43 @@ class TestLoadRoomPersistence:
         assert loaded_ws["year"] == -44
 
 
-@pytest.mark.parametrize("map_missing", [False, True], ids=["faction-lost-all-cities", "world-map-missing"])
-def test_quarter_snapshot_only_restores_old_cities_when_world_map_is_missing(map_missing):
-    from histrategy.db.connection import execute_write
+@pytest.mark.parametrize("map_missing", [False, True], ids=["lost-all-cities", "world-map-missing"])
+def test_settled_owners_match_room_snapshot_and_turn_record(map_missing, monkeypatch):
+    from fastapi.testclient import TestClient
 
-    ws = ScenarioLoader("three-kingdoms").build_world_state("cao")
-    shu = ws.factions["shu"]
-    previous_cities = [
-        {"id": city.id, "name": city.name, "population": city.population}
-        for city in (ws.territories[city_id] for city_id in shu.territories)
-    ]
-    assert previous_cities
-    for city in previous_cities:
-        ws.territories[city["id"]].owner_id = "cao"
-    shu.territories.clear()
-    if map_missing:
-        ws.territories.clear()
+    from histrategy.engine.quarterly_resolver import QuarterlyResolver
+    from histrategy.server import room_manager
+    from histrategy.server.api import create_app
 
-    room = SimpleNamespace(id="snapshot-room", quarter_number=0)
-    execute_write("INSERT INTO game_room (id, created_at, updated_at) VALUES (?, '', '')", (room.id,))
-    _save_v3_state_to_db(
-        room, ws, {}, SimpleNamespace(state_changes={}), {}, pre_territories={"shu": previous_cities}
-    )
+    monkeypatch.setattr(room_manager, "_check_rate_limit", lambda _: True)
+    monkeypatch.setattr(room_manager, "_get_llm", lambda: None)
+    execute_baseline = QuarterlyResolver._execute_baseline
 
-    snapshot = get_game_state(room.id, 1, "shu")
-    assert snapshot is not None
-    assert snapshot["territories"] == (previous_cities if map_missing else [])
+    def simulate(resolver, ws, commands, room):
+        baseline = execute_baseline(resolver, ws, commands, room)
+        if map_missing:
+            ws.territories.clear()
+        else:
+            for territory in ws.territories.values():
+                if territory.owner_id == "shu":
+                    territory.owner_id = "cao"
+        return baseline
+
+    monkeypatch.setattr(QuarterlyResolver, "_execute_baseline", simulate)
+    with TestClient(create_app()) as client:
+        start = client.post("/api/single-player/start", json={"faction": "shu", "scenario": "three-kingdoms"})
+        room_id = start.json()["game_id"]
+        before = load_room(room_id).world_state.factions["shu"].territories
+        assert before
+        command = client.post(f"/api/single-player/{room_id}/command", json={"decision": "固守新野"})
+        assert command.json()["ok"], command.json()
+        assert client.get(f"/api/rooms/{room_id}/narrative-live-stream?quarter=1").status_code == 200
+        turn = client.get(f"/api/rooms/{room_id}/turns").json()["turns"][0]
+
+    expected = set(before) if map_missing else set()
+    world = load_room(room_id).world_state
+    assert {tid for tid, city in world.territories.items() if city.owner_id == "shu"} == expected
+    assert set(world.factions["shu"].territories) == expected
+    snapshot = get_game_state(room_id, 1, "shu")
+    assert {city["id"] for city in snapshot["territories"]} == expected
+    assert turn["state_changes"]["faction_stats"]["shu"]["troops"] == snapshot["troops"]

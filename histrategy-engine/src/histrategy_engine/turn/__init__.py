@@ -20,7 +20,6 @@ from ..world import (
 
 if TYPE_CHECKING:
     from ..ai import DecisionEngine
-    from ..ai.npc_planner import NPCPlanner
     from ..character import CharacterEngine
     from ..domestic import DomesticEngine
     from ..map import MapEngine
@@ -99,14 +98,12 @@ class TurnController:
         domestic_engine: DomesticEngine,
         military_engine: MilitaryEngine,
         decision_engine: DecisionEngine,
-        npc_planner: NPCPlanner | None = None,
     ):
         self.map_engine = map_engine
         self.char_engine = char_engine
         self.domestic_engine = domestic_engine
         self.military_engine = military_engine
         self.decision_engine = decision_engine
-        self.npc_planner = npc_planner
 
     def execute_turn(
         self,

@@ -469,23 +469,14 @@ def create_app(llm_provider: str | None = None) -> Any:
         )
 
     @app.get("/api/rooms/{room_id}/narrative-live-stream")
-    def api_narrative_live_stream(room_id: str):
-        """Stream the deferred narrative for a room's latest quarter (streaming mode).
-
-        After /command settles state (skip_narrative), the client opens this to
-        receive the chronicle as it's generated (true token streaming). The full
-        text is persisted to the quarter_turn row on completion (see
-        room_manager.stream_and_persist_narrative).
-
-        SSE framing: each data frame is a JSON-encoded string chunk
-        (data: "…\\n\\n…") so newlines within the narrative survive framing.
-        The client does JSON.parse(payload) and concatenates.
-        """
+    def api_narrative_live_stream(room_id: str, quarter: int | None = None):
+        """Stream or replay the chronicle for the requested settled quarter."""
         from fastapi.responses import StreamingResponse
 
-        from histrategy.server.room_manager import _get_room, stream_and_persist_narrative
+        from histrategy.db.models import load_room
+        from histrategy.server.room_manager import stream_and_persist_narrative
 
-        room = _get_room(room_id)
+        room = load_room(room_id)
         if not room:
             return StreamingResponse(_sse_error("Room not found"), media_type="text/event-stream")
 
@@ -512,7 +503,7 @@ def create_app(llm_provider: str | None = None) -> Any:
 
             def _produce():
                 try:
-                    for chunk in stream_and_persist_narrative(room):
+                    for chunk in stream_and_persist_narrative(room, quarter):
                         if chunk:
                             q.put(chunk)
                 except BaseException as exc:  # noqa: BLE001 — forwarded to the client
