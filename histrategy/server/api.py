@@ -18,8 +18,11 @@ Usage:
 
 from __future__ import annotations
 
+import datetime as _dt
+import json as _json
 import logging as _std_logging
 import time as _time
+import uuid
 from typing import Any
 
 _log = _std_logging.getLogger("histrategy.sse")
@@ -246,7 +249,7 @@ def create_app(llm_provider: str | None = None) -> Any:
 
     # ─── Health ─────────────────────────────────────────
 
-    from fastapi import Body  # used by /api/telemetry/sse below
+    from fastapi import Body, Header  # used by the telemetry endpoints below
 
     @app.get("/api/health")
     def health():
@@ -310,6 +313,63 @@ def create_app(llm_provider: str | None = None) -> Any:
             # `railway logs | grep [sse]` has the per-event detail.
             "sse": dict(_SSE_STATS),
         }
+
+    @app.post("/api/telemetry/event")
+    def api_telemetry_event(
+        body: dict = Body(...),  # noqa: B008
+        user_agent: str | None = Header(None, alias="User-Agent"),
+    ):
+        """Record which UI affordance the player used (button vs Enter key).
+
+        Why: Enter was bound to "send", so free-text turns and Enter-bound turns
+        were indistinguishable — "players prefer writing" could equally be
+        "Enter was the shortest path". One row per interaction, keyed by room so
+        it can be joined to game_participation for a per-player view.
+
+        Unauthenticated by necessity (a sendBeacon cannot set an Authorization
+        header); every field is bounded and the endpoint is fire-and-forget.
+        """
+        event = str(body.get("event") or "").strip()[:40]
+        if not event:
+            return {"ok": False, "error": "event required"}
+        try:
+            text_len = int(body.get("text_len") or 0)
+        except (TypeError, ValueError):
+            text_len = 0
+        meta = body.get("meta")
+        try:
+            meta_s = _json.dumps(meta, ensure_ascii=False)[:2000] if meta else "{}"
+        except (TypeError, ValueError):
+            meta_s = "{}"
+        ua = user_agent or ""
+        try:
+            from histrategy.server.room_manager import detect_device_type
+
+            device = detect_device_type(ua)
+        except Exception:  # noqa: BLE001 — telemetry must never fail the request
+            device = "unknown"
+        from histrategy.db.connection import execute_write as _execute_write
+
+        _execute_write(
+            "INSERT INTO event_tracks "
+            "(id, room_id, faction_id, quarter_number, event, text_len, device, lang, meta, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                uuid.uuid4().hex,
+                str(body.get("room_id") or "")[:64],
+                str(body.get("faction_id") or "")[:32],
+                body.get("quarter_number") if isinstance(body.get("quarter_number"), int) else None,
+                event,
+                max(0, min(text_len, 100000)),
+                device,
+                str(body.get("lang") or "")[:8],
+                meta_s,
+                _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+            ),
+        )
+        _log.info("[ui-event] %s room=%s faction=%s len=%s device=%s", event,
+                  body.get("room_id"), body.get("faction_id"), text_len, device)
+        return {"ok": True}
 
     @app.post("/api/telemetry/sse")
     def api_telemetry_sse(body: dict = Body(...)):  # noqa: B008

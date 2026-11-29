@@ -136,3 +136,26 @@ CREATE TABLE IF NOT EXISTS policy_state (
 CREATE INDEX IF NOT EXISTS idx_game_state_room ON game_state(room_id, quarter_number);
 CREATE INDEX IF NOT EXISTS idx_turn_delta_room ON turn_delta(room_id, quarter_number, faction_id);
 CREATE INDEX IF NOT EXISTS idx_policy_state_room ON policy_state(room_id, faction_id);
+
+-- ═══════════════════════════════════════════════════════════
+-- event_tracks: which UI affordance the player actually used
+--   Enter used to send the decision, so "players prefer free text"
+--   and "Enter was the shortest path to send" produced identical
+--   data. One row per interaction, keyed by room.
+--   No FK on purpose: a beacon can arrive for a room that was
+--   already deleted, and losing the row is worse than the orphan.
+-- ═══════════════════════════════════════════════════════════
+CREATE TABLE IF NOT EXISTS event_tracks (
+    id              TEXT PRIMARY KEY,
+    room_id         TEXT,
+    faction_id      TEXT,
+    quarter_number  INTEGER,
+    event           TEXT NOT NULL,    -- 'advisor_button' | 'send_button' | 'enter_key' | 'card_top' | 'card_bottom'
+    text_len        INTEGER DEFAULT 0,
+    device          TEXT,             -- 'mobile' | 'tablet' | 'desktop' | 'unknown'
+    lang            TEXT,
+    meta            TEXT DEFAULT '{}',
+    created_at      TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_event_tracks_room ON event_tracks(room_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_event_tracks_event ON event_tracks(event, created_at);
