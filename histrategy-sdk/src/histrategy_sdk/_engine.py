@@ -70,7 +70,7 @@ class DirectEngine:
 
                 scenario = getattr(self._engine, "scenario", "") or getattr(self._engine, "_scenario", "")
                 self._engine.narrative_engine = NarrativeEngine(llm, language=lang, scenario=scenario)
-        self._game_id = self._engine.world_state_v2.player_faction_id if self._engine._use_v2 else "local"
+        self._game_id = self._engine.world_state_v2.player_faction_id
 
     @staticmethod
     def _ensure_engine_available() -> None:

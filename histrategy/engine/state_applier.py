@@ -37,20 +37,6 @@ _TROOP_ABSORB_FRAC = 0.15  # captured city → victor absorbs this fraction of l
 _MORALE_EQUILIBRIUM = 55  # wartime morale mean-reversion target
 _MORALE_REVERT_MAX = 3  # max mean-reversion step per quarter
 
-# ── NPC recruitment constraints (P1/P2: grounded economy) ──
-_NPC_CONSCRIPT_MAX_RATE = 0.05  # max 5% of total faction population per quarter
-_NPC_CONSCRIPT_CONSECUTIVE_DECAY = 0.02  # each consecutive quarter reduces rate by 2%
-_NPC_CONSCRIPT_LABOR_FLOOR_RATIO = 0.25  # below 25% of original pop, conscription blocked
-_NPC_CONSCRIPT_MIN_AMOUNT = 100  # minimum conscription even for tiny factions
-_NPC_CONSCRIPT_COST_PER_SOLDIER = 0.5  # gold per soldier (was 3.0 — near-free like player recruitment)
-_NPC_CONSCRIPT_FOOD_PER_SOLDIER = 0.1  # food per soldier (was 0.5)
-
-# ── Territory adjacency check ──
-# Tracks consecutive conscription quarters per faction (module-level, resets per game)
-_npc_conscript_streak: dict[str, int] = {}
-_initial_faction_population: dict[str, int] = {}  # snapshotted on first call
-
-
 def _local_faction_id_map(ws) -> dict:
     """name/id → faction pinyin id (inlined to avoid circular import)."""
     m: dict = {}
@@ -126,23 +112,11 @@ class StateApplier:
                 summary["morale_changes"] += 1
 
         # 2) Battle results → deterministic casualty + territory settlement.
-        battle_troops_lost: dict[str, int] = {}
         for br in delta.get("battle_results", []):
             _settle_battle(br, ws, fmap, tmap, summary)
-            # Track which factions lost troops for battle-aware NPC recruitment cap
-            for side in ("attacker", "defender"):
-                losses = br.get(f"{side}_casualties", {})
-                if isinstance(losses, dict):
-                    total_loss = sum(int(v) for v in losses.values())
-                else:
-                    total_loss = int(losses) if losses else 0
-                fid = fmap.get(br.get(side, ""), br.get(side, ""))
-                if fid and total_loss > 0:
-                    battle_troops_lost[fid] = battle_troops_lost.get(fid, 0) + total_loss
-
         # 3) NPC autonomous economic/military actions.
         for nfa in delta.get("npc_faction_actions", []):
-            _apply_npc_faction_action(nfa, ws, fmap, summary, battle_troops_lost)
+            _apply_npc_faction_action(nfa, ws, fmap, summary)
 
         # 4) Morale mean-reversion — de-pin extremes from 0/100 (P3).
         for f in ws.factions.values():
@@ -387,13 +361,7 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
             reason = ("morale_collapse" if morale_collapse and not force_permits
                       else "force_superiority")
 
-    # ── P0-1: write the DETERMINISTIC outcome back into the record ──
-    # The LLM narrates (result: "stalemate" etc.) but Python decides capture.
-    # Without this write-back, quarter_turn.macro_delta persists the LLM's raw
-    # fiction while the world state moved — 90a7cac Q16/Q21 jiangxia: record said
-    # 僵持/capture=false yet the city changed hands (morale-9 garrison collapsed;
-    # Q21 cao's global superiority). Players/RIA/narratives read the record →
-    # 战报与状态永久脱节. Grounding: br fields now carry the settled truth.
+    # Persist the settled outcome so battle records and narratives agree with world state.
     br["territory_captured"] = captured
     br["settled"] = {
         "captured": captured,
@@ -529,7 +497,7 @@ def _transfer_territory(loc: str, new_owner: str, old_owner: str, ws, summary: d
         )
 
 
-def _apply_npc_faction_action(nfa: dict, ws, fmap: dict, summary: dict, battle_troops_lost: dict | None = None) -> None:
+def _apply_npc_faction_action(nfa: dict, ws, fmap: dict, summary: dict) -> None:
     """Apply an NPC faction's autonomous economic/military action."""
     fid = fmap.get(nfa.get("faction", ""), nfa.get("faction", ""))
     faction = ws.factions.get(fid)
@@ -542,99 +510,12 @@ def _apply_npc_faction_action(nfa: dict, ws, fmap: dict, summary: dict, battle_t
     summary["npc_actions"] += 1
 
     if action_type == "conscript":
-        # Deprecated: NPC recruitment is now handled deterministically by
-        # QuarterlyEngine.execute_npc_recruitment() based on morale × population.
-        # LLM-generated conscript actions are silently ignored to prevent
-        # the double-recruitment bug (NPCs growing despite losing battles).
+        # The quarterly engine settles recruitment. Ignore LLM conscription to prevent double counting.
         logger.info(
             "NPC %s conscript action IGNORED — now auto-calculated by quarterly_engine",
             fid,
         )
         return
-        # ── Grounded recruitment: cap by population, treasury, food, and streak ──
-        # Use faction.population as primary source (territories may have stale/zero pop).
-        # Fall back to territory sum if faction.population is not set.
-        faction_pop = getattr(faction, "population", 0)
-        territory_pop = sum(
-            getattr(ws.territories.get(tid, None), "population", 0)
-            for tid in getattr(faction, "territories", [])
-        )
-        total_pop = faction_pop if faction_pop > 0 else territory_pop
-        # Snapshot initial population on first call (for labor floor check)
-        if fid not in _initial_faction_population:
-            _initial_faction_population[fid] = max(total_pop, 1)
-        initial_pop = _initial_faction_population[fid]
-
-        # Labor floor: below 25% of original pop, no conscription possible.
-        # EXCEPTION: if faction has lost all territories (total_pop=0), the
-        # V1 simulation may have killed/reanimated them. Allow conscription
-        # from treasury reserves (costly but keeps the faction alive).
-        if total_pop <= 0:
-            streak = _npc_conscript_streak.get(fid, 0)
-            # Faction has no population but still has treasury — emergency draft
-            # from hidden reserves (deserters, refugees, mercenaries).
-            # Very expensive: 10 gold per soldier, half as many recruits.
-            if faction.treasury >= amount * 10:
-                emergency_amount = min(amount // 2, 2000)
-                faction.strength_actual = getattr(faction, "strength_actual", 0) + emergency_amount
-                faction.treasury -= emergency_amount * 10
-                _npc_conscript_streak[fid] = streak + 1
-                logger.warning(
-                    "NPC %s emergency draft: no population, recruited %d from reserves (cost=%dg)",
-                    fid, emergency_amount, emergency_amount * 10,
-                )
-            return
-        if initial_pop > 0 and total_pop < initial_pop * _NPC_CONSCRIPT_LABOR_FLOOR_RATIO:
-            logger.warning(
-                "NPC %s conscript blocked: population %d below labor floor (%d)",
-                fid, total_pop, int(initial_pop * _NPC_CONSCRIPT_LABOR_FLOOR_RATIO),
-            )
-            return
-
-        # Max conscription rate with consecutive decay
-        streak = _npc_conscript_streak.get(fid, 0)
-        effective_rate = max(0.01, _NPC_CONSCRIPT_MAX_RATE - streak * _NPC_CONSCRIPT_CONSECUTIVE_DECAY)
-        max_amount = max(_NPC_CONSCRIPT_MIN_AMOUNT, int(total_pop * effective_rate))
-        amount = min(amount, max_amount)
-
-        # ── Battle-aware cap: NPCs should not massively recruit while losing battles ──
-        # If this NPC lost troops in battle this quarter, allow recruitment up to
-        # replacement level (lost troops + 2% population). Otherwise, cap at
-        # 0.5% population (natural replenishment only).
-        if battle_troops_lost:
-            lost = battle_troops_lost.get(fid, 0)
-            if lost > 0:
-                # Replace battle losses + small buffer
-                battle_cap = lost + int(total_pop * 0.02)
-                amount = min(amount, battle_cap)
-            else:
-                # No battle losses — only natural replenishment
-                peace_cap = max(_NPC_CONSCRIPT_MIN_AMOUNT, int(total_pop * 0.005))
-                amount = min(amount, peace_cap)
-                if amount < int(params.get("amount", 5000) or 5000):
-                    logger.info(
-                        "NPC %s conscript capped at %d (peace-time, no battle losses this quarter)",
-                        fid, amount,
-                    )
-
-        if amount <= 0:
-            return
-
-        # Realistic cost: 3 gold + 0.5 food per soldier (matches military.yaml)
-        cost = int(amount * _NPC_CONSCRIPT_COST_PER_SOLDIER)
-        food_cost = int(amount * _NPC_CONSCRIPT_FOOD_PER_SOLDIER)
-
-        if faction.treasury >= cost and faction.food >= food_cost:
-            faction.strength_actual = getattr(faction, "strength_actual", 0) + amount
-            faction.treasury -= cost
-            faction.food = max(0, faction.food - food_cost)
-            _npc_conscript_streak[fid] = streak + 1
-            logger.info(
-                "NPC %s conscripted %d troops (rate=%.2f%%, pop=%d, cost=%dg+%df, streak=%d)",
-                fid, amount, effective_rate * 100, total_pop, cost, food_cost, streak + 1,
-            )
-        else:
-            _npc_conscript_streak[fid] = 0  # failed conscription resets streak
     elif action_type == "develop":
         cost = int(params.get("cost", 300) or 300)
         if faction.treasury >= cost:

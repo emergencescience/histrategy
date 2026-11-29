@@ -20,21 +20,6 @@ ADVISOR_SYSTEM_EN = load_prompt("advisor_en.md")
 # production importers (only its own test). 非线性摩擦目前由 V3 macro 层模拟。
 # 若恢复：模块与 prompts/alignment.md 必须一起恢复 —— load_prompt() 在 import
 # 时执行，缺文件会 FileNotFoundError 让整个应用起不来。
-GAMEMASTER_INTRO_SYSTEM = load_prompt("gamemaster_intro.md")
-GAMEMASTER_INTRO_SYSTEM_EN = load_prompt(
-    "gamemaster_intro_en.md",
-    default=GAMEMASTER_INTRO_SYSTEM,  # fallback to Chinese if English not found
-)
-GAMEMASTER_PLAN_SYSTEM = load_prompt("gamemaster_plan.md")
-GAMEMASTER_PLAN_SYSTEM_EN = load_prompt(
-    "gamemaster_plan_en.md",
-    default=GAMEMASTER_PLAN_SYSTEM,
-)
-GAMEMASTER_COMMAND_SYSTEM = load_prompt("gamemaster_command.md")
-GAMEMASTER_COMMAND_SYSTEM_EN = load_prompt(
-    "gamemaster_command_en.md",
-    default=GAMEMASTER_COMMAND_SYSTEM,
-)
 NARRATIVE_SYSTEM = load_prompt("narrative.md")
 NARRATIVE_SYSTEM_EN = load_prompt("narrative_en.md")
 GLOBAL_NARRATIVE_SYSTEM = load_prompt("global_narrative.md")
@@ -59,9 +44,6 @@ MACRO_SIM_SYSTEM_EN = None
 KNOWN_PROMPTS = {
     "ADVISOR_SYSTEM": ADVISOR_SYSTEM,
     "ADVISOR_SYSTEM_EN": ADVISOR_SYSTEM_EN,
-    "GAMEMASTER_INTRO_SYSTEM": GAMEMASTER_INTRO_SYSTEM,
-    "GAMEMASTER_PLAN_SYSTEM": GAMEMASTER_PLAN_SYSTEM,
-    "GAMEMASTER_COMMAND_SYSTEM": GAMEMASTER_COMMAND_SYSTEM,
     "NARRATIVE_SYSTEM": NARRATIVE_SYSTEM,
     "NARRATIVE_SYSTEM_EN": NARRATIVE_SYSTEM_EN,
     "GLOBAL_NARRATIVE_SYSTEM": GLOBAL_NARRATIVE_SYSTEM,

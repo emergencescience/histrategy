@@ -251,8 +251,6 @@ def create_app(llm_provider: str | None = None) -> Any:
     @app.get("/api/health")
     def health():
         """Health check: LLM availability, engine mode, DB type."""
-        # H36r deploy marker — if this doesn't appear, deploy is stale
-        _deploy_marker = "H36R_INLINE_196fd0a"
         llm_available = False
         llm_provider_name = _llm_provider or "none"
         llm_debug: dict[str, Any] = {}
@@ -286,7 +284,6 @@ def create_app(llm_provider: str | None = None) -> Any:
         # DB type detection
         try:
             from histrategy.db.connection import _IS_SQLITE as _sqlite_flag
-            from histrategy.db.connection import DATABASE_URL as _db_url
 
             db_type = "sqlite" if _sqlite_flag else "postgres"
         except Exception:
@@ -294,7 +291,6 @@ def create_app(llm_provider: str | None = None) -> Any:
 
         return {
             "status": "ok",
-            "deploy_marker": _deploy_marker,  # H36r
             "llm": {
                 "available": llm_available,
                 "provider": llm_provider_name,
@@ -485,8 +481,6 @@ def create_app(llm_provider: str | None = None) -> Any:
         (data: "…\\n\\n…") so newlines within the narrative survive framing.
         The client does JSON.parse(payload) and concatenates.
         """
-        import json as _json
-
         from fastapi.responses import StreamingResponse
 
         from histrategy.server.room_manager import _get_room, stream_and_persist_narrative

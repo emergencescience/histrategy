@@ -66,7 +66,7 @@ def run_playtest() -> dict:
     print("=" * 60)
     print("三國志略 H20c: 刘备线12回合推演")
     print("=" * 60)
-    print(f"势力: 刘备 (Shu)  剧本: 207  回合: 12")
+    print("势力: 刘备 (Shu)  剧本: 207  回合: 12")
     print(f"数据目录: {TEST_DIR}")
     print()
 
@@ -84,19 +84,11 @@ def run_playtest() -> dict:
         engine.set_player_faction("shu")
 
         def _get_state(engine):
-            """Get world state regardless of v1/v2 path."""
-            if engine._use_v2:
-                ws = engine.world_state_v2
-                pf = ws.factions.get(ws.player_faction_id) if ws else None
-                year = ws.year if ws else "?"
-                season = str(ws.season) if ws else "?"
-                territories = list(pf.territories) if pf else []
-            else:
-                ws = engine.world_state
-                pf = ws.get_player_faction() if ws else None
-                year = ws.year if ws else "?"
-                season = str(ws.season) if ws else "?"
-                territories = pf.territories if pf else []
+            ws = engine.world_state_v2
+            pf = ws.factions.get(ws.player_faction_id)
+            year = ws.year
+            season = str(ws.season)
+            territories = list(pf.territories) if pf else []
             return ws, pf, year, season, territories
 
         ws, pf, year, season, territories = _get_state(engine)
@@ -161,7 +153,10 @@ def run_playtest() -> dict:
             first = results[0]
             last = results[-1]
             print(f"  起始状态: {first['year']}年 | 兵:{first['strength']} | 金:{first['treasury']}")
-            print(f"  最终状态: {last['year']}年{last['season']} | 兵:{last['strength']} | 金:{last['treasury']} | 城:{last['territories']}")
+            print(
+                f"  最终状态: {last['year']}年{last['season']} | 兵:{last['strength']} "
+                f"| 金:{last['treasury']} | 城:{last['territories']}"
+            )
 
         return {
             "faction": "shu (刘备)",

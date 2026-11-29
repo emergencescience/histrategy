@@ -16,7 +16,6 @@ import json as _json
 import logging
 import os
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -1276,87 +1275,16 @@ def _bg_generate_narrative(room_id: str, quarter: int, scenario: str, lang: str 
     _pop_narrative_context(room_id)
 
 
-def _init_world_state(room: GameRoom):
-    from histrategy.engine.game import create_initial_world
+def _init_world_state(room: GameRoom) -> None:
+    from histrategy.engine.scenario_loader import ScenarioLoader
 
-    humans = [s for s in room.slots.values() if s.is_human()]
-    player_faction = humans[0].faction_id if humans else "cao"
-
-    # For non-default scenarios, use ScenarioLoader to pick up
-    # scenario-specific factions and year. three-kingdoms also uses
-    # ScenarioLoader (H39: create_initial_world() builds a V1 WorldState
-    # with NO armies, causing faction troops to collapse on the first
-    # battle — ScenarioLoader creates full armies for all factions).
-    if room.scenario and room.scenario not in ("",):
-        from histrategy.engine.scenario_loader import ScenarioLoader
-
-        try:
-            loader = ScenarioLoader(room.scenario)
-            room.world_state = loader.build_world_state(player_faction)
-            if room.world_state is not None:
-                room.year = room.world_state.year
-                room.season = (
-                    str(room.world_state.season.value)
-                    if hasattr(room.world_state.season, "value")
-                    else str(room.world_state.season)
-                )
-            logger.info(
-                "Scenario WorldState built: scenario=%s player=%s factions=%s year=%s",
-                room.scenario,
-                player_faction,
-                list(room.world_state.factions.keys()) if room.world_state else "None",
-                room.year if room.world_state else "N/A",
-            )
-            return
-        except Exception as exc:
-            logger.error(
-                "Scenario WorldState build FAILED for scenario=%s player=%s — falling back to Three Kingdoms: %s",
-                room.scenario,
-                player_faction,
-                exc,
-                exc_info=True,
-            )
-            # Fall through to default Three Kingdoms create_initial_world()
-
-    room.world_state = create_initial_world(player_faction, room.scenario or "three-kingdoms")
-    if room.world_state is not None:
-        room.year = getattr(room.world_state, "year", 207)
-        # Old WorldState (v1) doesn't have 'season' — default to spring
-        if hasattr(room.world_state, "season"):
-            ws_season = room.world_state.season
-            room.season = str(ws_season.value) if hasattr(ws_season, "value") else str(ws_season)
-        else:
-            room.season = "spring"
-
-    # ── Override year from scenario.toml (allows Three Kingdoms 208 Spring start) ──
-    try:
-        from histrategy.engine.scenario_loader import ScenarioLoader
-
-        loader = ScenarioLoader(room.scenario or "three-kingdoms")
-        meta = loader._toml.get("meta", {})
-        if "start_year" in meta:
-            room.year = meta["start_year"]
-            if room.world_state:
-                room.world_state.year = meta["start_year"]
-    except Exception as e:
-        logger.warning("[room=%s] Scenario year parse failed, keeping existing year: %s", room.id, e)  # Graceful: keep existing year if TOML parse fails
-
-    # ── Defensive check: after fallback, verify slot factions exist in WorldState ──
-    if room.world_state is not None and room.scenario not in ("", "three-kingdoms"):
-        ws_factions = set(room.world_state.factions.keys()) if hasattr(room.world_state, "factions") else set()
-        slot_factions = set(room.slots.keys())
-        missing = slot_factions - ws_factions
-        if missing:
-            logger.warning(
-                "Room %s: FACTION MISMATCH after fallback! scenario=%s, "
-                "slot factions=%s, WorldState factions=%s, missing=%s. "
-                "WorldState was built from wrong scenario data.",
-                room.id,
-                room.scenario,
-                list(slot_factions),
-                list(ws_factions),
-                list(missing),
-            )
+    player_faction = next((slot.faction_id for slot in room.slots.values() if slot.is_human()), "cao")
+    loader = ScenarioLoader(room.scenario or "three-kingdoms")
+    world = loader.build_world_state(player_faction)
+    room.world_state = world
+    room.year = world.year
+    room.season = world.season.value
+    logger.info("Initialized world for room %s: scenario=%s player=%s", room.id, loader.scenario_id, player_faction)
 
 
 def _save_initial_state_to_db(room: GameRoom):
@@ -1491,9 +1419,6 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
         llm.set_room_context(room.id, room.quarter_number + 1, room.scenario, lang=lang)
     decisions = collect_all_decisions(room, ws, llm=llm, turn_memory=room.turn_summaries, lang=lang)
 
-    # 根据引擎模式选择仿真器
-    # V1（纯 LLM 全量推演）已于 2026-10-03 下线，不再有该分支。
-    # skip_narrative 仅对 V3 有意义（V2 无 LLM 叙事引擎）。
     if engine_mode == EngineMode.V2:
         result = _resolve_v2_or_v3(room, ws, decisions, llm, mode="v2")
     else:
@@ -1560,7 +1485,6 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
             room.turn_summaries = room.turn_summaries[-8:]
 
     # TurnController.execute_turn() already advances the season internally.
-    # Do NOT call _advance_season(ws) here — it would double-advance.
     room.advance_quarter()
 
     # ── NPC decisions for the new quarter are pre-generated in the
@@ -1587,9 +1511,6 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
         room.year = ws.year
     if hasattr(ws, "season"):
         room.season = ws.season.value if hasattr(ws.season, "value") else str(ws.season)
-    elif hasattr(ws, "current_season"):
-        # v1 WorldState uses season_index + current_season property
-        room.season = ws.current_season
 
     room.world_state = ws
 
@@ -1748,60 +1669,6 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
 
 
 
-def _apply_deterministic_economy(ws) -> None:
-    """Bug H35b: Apply deterministic tax revenue and military upkeep per quarter.
-
-    V1 simulation relies solely on LLM output for economy changes. The LLM
-    often ignores or forgets to update treasury and food, causing them to
-    stay nearly frozen across turns. This function applies a lightweight
-    deterministic economy tick that mirrors the V2/V3 DomesticEngine logic.
-
-    Tax revenue: sum(population * tax_rate * 0.01) per territory
-    Military upkeep: 1 food per 100 troops (round up)
-    """
-    logger = logging.getLogger("histrategy.economy")
-
-    for fid, faction in ws.factions.items():
-        if not faction.is_active:
-            continue
-
-        territories = getattr(faction, "territories", []) or []
-        tax_rate = getattr(faction, "tax_rate", 0.3)
-
-        # ── Tax revenue from owned territories ──
-        tax_total = 0
-        for tid in territories:
-            t = ws.territories.get(tid) if hasattr(ws, "territories") else None
-            if t:
-                pop = getattr(t, "population", 0) or 0
-                # Simple per-capita tax: pop * tax_rate * 0.01 gold per head
-                tax_total += int(pop * tax_rate * 0.01)
-
-        if tax_total > 0:
-            old_treasury = getattr(faction, "treasury", 0) or 0
-            faction.treasury = old_treasury + tax_total
-            logger.debug(
-                "V1 economy: %s tax_revenue=%d treasury %d→%d",
-                fid, tax_total, old_treasury, faction.treasury,
-            )
-
-        # ── Military food upkeep ──
-        troops = (
-            getattr(faction, "strength_actual", 0)
-            or getattr(faction, "strength", 0)
-            or 0
-        )
-        if troops > 0:
-            upkeep = max(1, troops // 100)  # 1 food per 100 troops
-            old_food = getattr(faction, "food", 0) or 0
-            faction.food = max(0, old_food - upkeep)
-
-            # ── Military gold upkeep ──
-            # Each soldier costs ~0.5 gold per quarter
-            gold_upkeep = max(1, troops // 200)
-            faction.treasury = max(0, faction.treasury - gold_upkeep)
-
-
 def _capture_faction_state(ws, room=None) -> dict:
     """Capture pre-resolution state for turn_delta calculation.
 
@@ -1953,45 +1820,6 @@ def _resolve_faction_population(faction, ws, territories_list, old_row) -> int:
     return 0
 
 
-def _resolve_territories_from_delta(faction, delta: dict, ws) -> list[dict]:
-    """Apply territory changes from a state_changes delta to the current faction.
-
-    Supports three delta formats:
-      - ``territories``: absolute list of territory dicts (overwrites current)
-      - ``territories_gained`` + ``territories_lost``: incremental lists
-      - absent: keep current territories (fallback)
-    """
-    current_ids = list(getattr(faction, "territories", []) or [])
-
-    # Format 1: absolute territory list in delta
-    if "territories" in delta and isinstance(delta["territories"], list):
-        raw = delta["territories"]
-        if raw and isinstance(raw[0], dict):
-            current_ids = [t.get("id", t.get("name", "")) for t in raw if isinstance(t, dict)]
-        else:
-            current_ids = [str(t) for t in raw]
-
-    # Format 2: incremental gained/lost
-    gained = delta.get("territories_gained", [])
-    lost = delta.get("territories_lost", [])
-    if gained:
-        for t in gained:
-            tid = t.get("id", t) if isinstance(t, dict) else str(t)
-            if tid and tid not in current_ids:
-                current_ids.append(tid)
-    if lost:
-        for t in lost:
-            tid = t.get("id", t) if isinstance(t, dict) else str(t)
-            if tid in current_ids:
-                current_ids.remove(tid)
-
-    return [
-        {"id": t, "name": ws.territories[t].name if t in ws.territories else t}
-        for t in current_ids
-    ]
-
-
-
 def _resolve_v2_or_v3(room, ws, decisions, llm, mode, skip_narrative: bool = False):
     """Resolve using QuarterlyResolver — V2 (deterministic) or V3 (LLM-augmented).
 
@@ -2024,15 +1852,9 @@ def _resolve_v2_or_v3(room, ws, decisions, llm, mode, skip_narrative: bool = Fal
 
     # ── Create temporary GameEngine to access sub-engines ──
     try:
-        import os
-
         from histrategy.engine.game import GameEngine
-
-        # 注：V1 下线后无需再 setdefault HISTRATEGY_ENGINE ——
-        # detect_engine_mode() 默认即 V3，GameEngine 构造时读到的就是正确模式。
         engine = GameEngine(scenario=room.scenario, new_game=True, llm=llm)
         engine.world_state_v2 = ws
-        engine._use_v2 = True
         if mode == "v3":
             for slot in room.human_slots():
                 engine.set_player_faction(slot.faction_id)
@@ -2521,37 +2343,6 @@ def _get_llm():
         return LLMAdapter()
     except Exception:
         return None
-
-
-def _advance_season(ws):
-    """Advance season by one step. Supports both WorldState versions.
-
-    v2 (histrategy_engine): season is a Season enum member.
-    v1 (histrategy.state):  season_index int + current_season property.
-    """
-    # Try v2 WorldState first (Season enum)
-    try:
-        from histrategy_engine.world import Season
-
-        seasons = list(Season)
-        idx = seasons.index(ws.season)
-        ws.season = seasons[(idx + 1) % len(seasons)]
-        if ws.season == seasons[0]:
-            ws.year += 1
-        ws.turn_number += 1
-        return
-    except (ValueError, IndexError, AttributeError):
-        pass
-
-    # Fallback: v1 WorldState (season_index + advance_turn)
-    if hasattr(ws, "advance_turn"):
-        ws.advance_turn()
-    elif hasattr(ws, "season_index"):
-        # Manual advance — advance_turn() does this but make it explicit
-        ws.turn = getattr(ws, "turn", 0) + 1
-        ws.season_index = (getattr(ws, "season_index", 0) + 1) % 4
-        if ws.season_index == 0:
-            ws.year = getattr(ws, "year", 207) + 1
 
 
 def _enrich_narratives_with_npc(narratives: dict, decisions: dict, room, baseline_notable=None) -> dict:

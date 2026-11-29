@@ -9,31 +9,27 @@ Covers:
 """
 
 import json
-import os
+from types import SimpleNamespace
 
 import pytest
 
 from histrategy.db import init_db
-from histrategy.db.models import deserialize_world_state, load_room, save_room
+from histrategy.db.models import deserialize_world_state, get_game_state, load_room, save_room
 from histrategy.engine.scenario_loader import ScenarioLoader
-from histrategy.server.room_manager import _serialize_world_state
+from histrategy.server.room_manager import _save_v3_state_to_db, _serialize_world_state
 
 
 @pytest.fixture(autouse=True)
-def setup_db(tmp_path):
+def setup_db(tmp_path, monkeypatch):
     """Use isolated DB for each test."""
-    db_path = str(tmp_path / "test_ws.db")
-    os.environ["HISTRATEGY_DATABASE_URL"] = f"sqlite:///{db_path}"
-
     import histrategy.db.connection as conn_module
 
-    conn_module.DATABASE_URL = f"sqlite:///{db_path}"
-    conn_module._IS_SQLITE = True
-    conn_module._SCHEMA_LOADED = False
-
+    url = f"sqlite:///{tmp_path / 'test_ws.db'}"
+    monkeypatch.setenv("HISTRATEGY_DATABASE_URL", url)
+    monkeypatch.setattr(conn_module, "DATABASE_URL", url)
+    monkeypatch.setattr(conn_module, "_IS_SQLITE", True)
+    monkeypatch.setattr(conn_module, "_SCHEMA_LOADED", False)
     init_db()
-    yield
-    os.environ.pop("HISTRATEGY_DATABASE_URL", None)
 
 
 def _build_rome_ws():
@@ -204,3 +200,31 @@ class TestLoadRoomPersistence:
         loaded_ws = load_world_state_dict(room.id)
         assert loaded_ws is not None, "world_state must not be NULL after save without ws_dict"
         assert loaded_ws["year"] == -44
+
+
+@pytest.mark.parametrize("map_missing", [False, True], ids=["faction-lost-all-cities", "world-map-missing"])
+def test_quarter_snapshot_only_restores_old_cities_when_world_map_is_missing(map_missing):
+    from histrategy.db.connection import execute_write
+
+    ws = ScenarioLoader("three-kingdoms").build_world_state("cao")
+    shu = ws.factions["shu"]
+    previous_cities = [
+        {"id": city.id, "name": city.name, "population": city.population}
+        for city in (ws.territories[city_id] for city_id in shu.territories)
+    ]
+    assert previous_cities
+    for city in previous_cities:
+        ws.territories[city["id"]].owner_id = "cao"
+    shu.territories.clear()
+    if map_missing:
+        ws.territories.clear()
+
+    room = SimpleNamespace(id="snapshot-room", quarter_number=0)
+    execute_write("INSERT INTO game_room (id, created_at, updated_at) VALUES (?, '', '')", (room.id,))
+    _save_v3_state_to_db(
+        room, ws, {}, SimpleNamespace(state_changes={}), {}, pre_territories={"shu": previous_cities}
+    )
+
+    snapshot = get_game_state(room.id, 1, "shu")
+    assert snapshot is not None
+    assert snapshot["territories"] == (previous_cities if map_missing else [])

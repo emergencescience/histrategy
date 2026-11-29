@@ -4,8 +4,6 @@ from __future__ import annotations
 import contextlib
 import os
 
-from ..state.world_state import save_world
-
 # ── Scenario-aware era intro line ────────────────────────────
 
 _ERA_INTRO_MAP = {
@@ -84,7 +82,6 @@ class TurnProcessorMixin:
 
         v2: IntentParser → CommandValidator → TurnController.execute_turn() →
             NarrativeEngine.generate_turn_narrative()
-        v1: WorldSimEngine.simulate()
         symmetric: GameRoom → DecisionBus → QuarterlyResolver (multi-faction)
         """
         if not self.game_started:
@@ -99,9 +96,8 @@ class TurnProcessorMixin:
                 return self._process_turn_v3(player_decision)
             if self._macro_sim:
                 return self._process_turn_macro(player_decision)
-        if self._use_v2:
-            return self._process_turn_v2(player_decision)
-        return self._process_turn_v1(player_decision)
+        return self._process_turn_v2(player_decision)
+
     def _process_turn_v2(self, player_decision: str) -> dict:
         """v2 turn processing pipeline."""
         ws = self.world_state_v2
@@ -1291,58 +1287,3 @@ class TurnProcessorMixin:
 
         self._save_v2()
         return result
-
-    def _process_turn_v1(self, player_decision: str) -> dict:
-        """v1 turn processing (unchanged)."""
-        sim_result = self.sim_engine.simulate(self.world_state, player_decision)
-
-        if sim_result.world_state:
-            self.world_state = sim_result.world_state
-
-        result_dict = {
-            "narrative": sim_result.narrative,
-            "aftermath": sim_result.aftermath,
-            "bureaucracy": sim_result.bureaucracy,
-            "state_changes": (
-                sim_result.state_changes or (sim_result.short_term.get("changes", {}) if sim_result.short_term else {})
-            ),
-            "seeds": sim_result.seeds,
-            "npc_reactions": sim_result.npc_reactions or sim_result.npc_actions or [],
-            "events_occurred": sim_result.events_occurred or [],
-            "game_over": sim_result.game_over,
-            "world_state": sim_result.world_state,
-        }
-
-        # Process NPC dramatic events
-        from ..engine.npc_events import process_npc_drastic_events
-
-        npc_evt_res = process_npc_drastic_events(self.world_state)
-
-        if npc_evt_res["events_occurred"]:
-            result_dict["events_occurred"].extend(npc_evt_res["events_occurred"])
-            result_dict["npc_reactions"].extend(npc_evt_res["npc_reactions"])
-            sc = result_dict["state_changes"]
-            for k, val in npc_evt_res["state_changes"].items():
-                if val:
-                    sc[k] = sc.get(k, 0) + val
-            betrayal_aftermaths = "\n\n" + "\n".join(npc_evt_res["events_occurred"])
-            result_dict["aftermath"] = (result_dict["aftermath"] or "") + betrayal_aftermaths
-            save_world(self.world_state)
-
-        try:
-            from ..engine.log_exporter import append_to_session_log
-
-            append_to_session_log(
-                self.world_state.turn,
-                self.world_state.year,
-                self.world_state.current_season,
-                player_decision,
-                result_dict,
-            )
-        except Exception:
-            pass
-
-        self._log_simulation_history()
-
-        return result_dict
-

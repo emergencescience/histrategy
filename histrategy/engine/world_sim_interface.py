@@ -5,12 +5,6 @@ All world simulation engines must implement this interface.
 This enables the plugin architecture: any engine (LLM-based, offline, agent-based,
 cron-driven, Rome-era, Red Alert, etc.) can be swapped in without changing the game loop.
 
-Implementations:
-  - LLMSimEngine        → llm/llm_sim_engine.py   (primary, requires API key)
-  - OfflineSimEngine    → engine/offline_sim_engine.py  (fallback, always works)
-
-  Auto-fallback (LLM→offline) is handled by _ResilientSimEngine in engine/core.py.
-
 Plugin authors: subclass WorldSimEngine and register via pyproject.toml entry points:
   [project.entry-points."histrategy.plugins"]
   my_engine = "my_package.engine:MyEngine"

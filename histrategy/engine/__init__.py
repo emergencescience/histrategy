@@ -10,7 +10,6 @@ Helper functions: engine/helpers.py
 
 __all__ = [
     "GameEngine",
-    "OldGameWorld",
     # Re-exported helpers
     "FIRST_TURN_SUGGESTIONS",
     "apply_event_effects",
@@ -27,4 +26,3 @@ from .helpers import (  # noqa: E402
     apply_event_effects,
     create_initial_world,
 )
-from .world import GameWorld as OldGameWorld

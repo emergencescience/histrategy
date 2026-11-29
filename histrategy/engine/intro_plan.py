@@ -1,7 +1,6 @@
 """GameEngine intro/plan mixin: scene generation, plan data, fallbacks."""
 from __future__ import annotations
 
-from ..llm.game_master import GameMaster
 from .helpers import (
     EARLY_TURNS_SUGGESTIONS,
     FIRST_TURN_SUGGESTIONS,
@@ -112,13 +111,6 @@ class IntroPlanMixin:
         if not self.game_started:
             return self._fallback_intro()
 
-        if self._use_v2:
-            return self._intro_v2()
-        else:
-            return self._intro_v1()
-
-    def _intro_v2(self) -> dict:
-        """v2 intro: template-based, no LLM — fast load."""
         ws = self.world_state_v2
         player = ws.factions.get(ws.player_faction_id)
         if not player:
@@ -138,7 +130,7 @@ class IntroPlanMixin:
             getattr(self, "_scenario_language", "zh"),
         )
         if not faction_suggestions:
-            # 兜底给**通用**建议，绝不指向某个具体势力（否则刘表会被建议去打刘表）
+            # Use generic suggestions when the faction has no authored opening plan.
             _lang = getattr(self, "_scenario_language", "zh")
             faction_suggestions = FIRST_TURN_SUGGESTIONS.get(
                 ws.player_faction_id
@@ -172,24 +164,11 @@ class IntroPlanMixin:
             "events_occurred": [],
         }
 
-    def _intro_v1(self) -> dict:
-        """v1 intro: use offline template for instant load."""
-        return self._offline_intro()
-
-    # ─── Plan Data ────────────────────────────────────────────
-
     def get_plan_data(self) -> dict:
         """Get the current turn's plan data."""
         if not self.game_started:
             return self._fallback_plan_data()
 
-        if self._use_v2:
-            return self._plan_v2()
-        else:
-            return self._plan_v1()
-
-    def _plan_v2(self) -> dict:
-        """v2 plan: use NarrativeEngine to generate suggestions."""
         ws = self.world_state_v2
         player = ws.factions.get(ws.player_faction_id)
         if not player:
@@ -269,24 +248,6 @@ class IntroPlanMixin:
             "_usage": {"plan_tokens": _plan_tokens},
         }
 
-    def _plan_v1(self) -> dict:
-        """v1 plan path (unchanged)."""
-        pressure_hint = ""
-        if hasattr(self, "sim_engine") and self.sim_engine is not None:
-            engine = self.sim_engine
-            if hasattr(engine, "_primary"):
-                engine = engine._primary
-            if hasattr(engine, "_narrative_director"):
-                pressure_hint = engine._narrative_director.get_pressure_hint(
-                    self.world_state.turn, self.world_state.player_deviation
-                )
-
-        if self.llm is not None:
-            gm = GameMaster(self.llm, lang=getattr(self, "_scenario_language", "zh"))
-            return gm.generate_plan_mode(self.world_state, pressure_hint=pressure_hint)
-        else:
-            return self._fallback_plan_data()
-
     def _fallback_intro(self) -> dict:
         if self._scenario_language == "en":
             scenario = getattr(self, "scenario", "three-kingdoms")
@@ -330,15 +291,10 @@ class IntroPlanMixin:
 
     def _fallback_plan_data(self) -> dict:
         player_name = "主公"
-        if self._use_v2 and self.world_state_v2:
+        if self.world_state_v2:
             player = self.world_state_v2.factions.get(self.world_state_v2.player_faction_id)
             if player:
                 player_name = player.name
-        elif self.world_state:
-            player = self.world_state.get_player_faction()
-            if player:
-                player_name = player.name
-
         court_msg = f"【内政会议】\n\n群臣趋前侍立。时局动荡，军资匮乏，众将皆望向{player_name}，等待决断。"
         return {
             "court_dialogue": court_msg,
@@ -350,137 +306,6 @@ class IntroPlanMixin:
             ],
             "season_summary": "天下纷争未休。",
         }
-    def _offline_intro(self) -> dict:
-        """Faction-specific fallback intro (v1) — 207 建安十二年 scenario."""
-        player = self.world_state.get_player_faction()
-        if not player:
-            return self._fallback_intro()
-
-        faction_key = self.world_state.player_faction_id
-        intros = {
-            "cao": {
-                "name": "曹操",
-                "alias": "孟德",
-                "location": "许昌",
-                "desc": "挟天子以令诸侯，已平定北方，虎视江南",
-                "advisors": "荀彧（文若）运筹帷幄，程昱（仲德）深谋远虑",
-                "generals": "夏侯惇、曹仁、张辽、徐晃等猛将",
-            },
-            "shu": {
-                "name": "刘备",
-                "alias": "玄德",
-                "location": "新野",
-                "desc": "寄居荆州刘表帐下，屯兵新野小城，求贤若渴",
-                "advisors": "徐庶（元直）暂为军师，简雍（宪和）奔走联络",
-                "generals": "关羽（云长）、张飞（翼德）、赵云（子龙）",
-            },
-            "wu": {
-                "name": "孙权",
-                "alias": "仲谋",
-                "location": "建业",
-                "desc": "继父兄之业，坐断东南，待时而动",
-                "advisors": "周瑜（公瑾）为大都督，鲁肃（子敬）谋划长远",
-                "generals": "程普、黄盖、甘宁、周泰等江东宿将",
-            },
-        }
-
-        scenario = getattr(self, "scenario", "three-kingdoms")
-        if scenario in self._ERA_FALLBACKS:
-            # Generic fallback for non-three-kingdoms scenarios
-            intro = (
-                self._ERA_FALLBACKS[scenario].format(year=207)
-                + "\n你，执掌一方势力。\n\n"
-                + "当审时度势，谋定而后动。\n"
-            )
-        else:
-            info = intros.get(faction_key)
-            if not info:
-                # ⚠️ 这里**绝不能**回退到 intros["cao"]。
-                # 原写法 `intros.get(faction_key, intros["cao"])` 让任何未登记的势力
-                # 被自我介绍成「你，曹操，字孟德，挟天子以令诸侯」—— 玩家以刘表开局
-                # 却被当成曹操（刘璋/张鲁/马超 同理）。这是玩家可见的身份错误。
-                # 兜底改为**用真实势力自己的名字与治所**，宁可朴素也不能冒充。
-                _cap = getattr(player, "capital", "") or ""
-                try:
-                    _t = self.world_state.territories.get(_cap)
-                    if _t is not None and getattr(_t, "name", ""):
-                        _cap = _t.name
-                except Exception:
-                    pass
-                info = {
-                    "name": getattr(player, "name", "") or faction_key,
-                    "alias": "",
-                    "location": _cap,
-                    "desc": f"以{_cap}为根基，静观天下大势" if _cap else "静观天下大势",
-                    "advisors": "",
-                    "generals": "",
-                }
-            _alias_part = f"，字{info['alias']}" if info.get("alias") else ""
-            _staff = ""
-            if info.get("advisors"):
-                _staff += f"帐下：{info['advisors']}。\n"
-            if info.get("generals"):
-                _staff += f"武将：{info['generals']}听候调遣。\n"
-            # 兜底也要给足信息量：原来只写一行身份（72 字），既看不出家底也读不出下一步。
-            # 这里补上兵力/粮草/资金，与 v2 模板（_build_intro_narrative）保持同形。
-            _holdings = ""
-            if info.get("location"):
-                _holdings += f"以{info['location']}为根基，"
-            _holdings += (
-                f"麾下兵卒{getattr(player, 'strength_actual', 0)}，"
-                f"粮草{getattr(player, 'food', 0)}，"
-                f"资金{getattr(player, 'treasury', 0)}。"
-            )
-            intro = (
-                f"建安十二年（公元207年），天下三分之势初成。\n\n"
-                f"曹操已平河北，虎视荆襄；孙权坐断江东，兵精粮足。\n\n"
-                f"你，{info['name']}{_alias_part}，{info['desc']}。\n"
-                f"{_holdings}\n"
-                f"{_staff}"
-                f"当审时度势，谋定而后动。\n"
-            )
-
-        choices = {
-            "shu": [
-                "1. 三顾茅庐，请诸葛亮出山辅佐",
-                "2. 在新野整顿军备，操练兵马",
-                "3. 派孙乾去江东联络孙权结盟",
-                "4. 搜集荆州情报，关注曹操动向",
-            ],
-            "cao": [
-                "1. 整编水师，准备南征荆州",
-                "2. 安抚河北，巩固新占领土",
-                "3. 派使者给孙权送劝降书",
-                "4. 屯田许昌，储备粮草",
-            ],
-            "wu": [
-                "1. 召集群臣商议抗曹之策",
-                "2. 发展江东水军，建造战船",
-                "3. 派鲁肃去荆州探查虚实",
-                "4. 巩固江东六郡，稳定后方",
-            ],
-        }
-
-        return {
-            "narrative": intro,
-            "npc_actions": [
-                "曹操在邺城开凿玄武池训练水师",
-                "孙权据江东，周瑜日夜操练水军",
-                "刘表病重，荆州暗流涌动",
-            ],
-            "state_changes": {},
-            "events_occurred": [],
-            "new_choices": choices.get(
-                faction_key,
-                [
-                    "1. 发展经济和军力",
-                    "2. 派使者联络盟友",
-                    "3. 整军备战",
-                    "4. 搜集情报",
-                ],
-            ),
-        }
-
     def _offline_v2_suggestions(self) -> list[str]:
         """Offline suggestions from engine state."""
         ws = self.world_state_v2

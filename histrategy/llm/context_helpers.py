@@ -1,6 +1,6 @@
 """Shared context-building helpers for LLM prompt construction.
 
-Centralizes logic that was duplicated across game_master.py and narrative.py.
+Shared formatting and grounding helpers for LLM narrative contexts.
 """
 
 from __future__ import annotations

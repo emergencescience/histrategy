@@ -56,7 +56,7 @@ FACTION_DISPLAY_TO_ID: dict[str, str] = {
 }
 FACTION_ID_TO_DISPLAY: dict[str, str] = {v: k for k, v in FACTION_DISPLAY_TO_ID.items()}
 
-# 统一 legacy → canonical 映射（供 offline_sim_engine / game.py 等模块引用）
+# Map historical faction aliases to canonical IDs.
 FACTION_LEGACY_MAP: dict[str, str] = {
     "caocao": "cao",
     "liubei": "shu",

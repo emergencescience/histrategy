@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""
-E2E 多角色测试 — V1 和 V3 引擎分别用 cao/shu/wu 三势力完整测试。
+"""Run a live V3 turn for each playable Three Kingdoms faction.
 
-用法：
-    HISTRATEGY_ENGINE=v1 python3 scripts/e2e_multiplayer.py
-    HISTRATEGY_ENGINE=v3 python3 scripts/e2e_multiplayer.py
+Usage: python3 scripts/e2e_multiplayer.py
 """
 
 from __future__ import annotations
@@ -15,9 +12,6 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-
-from histrategy.engine.engine_switch import EngineMode, detect_engine_mode
-
 
 def test_v3_multi():
     """V3 引擎：使用 GameEngine + HISTRATEGY_ENGINE=v3 模式，每个势力依次一回合。"""
@@ -67,20 +61,5 @@ def test_v3_multi():
 
 
 
-def main():
-    engine_mode = detect_engine_mode()
-    print(f"🚀 E2E 测试 — {engine_mode.value.upper()} 引擎\n")
-
-    if engine_mode == EngineMode.V2:
-        ok = test_v2_multi()
-    elif engine_mode in (EngineMode.V3,):
-        ok = test_v3_multi()
-    else:
-        print(f"⚠️ Unknown engine mode: {engine_mode}")
-        ok = False
-
-    print(f"\n{'✅' if ok else '❌'} 测试{'通过' if ok else '未通过'} — {engine_mode.value.upper()} 引擎")
-
-
 if __name__ == "__main__":
-    main()
+    sys.exit(0 if test_v3_multi() else 1)

@@ -4,15 +4,6 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING
 
-# ─── v1 imports (always available) ────────────────────────────────
-from ..engine.world import GameWorld
-from ..engine.world_sim_interface import WorldSimEngine
-from ..state.world_state import (
-    WorldState,
-    has_existing_game,
-    load_world,
-)
-
 if TYPE_CHECKING:
     from histrategy_engine.ai import DecisionEngine
     from histrategy_engine.character import CharacterEngine
@@ -36,84 +27,19 @@ from histrategy_engine import (
 from histrategy_engine import WorldState as V2WorldState
 
 from .faction_slot import FACTION_LEGACY_MAP as V2_FACTION_MAP  # noqa: F401
-from .helpers import (
-    create_initial_world,
-)
-
-
-class _ResilientSimEngine(WorldSimEngine):
-    """Auto-fallback wrapper: try primary (LLM), fall back to offline on failure.
-
-    This is intentionally kept simple — it's a thin compatibility shim that
-    ensures the game loop never breaks when the LLM API is unavailable.
-    Replaces the former engine/resilient_sim_engine.py module.
-    """
-
-    def __init__(self, primary: WorldSimEngine, fallback: WorldSimEngine) -> None:
-        self._primary = primary
-        self._fallback = fallback
-
-    @property
-    def engine_id(self) -> str:
-        return f"resilient({self._primary.engine_id})"
-
-    @property
-    def requires_llm(self) -> bool:
-        return False  # Always has a non-LLM fallback
-
-    def simulate(self, state, player_action):
-        import logging
-        logger = logging.getLogger(__name__)
-
-        if self._primary.requires_llm and not self._primary.health_check():
-            logger.warning(
-                "Primary engine %s unavailable, using fallback %s",
-                self._primary.engine_id,
-                self._fallback.engine_id,
-            )
-            result = self._fallback.simulate(state, player_action)
-            result.narrative = f"[离线模式] {result.narrative}"
-            return result
-
-        try:
-            return self._primary.simulate(state, player_action)
-        except Exception as exc:
-            logger.warning(
-                "Primary engine %s failed (%s), using fallback %s",
-                self._primary.engine_id,
-                exc,
-                self._fallback.engine_id,
-            )
-            result = self._fallback.simulate(state, player_action)
-            result.narrative = f"[离线模式] {result.narrative}"
-            return result
 
 
 class GameEngineCore:
     """Core engine: initialization, engine stack, save/load, faction setup."""
-
-    """
-    Main game engine orchestrating world state and LLM interaction.
-
-    v2 mode (default when histrategy-engine is available):
-      Uses the 7-engine physics backend + NarrativeEngine for narration.
-
-    v1 fallback (when histrategy-engine is not importable):
-      Uses GameMaster (LLM) or offline_sim (template-based).
-    """
 
     def __init__(
         self,
         llm: LLMAdapter | None = None,
         scenario: str = "three-kingdoms",
         new_game: bool = False,
-        sim_engine: WorldSimEngine | None = None,
-        force_v1: bool = False,
     ):
         self.llm = llm
         self.scenario = scenario
-        self._use_v2 = not force_v1
-        self._use_v3 = False
 
         # Detect scenario language early (needed by NarrativeEngine in _build_engine_stack)
         self._scenario_language = "zh"
@@ -128,13 +54,7 @@ class GameEngineCore:
         except Exception:
             pass
 
-        # ─── v2 initialization ────────────────────────────────
-        if self._use_v2:
-            self._init_v2(scenario, new_game)
-        else:
-            self._init_v1(llm, scenario, new_game, sim_engine)
-
-    # ─── v2 initialization ────────────────────────────────────
+        self._init_v2(new_game)
 
     def _build_engine_stack(self, llm=None):
         """Initialize all sub-engines: map, character, domestic, military,
@@ -332,7 +252,7 @@ class GameEngineCore:
             # Replace IntentParser with PolicyParser in macro mode
             self.intent_parser = None  # Not used in macro mode
 
-    def _init_v2(self, scenario: str, new_game: bool) -> None:
+    def _init_v2(self, new_game: bool) -> None:
         """Initialize the v2 engine stack."""
         self._build_engine_stack(self.llm)
 
@@ -348,10 +268,6 @@ class GameEngineCore:
         else:
             self.world_state_v2 = V2WorldState()
             self.game_started = False
-
-        # v1 compat: not used in v2 mode
-        self.world_state = None
-        self.sim_engine = None
 
         self._setup_rules_logging()
 
@@ -550,8 +466,6 @@ class GameEngineCore:
         engine.llm = llm
         engine.scenario = data.get("scenario", "three-kingdoms")
 
-        engine._use_v2 = True
-
         engine._build_engine_stack(llm)
 
         # Restore world state from saved data
@@ -665,81 +579,12 @@ class GameEngineCore:
         }
         return data
 
-    # ─── v1 initialization (unchanged) ────────────────────────
-
-    def _init_v1(self, llm, scenario, new_game, sim_engine) -> None:
-        """Original v1 initialization path."""
-        self._use_v2 = False
-
-        if sim_engine is not None:
-            self.sim_engine = sim_engine
-        elif llm is not None:
-            from ..engine.offline_sim_engine import OfflineSimEngine
-            from ..llm.llm_sim_engine import LLMSimEngine
-
-            primary = LLMSimEngine(llm)
-            fallback = OfflineSimEngine()
-            self.sim_engine = _ResilientSimEngine(primary, fallback)
-        else:
-            from ..engine.offline_sim_engine import OfflineSimEngine
-
-            self.sim_engine = OfflineSimEngine()
-
-        if not new_game and has_existing_game():
-            loaded = load_world()
-            if loaded:
-                self.world_state = loaded
-                self.game_started = True
-            else:
-                self.world_state = WorldState()
-                self.game_started = False
-        else:
-            self.world_state = WorldState()
-            self.game_started = False
-
-        self._legacy_world = None
-        self.world_state_v2 = None
-
-    # ─── Legacy world compat ──────────────────────────────────
-
-    @property
-    def legacy_world(self):
-        if self._use_v2:
-            return None
-        if hasattr(self, "sim_engine") and self.sim_engine is not None:
-            engine = self.sim_engine
-            if hasattr(engine, "_primary"):
-                engine = engine._primary
-            if hasattr(engine, "_legacy_world") and engine._legacy_world is not None:
-                return engine._legacy_world
-        return self._legacy_world
-
-    @legacy_world.setter
-    def legacy_world(self, value):
-        if self._use_v2:
-            return
-        self._legacy_world = value
-        if hasattr(self, "sim_engine") and self.sim_engine is not None:
-            engine = self.sim_engine
-            if hasattr(engine, "_primary"):
-                engine = engine._primary
-            if hasattr(engine, "_legacy_world"):
-                engine._legacy_world = value
-
     @property
     def has_existing_save(self) -> bool:
         return self.game_started
 
-    def set_player_faction(self, faction_id: str):
-        """Initialize or set the player faction, creating the world state."""
-        if self._use_v2:
-            self._set_player_faction_v2(faction_id)
-        else:
-            self._set_player_faction_v1(faction_id)
-        self.game_started = True
-
-    def _set_player_faction_v2(self, faction_id: str) -> None:
-        """v2 path: build WorldState from scenario data via ScenarioLoader."""
+    def set_player_faction(self, faction_id: str) -> None:
+        """Initialize or set the player faction using the scenario world state."""
         from .scenario_loader import ScenarioLoader
 
         mapped = V2_FACTION_MAP.get(faction_id, faction_id)
@@ -762,15 +607,8 @@ class GameEngineCore:
         self.char_engine.load_characters(self.world_state_v2.characters)
 
         self._save_v2()
+        self.game_started = True
 
-    def _set_player_faction_v1(self, faction_id: str) -> None:
-        """v1 path: original faction setup."""
-        self.world_state = create_initial_world(faction_id, self.scenario)
-
-        self.legacy_world = GameWorld(scenario=self.scenario)
-        self.legacy_world.player_faction_id = faction_id
-
-    # ─── Intro Scene ──────────────────────────────────────────
     def set_debug_context(self, session_id: str) -> None:
         """Set session context for debug logging (called from API layer)."""
         self._debug_session_id = session_id
@@ -793,46 +631,24 @@ class GameEngineCore:
 
             faction_data = {}
 
-            if self._use_v2 and self.world_state_v2 is not None:
-                ws = self.world_state_v2
-                turn_number = ws.turn_number
-                year = ws.year
-                season = ws.season.cn if hasattr(ws.season, "cn") else ws.season.value
-                player_faction = ws.player_faction_id
+            ws = self.world_state_v2
+            turn_number = ws.turn_number
+            year = ws.year
+            season = ws.season.cn if hasattr(ws.season, "cn") else ws.season.value
+            player_faction = ws.player_faction_id
 
-                for fid, f in ws.factions.items():
-                    faction_data[fid] = {
-                        "name": f.name,
-                        "capital": f.capital,
-                        "territories": list(f.territories) if f.territories else [],
-                        "strength": getattr(f, "strength_actual", getattr(f, "strength", 0)),
-                        "economy": getattr(f, "economy_actual", getattr(f, "economy", 0)),
-                        "morale": getattr(f, "morale_actual", getattr(f, "morale", 0)),
-                        "treasury": f.treasury,
-                        "food": f.food,
-                        "is_active": getattr(f, "is_active", True),
-                    }
-            elif self.world_state is not None:
-                ws = self.world_state
-                turn_number = ws.turn
-                year = ws.year
-                season = ws.current_season
-                player_faction = ws.player_faction_id
-
-                for fid, f in ws.factions.items():
-                    faction_data[fid] = {
-                        "name": f.name,
-                        "capital": f.capital,
-                        "territories": list(f.territories) if f.territories else [],
-                        "strength": getattr(f, "strength", 0),
-                        "economy": getattr(f, "economy", 0),
-                        "morale": getattr(f, "morale", 0),
-                        "treasury": getattr(f, "treasury", 0),
-                        "food": getattr(f, "food", 0),
-                        "is_active": getattr(f, "is_active", True),
-                    }
-            else:
-                return
+            for fid, f in ws.factions.items():
+                faction_data[fid] = {
+                    "name": f.name,
+                    "capital": f.capital,
+                    "territories": list(f.territories) if f.territories else [],
+                    "strength": getattr(f, "strength_actual", getattr(f, "strength", 0)),
+                    "economy": getattr(f, "economy_actual", getattr(f, "economy", 0)),
+                    "morale": getattr(f, "morale_actual", getattr(f, "morale", 0)),
+                    "treasury": f.treasury,
+                    "food": f.food,
+                    "is_active": getattr(f, "is_active", True),
+                }
 
             entry = {
                 "timestamp": datetime.now().isoformat(),

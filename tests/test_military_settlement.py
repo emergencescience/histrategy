@@ -9,9 +9,14 @@ Verifies the fixes for the d02b446 room bugs:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import pytest
 from histrategy_engine.world import FactionState, Territory, WorldState
 
-from histrategy.engine.state_applier import StateApplier
+from histrategy.engine.quarterly_engine import QuarterlyEngine
+from histrategy.engine.scenario_loader import ScenarioLoader
+from histrategy.engine.state_applier import StateApplier, _transfer_territory
 
 
 def _make_world():
@@ -221,3 +226,82 @@ def test_guardrail_to_applier_pipeline():
     # Qing lost troops in battle but conscripted 8000 net — verify both effects fired
     assert ws.factions["qing"].strength_actual != q0
 
+
+
+@pytest.mark.parametrize(
+    ("attacker", "defender_morale", "claimed_result", "captured", "settled_result"),
+    [
+        ("liubiao", 5, "stalemate", True, "capture"),
+        ("shu", 80, "attack_win", False, "defense_held"),
+    ],
+)
+def test_battle_record_uses_settled_outcome(attacker, defender_morale, claimed_result, captured, settled_result):
+    ws = ScenarioLoader("three-kingdoms").build_world_state("cao")
+    ws.factions["cao"].morale_actual = defender_morale
+    ws.factions["shu"].morale_actual = 30
+    ws.factions["liubiao"].morale_actual = 50
+    target = ws.territories["wancheng"]
+    assert target.owner_id == "cao"
+    battle = {
+        "attacker": attacker,
+        "defender": "cao",
+        "location": target.id,
+        "result": claimed_result,
+        "territory_captured": not captured,
+        "casualties": {},
+    }
+
+    StateApplier.apply_macro_delta({"battle_results": [battle]}, ws)
+
+    assert target.owner_id == (attacker if captured else "cao")
+    assert battle["territory_captured"] is captured
+    assert battle["settled"]["captured"] is captured
+    assert battle["result"] == settled_result
+    if captured:
+        assert battle["settled"]["reason"] == "morale_collapse"
+
+
+def test_bankruptcy_losses_do_not_stack_with_morale_rout():
+    ws = ScenarioLoader("three-kingdoms").build_world_state("cao")
+    cao = ws.factions["cao"]
+    cao.strength_actual = 100_000
+    cao.treasury = 0
+    cao.morale_actual = 6
+    cao.food = 50_000
+
+    QuarterlyEngine("three-kingdoms").execute_treasury_penalties(
+        ws, SimpleNamespace(notable_events=[]), apply_to_player=True
+    )
+
+    assert 0 < 100_000 - cao.strength_actual <= 8_500
+
+
+def test_capturing_a_city_awards_treasury_and_food():
+    ws = _make_world()
+    victor = ws.factions["qing"]
+    target = ws.territories["yangzhou"]
+    treasury, food, population = victor.treasury, victor.food, target.population
+
+    _transfer_territory(target.id, "qing", "nanming", ws, {"territories_captured": 0})
+
+    assert target.owner_id == "qing"
+    assert victor.treasury - treasury >= max(1500, int(population * 0.06))
+    assert victor.food - food >= max(3000, int(population * 0.25))
+
+
+def test_nonadjacent_city_cannot_be_captured():
+    ws = _make_world()
+    battle = {
+        "location": "nanjing",
+        "attacker": "qing",
+        "defender": "nanming",
+        "result": "attack_win",
+        "territory_captured": True,
+        "casualties": {},
+    }
+
+    summary = StateApplier.apply_macro_delta({"battle_results": [battle]}, ws)
+
+    assert ws.territories["nanjing"].owner_id == "nanming"
+    assert battle["territory_captured"] is False
+    assert summary["territories_captured"] == 0

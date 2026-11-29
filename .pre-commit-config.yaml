@@ -9,7 +9,7 @@ repos:
     hooks:
       - id: pytest
         name: pytest (unit tests)
-        entry: python -m pytest tests/ -q --tb=short
+        entry: python -m pytest tests/ histrategy/tests/ -m "not llm_e2e" -q --tb=short
         language: system
         pass_filenames: false
         always_run: true

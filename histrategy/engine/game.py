@@ -1,8 +1,7 @@
 """
 三國志略 — Game Engine
 
-The engine orchestrates the GameMaster (LLM-driven), world state,
-and player memory. It provides a unified interface for the CLI.
+The engine orchestrates world state, deterministic settlement, and optional LLM services.
 
 This file composes GameEngine from modular mixins:
   - GameEngineCore   (engine/core.py):  initialization, engine stack, save/load
@@ -21,18 +20,7 @@ from .turn_processor import TurnProcessorMixin
 
 
 class GameEngine(GameEngineCore, IntroPlanMixin, TurnProcessorMixin):
-    """
-    Main game engine orchestrating world state and LLM interaction.
-
-    Composed from:
-      - GameEngineCore:   __init__, engine stack, save/load, faction setup
-      - IntroPlanMixin:   get_intro_scene, get_plan_data, fallbacks
-      - TurnProcessorMixin: process_turn and all variants
-
-    v2 mode (default): Uses the 7-engine physics backend + NarrativeEngine.
-    v1 fallback: Uses GameMaster (LLM) or offline_sim (template-based).
-    """
-    pass
+    """Game engine for local play and shared simulation components."""
 
 
 # ── Backward-compatible re-exports ────────────────────────────────
