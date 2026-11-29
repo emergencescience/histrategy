@@ -18,16 +18,9 @@ def _era_intro_line(scenario: str, year: int, season: str) -> str:
     fn = _ERA_INTRO_MAP.get(scenario, _DEFAULT_ERA_INTRO)
     return fn(year, season)
 
-from .helpers import (
-    FIRST_TURN_SUGGESTIONS,
-    GENERIC_EARLY_SUGGESTIONS,
-    _auto_mobilize_for_attack,
-    _build_faction_id_map,
-    _build_territory_id_map,
-    _inject_v3_into_baseline,
-    _suppress_stderr,
-    apply_event_effects,
-)
+from .conditional_history import apply_event_effects
+from .debug_logger import _suppress_stderr
+from .suggestions import build_suggestions
 
 # ── Shared helpers (deduplicated from methods below) ──────────
 
@@ -941,16 +934,11 @@ class TurnProcessorMixin:
             )
         )
 
-        # Generate plan suggestions
-        if ws.turn_number <= 1:
-            # ── First turn: hard-coded suggestions (no LLM needed) ──
-            _lang = getattr(self, "_scenario_language", "zh")
-            new_choices = FIRST_TURN_SUGGESTIONS.get(
-                ws.player_faction_id
-            ) or GENERIC_EARLY_SUGGESTIONS.get(_lang, GENERIC_EARLY_SUGGESTIONS["zh"])
-        elif self.narrative_engine and self.narrative_engine.is_available:
+        if self.narrative_engine and self.narrative_engine.is_available:
             with contextlib.suppress(Exception):
                 new_choices = self.narrative_engine.generate_plan_suggestions(ws, ws.player_faction_id)
+        if not new_choices:
+            new_choices = build_suggestions(ws, ws.player_faction_id, getattr(self, "_scenario_language", "zh"))
 
         # Step 8: Aftermath (from actual faction state, not stale baseline)
         pf = ws.factions.get(ws.player_faction_id)
@@ -1287,3 +1275,111 @@ class TurnProcessorMixin:
 
         self._save_v2()
         return result
+
+
+def _inject_v3_into_baseline(baseline_result, v3_delta: dict) -> None:
+    """Inject v3 delta events into baseline for narrative generation."""
+    if not hasattr(baseline_result, "character_events"):
+        baseline_result.character_events = []
+    if not hasattr(baseline_result, "diplomatic_events"):
+        baseline_result.diplomatic_events = []
+
+    # Add political events as character/diplomatic events
+    for pe in v3_delta.get("political_events", []):
+        baseline_result.character_events.append(
+            {
+                "event": pe.get("type", "court_dispute"),
+                "description": pe.get("description", ""),
+                "faction": pe.get("faction", ""),
+            }
+        )
+
+    # Add npc actions as diplomatic events
+    for na in v3_delta.get("npc_actions", []):
+        baseline_result.diplomatic_events.append(
+            {
+                "faction": na.get("faction", ""),
+                "action": na.get("action", ""),
+                "target": na.get("target", ""),
+                "reason": na.get("reasoning", ""),
+            }
+        )
+
+    # Add morale events
+    for me in v3_delta.get("morale_events", []):
+        baseline_result.character_events.append(
+            {
+                "event": "morale_change",
+                "faction": me.get("faction", ""),
+                "change": me.get("change", 0),
+                "reason": me.get("reason", ""),
+            }
+        )
+
+
+def _auto_mobilize_for_attack(commands: list, world_state) -> None:
+    """Auto-mobilize faction reserves for attack commands in v3 mode.
+
+    When a player says "attack with 60K from wancheng" but only 5K army
+    exists, transfer faction.strength_actual reserves to the army.
+    """
+    from histrategy_engine.world import UnitType
+
+    faction = world_state.factions.get(world_state.player_faction_id)
+    if not faction:
+        return
+
+    for cmd in commands:
+        if getattr(cmd, "type", "") != "attack":
+            continue
+        source = cmd.params.get("source_territory", "")
+        requested = cmd.params.get("amount", 0)
+        if not source or not requested:
+            continue
+
+        army = None
+        for a in world_state.armies.values():
+            if a.location == source and a.faction_id == world_state.player_faction_id:
+                army = a
+                break
+        if not army:
+            continue
+
+        current = army.total_troops
+        reserves = faction.strength_actual - current
+        needed = min(requested - current, reserves)
+
+        if needed > 0 and needed <= reserves:
+            infantry_needed = int(needed * 0.9)
+            cavalry_needed = needed - infantry_needed
+            army.units[UnitType.INFANTRY] = army.units.get(UnitType.INFANTRY, 0) + infantry_needed
+            army.units[UnitType.CAVALRY] = army.units.get(UnitType.CAVALRY, 0) + cavalry_needed
+            faction.strength_actual -= needed
+
+
+def _build_faction_id_map(ws) -> dict[str, str]:
+    """Build a lookup map from various name formats → faction pinyin ID.
+
+    Handles LLM outputs that may use Chinese names (e.g. "曹操"),
+    annotated names (e.g. "曹操(cao)"), or bare pinyin IDs.
+    """
+    id_map: dict[str, str] = {}
+    for fid, f in ws.factions.items():
+        id_map[fid] = fid  # "cao" → "cao"
+        if hasattr(f, "name") and f.name:
+            id_map[f.name] = fid  # "曹操" → "cao"
+    return id_map
+
+
+def _build_territory_id_map(ws) -> dict[str, str]:
+    """Build a lookup map from various name formats → territory pinyin ID.
+
+    Handles LLM outputs that may use Chinese names (e.g. "襄阳"),
+    or bare pinyin IDs (e.g. "xiangyang").
+    """
+    id_map: dict[str, str] = {}
+    for tid, t in ws.territories.items():
+        id_map[tid] = tid  # "xiangyang" → "xiangyang"
+        if hasattr(t, "name") and t.name:
+            id_map[t.name] = tid  # "襄阳" → "xiangyang"
+    return id_map

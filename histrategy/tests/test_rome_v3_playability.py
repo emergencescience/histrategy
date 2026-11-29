@@ -21,8 +21,6 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "histrategy-engine" / "src"))
 
-from histrategy.engine.helpers import create_initial_world  # noqa: E402
-from histrategy.engine.scenario_loader import ScenarioLoader  # noqa: E402
 from histrategy_engine import (  # noqa: E402
     CharacterEngine,
     DecisionEngine,
@@ -31,6 +29,8 @@ from histrategy_engine import (  # noqa: E402
     MilitaryEngine,
     TurnController,
 )
+
+from histrategy.engine.scenario_loader import ScenarioLoader  # noqa: E402
 
 ROME = "rome-triumvirate"
 PLAYER = "octavian"
@@ -301,8 +301,9 @@ def test_settled_scope_survives_db_round_trip():
 
     所以这里必须走真实的 serialize → deserialize 往返，而不是只测内存对象。
     """
-    from histrategy.db.models import _serialize_world_state, deserialize_world_state
     from histrategy_engine.world import is_settled
+
+    from histrategy.db.models import _serialize_world_state, deserialize_world_state
 
     ws = ScenarioLoader(ROME).build_world_state(PLAYER)
     blob = _serialize_world_state(ws)

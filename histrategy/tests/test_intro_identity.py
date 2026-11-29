@@ -66,23 +66,9 @@ from histrategy.engine.faction_slot import (  # noqa: E402
     LLM_NPC_FACTIONS,
     PLAYABLE_FACTIONS,
 )
-from histrategy.engine.helpers import (  # noqa: E402
-    EARLY_TURNS_SUGGESTIONS,
-    FIRST_TURN_SUGGESTIONS,
-    GENERIC_EARLY_SUGGESTIONS,
-)
-from histrategy.engine.intro_plan import _resolve_early_suggestions  # noqa: E402
+from histrategy.engine.suggestions import build_suggestions  # noqa: E402
 
-SELECTABLE = {"cao": "曹操", "shu": "刘备", "wu": "孙权"}
-INERT = {"liubiao": "刘表", "liuzhang": "刘璋"}  # 据地势力：不可选、不决策
-ALL_WORLD = {**SELECTABLE, **INERT}
-
-# 各家的"独有地名/符号"，用来判定有没有串用别人的方略
-FACTION_MARKERS = {
-    "cao": ("邺城", "许昌", "玄武池", "南征荆州"),
-    "shu": ("新野", "隆中", "诸葛亮"),
-    "wu": ("鄱阳湖", "建业", "周瑜"),
-}
+INERT = ("liubiao", "liuzhang")
 
 
 def test_three_kingdoms_has_exactly_three_decision_factions():
@@ -98,75 +84,17 @@ def test_territory_holders_are_not_decision_factions():
         assert fid not in LLM_NPC_FACTIONS, f"{fid} 不该参与 AI 决策"
 
 
-@pytest.mark.parametrize("fid", sorted(SELECTABLE))
-def test_selectable_faction_has_its_own_turn1_suggestions(fid):
-    got = _resolve_early_suggestions("three-kingdoms", fid, 1, "zh")
-    assert got, f"{fid}: 可玩势力必须有专属开局建议"
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_opening_suggestions_use_current_resources(lang):
+    from types import SimpleNamespace
 
+    faction = SimpleNamespace(food=0, treasury=10_000, morale_actual=60, strength_actual=12_000,
+                              territories=["xinye", "jiangxia"])
+    world = SimpleNamespace(factions={"shu": faction})
+    expected = "粮草不足" if lang == "zh" else "Low food"
 
-@pytest.mark.parametrize("fid", sorted(INERT))
-def test_inert_faction_has_no_own_package(fid):
-    """据地势力**不写**专属内容（不做无用功）；它们靠中性兜底。"""
-    assert _resolve_early_suggestions("three-kingdoms", fid, 1, "zh") == []
-    assert fid not in FIRST_TURN_SUGGESTIONS
+    suggestions = build_suggestions(world, "shu", lang, limit=4)
 
-
-def test_selectable_packages_are_distinct():
-    """可玩三家的方略必须各不相同 —— 串用别人整套的最直接形式是"两家一模一样"。"""
-    pkgs = {fid: tuple(_resolve_early_suggestions("three-kingdoms", fid, 1, "zh")) for fid in SELECTABLE}
-    for fid, pkg in pkgs.items():
-        assert pkg, f"{fid} 没有专属方略"
-    assert len(set(pkgs.values())) == len(pkgs), f"有势力共用同一套方略: {pkgs}"
-
-
-def test_the_original_symptom_markers_still_detect_caos_package():
-    """**正向对照**：先证明"标记法"真能认出曹操那套（否则下面的负向断言是空转）。"""
-    caos = " ".join(_resolve_early_suggestions("three-kingdoms", "cao", 1, "zh"))
-    assert "南征刘表" in caos and "邺城" in caos, f"曹操的方略里应含这些标记: {caos[:80]}"
-
-
-@pytest.mark.parametrize("fid", sorted(INERT))
-def test_inert_factions_never_get_anyones_package(fid):
-    """据地势力（刘表/刘璋）不得拿到任何一家的整套方略。
-
-    原 bug：刘表拿到曹操那套，第一条就是「【南征荆州】整编水师于邺城玄武池…
-    准备南征刘表」—— 建议他打自己。用上一条已证有效的标记来判定。
-    """
-    own = _resolve_early_suggestions("three-kingdoms", fid, 1, "zh")
-    effective = " ".join(own if own else GENERIC_EARLY_SUGGESTIONS["zh"])
-    for m in ("邺城", "玄武池", "南征刘表", "南征荆州", "鄱阳湖", "隆中对策"):
-        assert m not in effective, f"{fid} 拿到了别人的方略（含「{m}」）: {effective[:88]}"
-
-
-def test_generic_fallback_is_neutral_lang_aware_and_never_named():
-    assert set(GENERIC_EARLY_SUGGESTIONS) >= {"zh", "en"}
-    for lang, items in GENERIC_EARLY_SUGGESTIONS.items():
-        assert items, lang
-        blob = " ".join(items)
-        for name in ("曹操", "刘备", "孙权", "Cao Cao", "Liu Bei", "Sun Quan"):
-            assert name not in blob, f"通用建议里点名了 {name}（就不是通用建议了）"
-
-
-def test_english_suggestions_contain_no_han_characters():
-    """原兜底是中文的，英文玩家也会收到中文方略。"""
-    import re as _re
-
-    for fid in sorted(SELECTABLE):
-        got = _resolve_early_suggestions("three-kingdoms", fid, 1, "en")
-        assert got, f"{fid}: 缺英文开局建议"
-        han = _re.findall(r"[\u4e00-\u9fff]+", " ".join(got))
-        assert not han, f"{fid} 的英文建议里混入汉字: {han[:3]}"
-
-
-def test_three_call_sites_no_longer_fall_back_to_cao():
-    """三处调用点都不得再以曹操为默认值 —— 源码级断言，防止回退。"""
-    for rel in ("engine/intro_plan.py", "engine/turn_processor.py"):
-        src = (REPO / "histrategy" / rel).read_text(encoding="utf-8")
-        assert 'FIRST_TURN_SUGGESTIONS["cao"]' not in src, f"{rel} 又回退到曹操的方略了"
-        assert "GENERIC_EARLY_SUGGESTIONS" in src, f"{rel} 未接入通用兜底"
-
-
-def test_first_turn_alias_still_covers_the_three_selectable_factions():
-    assert set(FIRST_TURN_SUGGESTIONS) == set(SELECTABLE)
-    for fid in SELECTABLE:
-        assert EARLY_TURNS_SUGGESTIONS["three-kingdoms"][fid][1]["zh"]
+    assert len(suggestions) == 4
+    assert suggestions[0].startswith(expected)
+    assert all("曹操" not in suggestion and "Cao Cao" not in suggestion for suggestion in suggestions)

@@ -13,6 +13,8 @@ Usage per turn:
 from __future__ import annotations
 
 import logging
+import os
+from contextlib import contextmanager, redirect_stderr
 from typing import Any
 
 _logger = logging.getLogger("histrategy.debug_logger")
@@ -97,3 +99,10 @@ class TurnLogCollector:
             f"Turn {self.turn_number}: collected {llm_count} LLM calls + "
             f"{sim_count} sim events (not POSTing to orchestrator)"
         )
+
+
+@contextmanager
+def _suppress_stderr():
+    """Temporarily suppress stderr during local engine calls."""
+    with open(os.devnull, "w") as stream, redirect_stderr(stream):
+        yield

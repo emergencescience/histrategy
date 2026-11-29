@@ -27,7 +27,6 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "histrategy-engine" / "src"))
 
-from histrategy.engine.helpers import create_initial_world  # noqa: E402
 from histrategy.engine.scenario_loader import ScenarioLoader  # noqa: E402
 from histrategy.server import room_manager  # noqa: E402
 

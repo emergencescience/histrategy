@@ -508,7 +508,7 @@ class QuarterlyResolver:
         bs_proposals = []
         if self.black_swan_injector and self.history_engine:
             try:
-                from histrategy.engine.game import apply_event_effects
+                from .conditional_history import apply_event_effects
 
                 proposals = self.history_engine.check_events(
                     world_state.year,

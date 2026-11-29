@@ -446,3 +446,49 @@ def get_recent_history(n: int = 5) -> list[dict]:
 def has_existing_game() -> bool:
     """Check if there's a saved game to resume."""
     return _world_state_file().exists()
+
+
+def create_initial_world(player_faction_id: str, scenario: str = "three-kingdoms") -> WorldState:
+    """Create a fresh world state for a new game (v1).
+
+    Faction data is loaded from the scenario JSON (e.g. 207_liubei.json)
+    rather than hardcoded Python dicts.
+
+    This function is only designed for the Three Kingdoms scenario. Other
+    scenarios are handled by ScenarioLoader in room_manager.py.
+    """
+    from histrategy.engine.loader import load_scenario, load_territories
+    from histrategy.engine.log_exporter import clear_session_log
+
+    clear_session_log()
+
+    state = WorldState()
+    state.scenario = scenario
+    state.player_faction_id = player_faction_id
+
+    scenario_data = load_scenario(scenario)
+    factions_data = scenario_data.get("factions", {}) if scenario_data else {}
+
+    for fid, fd in factions_data.items():
+        state.factions[fid] = FactionState(
+            id=fid,
+            name=fd["name"],
+            ruler_id=fd.get("ruler", ""),
+            capital=fd.get("capital", ""),
+            strength=fd.get("strength", 5000),
+            economy=fd.get("economy", 50),
+            morale=fd.get("morale_actual", 50),
+            loyalty=fd.get("loyalty", 50),
+            treasury=fd.get("treasury", 5000),
+            food=fd.get("food", 3000),
+            territories=list(fd.get("territories", [])),
+        )
+
+    # Load territories so build_faction_status_for_api can compute population
+    import contextlib
+
+    with contextlib.suppress(Exception):
+        state.territories = load_territories(scenario)
+
+    save_world(state)
+    return state

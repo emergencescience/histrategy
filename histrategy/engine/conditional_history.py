@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING
 
 import yaml
 
+from .faction_slot import FACTION_LEGACY_MAP
+
 if TYPE_CHECKING:
     from histrategy_engine.world import WorldState
 
@@ -179,3 +181,122 @@ class ConditionalHistoryEngine:
     def event_count(self) -> int:
         """Number of loaded events (for debugging)."""
         return len(self._events)
+
+
+def apply_event_effects(world_state: WorldState, effects: dict) -> None:
+    """Apply the outcomes/effects of a triggered historical event directly to WorldState."""
+    from histrategy_engine.world import FactionState
+
+    def transfer_territory(tid: str, fid: str):
+        if tid in world_state.territories:
+            old_owner_id = world_state.territories[tid].owner_id
+            world_state.territories[tid].owner_id = fid
+            # Remove from old owner's territories list
+            if old_owner_id and old_owner_id in world_state.factions:
+                old_faction = world_state.factions[old_owner_id]
+                if tid in old_faction.territories:
+                    old_faction.territories.remove(tid)
+            # Add to new owner's territories list
+            if fid and fid in world_state.factions:
+                new_faction = world_state.factions[fid]
+                if tid not in new_faction.territories:
+                    new_faction.territories.append(tid)
+
+    for key, value in effects.items():
+        # 1. Advisor joining
+        # e.g., "liubei_advisor": "zhugeliang"
+        if key.endswith("_advisor") and value and value != "none":
+            faction_id = key.split("_")[0]
+            faction_id = FACTION_LEGACY_MAP.get(faction_id, faction_id)
+            char = world_state.characters.get(value)
+            if char:
+                char.faction_id = faction_id
+                char.loyalty = 95
+                char.alive = True
+                ruler_id = world_state.factions.get(faction_id, FactionState()).ruler_id
+                ruler = world_state.characters.get(ruler_id)
+                if ruler:
+                    char.location = ruler.location
+
+        # 2. Characters dying/status changes
+        # e.g., "guanyu_dead": True, "zhangfei_dead": True
+        elif key.endswith("_dead") and value is True:
+            char_id = key.rsplit("_", 1)[0]
+            char = world_state.characters.get(char_id)
+            if char:
+                char.alive = False
+
+        # 3. Locations
+        # e.g., "liubei_location": "jiangkou"
+        elif key.endswith("_location") and value:
+            char_id = key.rsplit("_", 1)[0]
+            char = world_state.characters.get(char_id)
+            if char:
+                char.location = value
+
+        # 4. Territory ownership
+        # e.g., "jingzhou_owner": "cao" or "liubei" or "sunquan"
+        elif key == "jingzhou_owner" and value:
+            target_fid = FACTION_LEGACY_MAP.get(value, value)
+            for tid in ["xiangyang", "jiangling", "jiangxia", "changsha", "lingling", "wuling", "guiyang", "nanyang"]:
+                transfer_territory(tid, target_fid)
+
+        # e.g. "liubei_controls": "yizhou"
+        elif key.endswith("_controls") and value:
+            target_fid = FACTION_LEGACY_MAP.get(key.split("_")[0], key.split("_")[0])
+            if value == "yizhou":
+                for tid in ["chengdu", "hanshui", "hanzhong", "ziyang", "baqi"]:
+                    transfer_territory(tid, target_fid)
+            elif value == "jingzhou":
+                for tid in [
+                    "xiangyang",
+                    "jiangling",
+                    "jiangxia",
+                    "changsha",
+                    "lingling",
+                    "wuling",
+                    "guiyang",
+                    "nanyang",
+                ]:
+                    transfer_territory(tid, target_fid)
+
+        # e.g., "liubei_territories_add": ["wuling", "changsha", "lingling", "guiyang"]
+        elif key.endswith("_territories_add") and isinstance(value, list):
+            target_fid = FACTION_LEGACY_MAP.get(key.split("_")[0], key.split("_")[0])
+            for tid in value:
+                transfer_territory(tid, target_fid)
+
+        # 5. Relations
+        # e.g., "sunliu_relation": "+20" or "-10"
+        elif key.endswith("_relation") and value:
+            f1_f2 = key.rsplit("_", 1)[0]
+            f1, f2 = None, None
+            if "sunliu" in f1_f2 or "sun_liu" in f1_f2:
+                f1, f2 = "wu", "shu"
+            if f1 and f2:
+                try:
+                    delta = int(value)
+                    fac1 = world_state.factions.get(f1)
+                    if fac1:
+                        fac1.relations[f2] = max(-100, min(100, fac1.relations.get(f2, 0) + delta))
+                    fac2 = world_state.factions.get(f2)
+                    if fac2:
+                        fac2.relations[f1] = max(-100, min(100, fac2.relations.get(f1, 0) + delta))
+                except Exception:
+                    pass
+
+        # 6. Army/Power losses
+        elif key.endswith("_army") and value == "devastated":
+            fid = key.split("_")[0]
+            fid = FACTION_LEGACY_MAP.get(fid, fid)
+            faction = world_state.factions.get(fid)
+            if faction:
+                faction.strength_actual = max(1000, int(faction.strength_actual * 0.3))
+        elif key.endswith("_power") and value == "crippled":
+            fid = key.split("_")[0]
+            fid = FACTION_LEGACY_MAP.get(fid, fid)
+            faction = world_state.factions.get(fid)
+            if faction:
+                faction.strength_actual = max(1000, int(faction.strength_actual * 0.4))
+                faction.treasury = max(500, int(faction.treasury * 0.5))
+                faction.food = max(500, int(faction.food * 0.5))

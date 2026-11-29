@@ -2121,91 +2121,11 @@ def extract_turn_events(room) -> list[str]:
     return events
 
 
-# ── I18n: generic suggestion strings (no longer inline) ────────────
-_GENERIC_SUGGESTIONS = {
-    "zh": {
-        "low_food": "粮草不足，宜发展农业、推行屯田",
-        "low_treasury": "资金短缺，宜降低开支、发展商业",
-        "low_morale": "民心不稳，宜减轻赋税、安抚百姓",
-        "low_strength": "兵力薄弱，宜招募新兵、训练士卒",
-        "small_territory": "领地狭小，宜伺机扩张",
-        "defaults": [
-            "召开朝会听取谋士建议",
-            "派遣细作探查邻国动向",
-            "发展科技树解锁新政",
-        ],
-        "intro_choices": ["发展内政", "对外用兵", "广纳贤才", "休养生息"],
-    },
-    "en": {
-        "low_food": "Low food — develop agriculture, establish supply lines",
-        "low_treasury": "Low treasury — cut spending, develop trade",
-        "low_morale": "Low morale — reduce taxes, appease the people",
-        "low_strength": "Low troops — recruit soldiers, train forces",
-        "small_territory": "Small territory — seek expansion opportunities",
-        "defaults": [
-            "Hold council for strategic advice",
-            "Send spies to assess rivals",
-            "Develop new technologies",
-        ],
-        "intro_choices": ["Develop Economy", "Military Action", "Recruit Talent", "Consolidate"],
-    },
-}
-
-
-def _try_early_suggestions(scenario: str, faction_id: str, turn: int, lang: str) -> list[str]:
-    """Try to resolve per-scenario early-turn suggestions, silences all errors."""
-    try:
-        from histrategy.engine.intro_plan import _resolve_early_suggestions  # noqa: F811
-        return _resolve_early_suggestions(scenario, faction_id, turn, lang) or []
-    except Exception:
-        return []
-
-
 def build_strategic_suggestions(room, faction_id: str, lang: str = "zh") -> list[str]:
-    """Generate strategic suggestions based on faction state.
+    """Build suggestions using the current room state."""
+    from histrategy.engine.suggestions import build_suggestions
 
-    Turns 1-4: deterministic per-scenario suggestions from EARLY_TURNS_SUGGESTIONS.
-    Turn 5+: heuristic based on faction resources.
-    """
-    i18n = _GENERIC_SUGGESTIONS.get(lang, _GENERIC_SUGGESTIONS["zh"])
-    # Use NEXT turn number (quarter_number is the last COMPLETED turn)
-    turn = (room.quarter_number or 0) + 1
-    scenario = getattr(room, "scenario", "three-kingdoms")
-
-    if 1 <= turn <= 4:
-        early = _try_early_suggestions(scenario, faction_id, turn, lang)
-        if early:
-            return early[:4]
-
-    # ── Heuristic fallback (turn 5+) ──
-    ws = room.world_state
-    faction = ws.factions.get(faction_id) if ws else None
-    suggestions = []
-
-    if faction:
-        checks = [
-            ("low_food", lambda f: (getattr(f, "food", 0) or 0) < 5000),
-            ("low_treasury", lambda f: (getattr(f, "treasury", 0) or 0) < 5000),
-            ("low_morale", lambda f: (getattr(f, "morale_actual", 50) or 50) < 40),
-            ("low_strength", lambda f: (getattr(f, "strength_actual", 0) or 0) < 5000),
-        ]
-        for key, check in checks:
-            if check(faction):
-                suggestions.append(i18n[key])
-
-        territories = len(getattr(faction, "territories", []) or [])
-        if territories <= 1:
-            suggestions.append(i18n["small_territory"])
-
-    # Fill with generic defaults if short
-    defaults = i18n["defaults"]
-    for d in defaults:
-        if d not in suggestions:
-            suggestions.append(d)
-        if len(suggestions) >= 3:
-            break
-
-    return suggestions[:3]
+    return build_suggestions(room.world_state, faction_id, lang)
 
 
 def build_single_player_intro(room, faction_id: str, language_style: str, lang: str = "zh") -> dict:
@@ -2227,16 +2147,14 @@ def build_single_player_intro(room, faction_id: str, language_style: str, lang: 
         if not narrative:
             narrative = f"历史进入了关键的时刻。你将以{faction_id}势力的身份，在这乱世中书写自己的篇章。"
 
-    scenario = getattr(room, "scenario", "three-kingdoms")
-    new_choices = _try_early_suggestions(scenario, faction_id, 1, lang)
-    if not new_choices:
-        i18n = _GENERIC_SUGGESTIONS.get(lang, _GENERIC_SUGGESTIONS["zh"])
-        new_choices = i18n["intro_choices"]
+    from histrategy.engine.suggestions import build_suggestions
+
+    new_choices = build_suggestions(room.world_state, faction_id, lang, limit=4)
 
     return {
         "narrative": narrative,
         "npc_actions": [],
-        "new_choices": new_choices[:4],
+        "new_choices": new_choices,
         "state_changes": {},
         "events_occurred": [],
     }

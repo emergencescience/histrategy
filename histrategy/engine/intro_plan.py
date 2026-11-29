@@ -1,30 +1,8 @@
 """GameEngine intro/plan mixin: scene generation, plan data, fallbacks."""
 from __future__ import annotations
 
-from .helpers import (
-    EARLY_TURNS_SUGGESTIONS,
-    FIRST_TURN_SUGGESTIONS,
-    GENERIC_EARLY_SUGGESTIONS,
-    _suppress_stderr,
-)
-
-
-def _resolve_early_suggestions(scenario: str, faction_id: str, turn: int, lang: str) -> list[str]:
-    """Resolve suggestions from EARLY_TURNS_SUGGESTIONS dict.
-
-    Args:
-        scenario: Scenario ID (e.g. 'three-kingdoms', 'rome-triumvirate')
-        faction_id: Faction identifier
-        turn: Turn number (1-based, 1-4 supported)
-        lang: Language ('zh' or 'en')
-
-    Returns:
-        List of suggestion strings, or empty list if not found.
-    """
-    scenario_data = EARLY_TURNS_SUGGESTIONS.get(scenario, {})
-    faction_data = scenario_data.get(faction_id, {})
-    turn_data = faction_data.get(turn, {})
-    return turn_data.get(lang, turn_data.get("zh", []))
+from .debug_logger import _suppress_stderr
+from .suggestions import build_suggestions
 
 
 class IntroPlanMixin:
@@ -122,23 +100,7 @@ class IntroPlanMixin:
         if capital_territory and capital_territory.name:
             capital_name = capital_territory.name
 
-        # Use faction-specific deterministic suggestions for intro (turn 1)
-        faction_suggestions = _resolve_early_suggestions(
-            getattr(self, "scenario", "three-kingdoms"),
-            ws.player_faction_id,
-            1,
-            getattr(self, "_scenario_language", "zh"),
-        )
-        if not faction_suggestions:
-            # Use generic suggestions when the faction has no authored opening plan.
-            _lang = getattr(self, "_scenario_language", "zh")
-            faction_suggestions = FIRST_TURN_SUGGESTIONS.get(
-                ws.player_faction_id
-            ) or GENERIC_EARLY_SUGGESTIONS.get(_lang, GENERIC_EARLY_SUGGESTIONS["zh"])
-        suggestions = [
-            s.split("】", 1)[0] + "】" + s.split("】", 1)[1].split("，")[0] + "等" if "】" in s else s[:30]
-            for s in faction_suggestions
-        ]
+        suggestions = build_suggestions(ws, ws.player_faction_id, getattr(self, "_scenario_language", "zh"), limit=4)
 
         narrative = (
             (
@@ -181,25 +143,7 @@ class IntroPlanMixin:
             if llm and hasattr(llm, "total_all_tokens"):
                 _tok_before = llm.total_all_tokens
 
-        # Generate suggestions from narrative engine
-        turn_num = getattr(ws, "turn_number", 1) or 1
-        if turn_num <= 4:
-            # ── Early turns (1-4): hard-coded per-scenario suggestions (no LLM) ──
-            early = _resolve_early_suggestions(
-                getattr(self, "scenario", "three-kingdoms"),
-                ws.player_faction_id,
-                turn_num,
-                getattr(self, "_scenario_language", "zh"),
-            )
-            if early:
-                suggestions = early
-            else:
-                # Fallback: 通用建议（不再回退到曹操的方略）
-                _lang = getattr(self, "_scenario_language", "zh")
-                suggestions = FIRST_TURN_SUGGESTIONS.get(
-                    ws.player_faction_id
-                ) or GENERIC_EARLY_SUGGESTIONS.get(_lang, GENERIC_EARLY_SUGGESTIONS["zh"])
-        elif self.narrative_engine and self.narrative_engine.is_available:
+        if self.narrative_engine and self.narrative_engine.is_available:
             with _suppress_stderr():
                 suggestions = self.narrative_engine.generate_plan_suggestions(ws, ws.player_faction_id)
         else:
@@ -307,21 +251,10 @@ class IntroPlanMixin:
             "season_summary": "天下纷争未休。",
         }
     def _offline_v2_suggestions(self) -> list[str]:
-        """Offline suggestions from engine state."""
+        """Build local suggestions from the current world without a model."""
         ws = self.world_state_v2
-        player = ws.factions.get(ws.player_faction_id)
-        if not player:
-            return ["【固本培元】发展内政，积蓄实力。"]
+        return build_suggestions(ws, ws.player_faction_id, getattr(self, "_scenario_language", "zh"), limit=4)
 
-        suggestions = []
-        if player.food < 3000 and player.territories:
-            suggestions.append(f"【劝课农桑】发展{player.territories[0]}的农业，提升粮食产量。")
-        if player.strength_actual < 10000 and player.treasury > 2000 and player.territories:
-            suggestions.append(f"【征募乡勇】在{player.territories[0]}招募步兵，增强军力。")
-        if not suggestions and player.territories:
-            suggestions.append(f"【固本培元】发展{player.territories[0]}，提升开发度。")
-        suggestions.append("【合纵连横】审视外交局势，联络盟友。")
-        return suggestions[:4]
     def _offline_v2_narrative(self, turn_result: TurnResult) -> str:
         """Offline narrative from turn result."""
         from ..llm.narrative import NarrativeEngine

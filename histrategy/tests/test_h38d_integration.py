@@ -15,7 +15,6 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "histrategy-engine" / "src"))
 
-from histrategy.engine.helpers import create_initial_world  # noqa: E402
 from histrategy_engine import (  # noqa: E402
     CharacterEngine,
     DecisionEngine,
@@ -25,6 +24,8 @@ from histrategy_engine import (  # noqa: E402
     TurnController,
 )
 from histrategy_engine.world import Command  # noqa: E402
+
+from histrategy.state.world_state import create_initial_world  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -85,8 +86,16 @@ def test_full_deterministic_turn_with_tax(tc):
     cmds = [
         Command(type="tax", params={"tax_rate": 0.15}, faction_id="nanming"),
         Command(type="develop", params={"territory": "fujian", "focus": "agriculture"}, faction_id="zheng"),
-        Command(type="recruit", params={"territory": "fujian", "unit_type": "infantry", "amount": 2000}, faction_id="zheng"),
-        Command(type="move", params={"destination": "taiwan", "source_territory": "fujian", "unit_type": "navy"}, faction_id="zheng"),
+        Command(
+            type="recruit",
+            params={"territory": "fujian", "unit_type": "infantry", "amount": 2000},
+            faction_id="zheng",
+        ),
+        Command(
+            type="move",
+            params={"destination": "taiwan", "source_territory": "fujian", "unit_type": "navy"},
+            faction_id="zheng",
+        ),
     ]
     result = tc.execute_turn(ws, player_commands=cmds, year=1645, turn_number=1)
     # tax_rate 键名统一后必须真正生效
@@ -108,8 +117,8 @@ def test_macro_sim_prompts_contain_rules():
 # ── 5. 玩家侧也统一（H38d 当时只改了执行器侧，校验器/规则解析器漏了）──
 def test_player_validator_accepts_three_keys_and_new_range():
     """玩家命令校验器必须与执行器同键名同区间，否则会被静默丢弃。"""
-    from histrategy.engine.helpers import create_initial_world
     from histrategy.parser.validator import CommandValidator
+    from histrategy.state.world_state import create_initial_world
 
     ws = create_initial_world("cao", "three-kingdoms")
     v = CommandValidator(ws.map if hasattr(ws, "map") else None)

@@ -1,28 +1,10 @@
-"""Game engine modules.
+"""Game engine and compatibility exports."""
 
-GameEngine is composed from modular mixins:
-  - GameEngineCore   (engine/core.py)
-  - IntroPlanMixin   (engine/intro_plan.py)
-  - TurnProcessorMixin (engine/turn_processor.py)
-
-Helper functions: engine/helpers.py
-"""
+from .game import GameEngine, _suppress_stderr, apply_event_effects, create_initial_world
 
 __all__ = [
     "GameEngine",
-    # Re-exported helpers
-    "FIRST_TURN_SUGGESTIONS",
+    "_suppress_stderr",
     "apply_event_effects",
     "create_initial_world",
-    "_suppress_stderr",
 ]
-
-from .game import GameEngine
-
-# Re-export commonly-used helpers
-from .helpers import (  # noqa: E402
-    FIRST_TURN_SUGGESTIONS,
-    _suppress_stderr,
-    apply_event_effects,
-    create_initial_world,
-)
