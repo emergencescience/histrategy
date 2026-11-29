@@ -14,7 +14,6 @@ venv/
 
 # OS
 .DS_Store
-Thumbs.db
 
 # Game saves
 .histrategy/
@@ -27,9 +26,8 @@ Thumbs.db
 logs
 scratch
 publications
-histrategy.db
+*.db
 tmp/
-data/nanming_games.db
 
 # room fixtures contain production player decisions — local only, never push
 tests/fixtures/rooms/

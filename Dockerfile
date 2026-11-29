@@ -13,7 +13,7 @@ COPY histrategy-knowledge/ histrategy-knowledge/
 COPY scenarios/ scenarios/
 
 # Install dependencies
-RUN pip install "fastapi>=0.100.0" "uvicorn>=0.30.0" "PyJWT>=2.8.0" "httpx>=0.27.0" "rich>=13.0.0" "pydantic>=2.0.0" "pyyaml>=6.0" "psycopg2-binary>=2.9"
+RUN pip install "fastapi>=0.100.0" "uvicorn>=0.30.0" "PyJWT>=2.8.0" "httpx>=0.27.0" "pydantic>=2.0.0" "pyyaml>=6.0" "psycopg2-binary>=2.9"
 
 # Install histrategy-engine as proper package (not editable)
 # Force clean rebuild — ensure YAML rules are included
