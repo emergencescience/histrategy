@@ -252,7 +252,7 @@ def parse_option_commands(
         results = list(ex.map(_parse_one, [j[2] for j in jobs]))
 
     frame_out: dict = {"type": "parsed_commands", "custom": [], "strategies": []}
-    for (kind, idx, _), parsed in zip(jobs, results):
+    for (kind, idx, _), parsed in zip(jobs, results, strict=True):
         bucket = frame_out[kind]
         while len(bucket) <= idx:
             bucket.append([])

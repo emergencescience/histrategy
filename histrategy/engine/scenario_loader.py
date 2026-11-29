@@ -25,7 +25,6 @@ files the loader falls back to the three-kingdoms scenario knowledge.
 from __future__ import annotations
 
 import json
-import logging
 from pathlib import Path
 
 import tomllib

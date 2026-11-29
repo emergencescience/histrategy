@@ -4,13 +4,9 @@
 
 > *In 207 AD, the Han dynasty crumbles. Warlords vie for control of the realm. You take command — write your own chapter in history. Or re-live the chaos of 44 BC Rome, where Octavian, Antony, and Cleopatra struggle for supremacy.*
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Made by Emergence Science](https://img.shields.io/badge/Made%20by-Emergence%20Science-8A2BE2)](https://emergence.science)
-
-<p align="center">
-  <img src="publications/2026-05-25-introduction/assets/2026-05-25-histrategy-yuan-shao.png" alt="Histrategy (early terminal build screenshot)" width="720">
-</p>
 
 ---
 
@@ -27,81 +23,60 @@
 
 ## Quick Start
 
-### Programmatic use: histrategy-sdk
+### Run locally from source
 
-> 想直接跑起来玩？最快的自建方式是下面的 **Self-host with Docker Compose**（一个容器、SQLite、不需要 Postgres）。
-> 本节是**编程接口**用法。
+Use **Python 3.11 or later** with its `sqlite3` module. SQLite runs in the Python process, so local play needs neither a database server nor the `sqlite3` command-line tool.
 
 ```bash
-pip install histrategy-sdk
-export DEEPSEEK_API_KEY="sk-..."
+git clone https://github.com/emergencescience/histrategy.git
+cd histrategy
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ./histrategy-engine -e '.[web]'
+
+# Set a provider key to enable LLM-powered gameplay.
+export DEEPSEEK_API_KEY="your-key"
+export HISTRATEGY_DATA_DIR="$PWD/.histrategy-data"
+python -m uvicorn histrategy.server.api:create_app --factory --host 127.0.0.1 --port 8080
+```
+
+Open [the local game room UI](http://127.0.0.1:8080/mp) or [the API docs](http://127.0.0.1:8080/docs). The server stores rooms in `.histrategy-data/histrategy.db` with the command above. Without a model key, you can test the local server with deterministic settlement and fallback chronicles.
+
+- To use an OpenAI-compatible endpoint, set `LLM_API_BASE`, `LLM_API_KEY`, and `LLM_MODEL` in the server environment.
+- To enable Southern Ming for self-hosting, set `HISTRATEGY_ALLOW_RETIRED_SCENARIOS=1` before starting the server.
+- To use PostgreSQL, install with `'.[web,db]'` in place of `'.[web]'` and set `HISTRATEGY_DATABASE_URL` to the connection URL.
+
+### Run with Docker Compose
+
+```bash
+export DEEPSEEK_API_KEY="your-key"
+docker compose up --build -d
+```
+
+Open [the local game room UI](http://localhost:8080/mp). Compose mounts `.histrategy-data/` for SQLite and backups.
+
+### Programmatic use with the local SDK
+
+After installing the app and engine from source, install the SDK into the same environment:
+
+```bash
+python -m pip install -e ./histrategy-sdk
 ```
 
 ```python
 from histrategy_sdk import Room
 
-# Three Kingdoms — English
-room = Room.create("my-game", faction="cao", lang="en")
-result = room.play("Attack Xinye with 50,000 troops")
+room = Room.create("my-game", faction="cao", scenario="three-kingdoms", lang="en")
+result = room.play("Develop agriculture and stockpile grain.")
 print(result["narrative"])
-
-# Rome Triumvirate — English
-room = Room.create("rome", faction="octavian", scenario="rome-triumvirate", lang="en")
-result = room.play("Secure the Senate's support against Antony")
-
-# Southern Ming / 山河鼎革 — 中文（自建部署专用，需 LLM API key）
-room = Room.create("my-ming", faction="nanming", scenario="nanming", lang="zh")
-result = room.play("整军备战，坚守扬州，联结郑氏水师")
-```
-
-### Self-host with Docker Compose（推荐自建方式）
-
-One container, zero external dependencies — 默认用 SQLite，**不需要 Postgres**。
-
-```bash
-# 1) 提供 LLM key —— 只走环境变量 / .env，不经过浏览器
-cat > .env <<'EOF'
-DEEPSEEK_API_KEY=sk-xxxxxxxx
-EOF
-
-# 2) 构建并启动
-docker compose up -d --build
-
-# 3) 打开 http://localhost:8080
-```
-
-- **引擎**：V3（生产引擎：确定性基线 + LLM 非线性层）—— **无需任何引擎环境变量**。
-- **存档**：游戏存档与 SQLite 落在 `./.histrategy-data`，整个目录删掉即重置。
-- **任意 OpenAI 兼容端点**：设 `LLM_API_BASE` + `LLM_API_KEY` + `LLM_MODEL` 即可。
-- **想用 Postgres**：设 `HISTRATEGY_DATABASE_URL=postgresql://user:pass@host:5432/db`。
-
-> ✅ **V1 引擎已下线（2026-10-03）**：V1（一次 LLM 调用推演全世界）的失效模式是**幻觉**——
-> 让 LLM 凭空产出十几个势力的精确数值，必然与确定性基线打架。现在 **V3 是默认且唯一的生产引擎**，
-> 且 **`HISTRATEGY_ENGINE` 环境变量不再需要**（不设置即为 v3；`v2` 仅作离线/测试覆盖）。
-
-### From Source
-
-```bash
-git clone https://github.com/emergencescience/histrategy
-cd histrategy
-python3 -m venv .venv
-source .venv/bin/activate
-
-# Install SDK + engine
-pip install -e histrategy-engine/
-pip install -e histrategy-sdk/
-
-# Optional: full game with CLI and server
-pip install -e .
-histrategy
 ```
 
 ## Engines
 
 | Engine | Description | LLM | Best For |
 |--------|-------------|-----|----------|
-| **V3** (default) | Hybrid: deterministic base + LLM nonlinear layer + guardrails | Yes | **Production play** |
-| V2 | Pure deterministic formulas, zero LLM (the base layer of V3) | No | Offline, testing, balance tuning |
+| **V3** (default) | Hybrid: deterministic base + LLM nonlinear layer + guardrails | When configured | **Production play** |
+| V2 | Deterministic settlement (the base layer of V3) | No LLM in settlement | Offline, testing, balance tuning |
 | ~~V1~~ | ~~Single LLM call per turn simulating the whole world~~ | — | **Removed 2026-10-03** (hallucinated numbers) |
 
 V3 is the default — **no environment variable required**. Set `HISTRATEGY_ENGINE=v2`
@@ -116,11 +91,11 @@ histrategy-agent/        # Agent integration: TurnProcessor, IM adapters
 histrategy-engine/       # Core engine: WorldState, TurnController, formulas
 ```
 
-**Dependency chain**: `histrategy-engine` → `histrategy-sdk` / `histrategy-agent` → `histrategy`
+The app and Agent use `histrategy-engine`. The SDK also uses the main app for in-process play.
 
 ## Key Features
 
-- **File-based state**: Game survives agent context resets. `Room.load(name)` restores everything.
+- **Persistent games**: Web rooms are stored in the database. The local SDK uses files and can resume with `Room.load(name)`.
 - **Multi-scenario**: Three Kingdoms and Rome Triumvirate supported. Extensible design.
 - **Bilingual**: English and Chinese supported at the SDK level. Pass `lang="en"` or `lang="zh"`.
 - **AI NPCs**: Opposing warlords make their own decisions based on personality and situation.

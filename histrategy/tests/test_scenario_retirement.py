@@ -15,7 +15,9 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from histrategy.server.room_manager import (  # noqa: E402
-    ALLOW_RETIRED_ENV, _retired_scenarios, create_room,
+    ALLOW_RETIRED_ENV,
+    _retired_scenarios,
+    create_room,
 )
 
 RETIRED = {"nanming", "ming-qing", "shanhe-dingge"}
