@@ -103,8 +103,14 @@ def init_db():
             # PostgreSQL: execute statements individually (psycopg2 doesn't support multi-statement)
             with conn.cursor() as cur:
                 for stmt in schema.split(";"):
-                    stmt = stmt.strip()
-                    if stmt and not stmt.startswith("--"):
+                    # Strip comment lines BEFORE deciding whether the chunk is
+                    # empty: a doc-comment block directly above a CREATE used to
+                    # make the whole chunk start with "--" and get skipped, so the
+                    # table silently never existed (found via event_tracks → 500).
+                    stmt = "\n".join(
+                        ln for ln in stmt.splitlines() if not ln.strip().startswith("--")
+                    ).strip()
+                    if stmt:
                         try:
                             cur.execute(stmt)
                         except Exception as _stmt_err:
