@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 class BlackSwanInjector:
     """Injects historically-plausible random events into the simulation.
 
-    Events are defined in knowledge/data/ and have:
+    Events are defined in the scenario knowledge directory and have:
     - history_gravity: how strongly history "wants" this to happen (0-1)
     - preconditions: what must be true for this event to be possible
     - effects: what happens when triggered

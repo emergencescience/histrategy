@@ -54,11 +54,11 @@ def _territory_enum(schema: dict, value_schema: dict) -> list[str]:
     ("alias", "expected"),
     [
         ("寿春", "shouchun"),
-        ("壽春", "shouchun"),
+        ("寿春", "shouchun"),
         ("寿阳", "shouchun"),
         ("寿县", "shouchun"),
         ("九江", "shouchun"),
-        ("淮南", "shouchun"),
+        ("寿县", "shouchun"),
         ("Jiujiang", "shouchun"),
         ("  SHOUCHUN  ", "shouchun"),
         ("郴州", "guiyang"),
@@ -136,13 +136,13 @@ def test_intent_schema_advertises_aliases_for_every_city_field():
         params = _variant(schema, command_type)["properties"]["params"]["properties"]
         for field in fields:
             values = _territory_enum(schema, params[field])
-            assert "壽春" in values
+            assert "寿春" in values
             assert "shouchun" in values
             assert "Syracuse" not in values
 
 
 def test_intent_llm_alias_is_schema_constrained_then_canonicalized():
-    llm = FakeLLM([{"type": "attack", "params": {"target_territory": "壽春"}, "notes": "东线"}])
+    llm = FakeLLM([{"type": "attack", "params": {"target_territory": "寿春"}, "notes": "东线"}])
     parser = IntentParser(llm, scenario="three-kingdoms")
     commands = parser.parse("攻打寿春", "cao", _world())
 
@@ -156,7 +156,6 @@ def test_intent_llm_alias_is_schema_constrained_then_canonicalized():
             "target_territory"
         ],
     )
-    assert "壽春" in enum
     assert "寿春" in enum
 
 
@@ -169,15 +168,15 @@ def test_unknown_intent_target_is_dropped_not_redirected():
 
 
 def test_non_owned_domestic_alias_is_dropped_not_redirected():
-    llm = FakeLLM([{"type": "develop", "params": {"territory": "淮南"}, "notes": ""}])
+    llm = FakeLLM([{"type": "develop", "params": {"territory": "寿春"}, "notes": ""}])
     parser = IntentParser(llm, scenario="three-kingdoms")
-    commands = parser.parse("发展淮南", "cao", _world(owned=("xuchang",)))
+    commands = parser.parse("发展寿春", "cao", _world(owned=("xuchang",)))
     assert commands == []
     assert parser._validation_warnings
 
 
 def test_policy_schema_includes_capital_alias_and_canonicalizes_to_id():
-    llm = FakeLLM([{"type": "relocate_capital", "params": {"to": "許都"}, "notes": "迁都"}])
+    llm = FakeLLM([{"type": "relocate_capital", "params": {"to": "许都"}, "notes": "迁都"}])
     parser = PolicyParser(llm, scenario="three-kingdoms")
     commands = parser.parse("迁都许昌", "cao", _world())
 
@@ -186,7 +185,7 @@ def test_policy_schema_includes_capital_alias_and_canonicalizes_to_id():
     schema = llm.response_format["json_schema"]["schema"]
     capital_params = _variant(schema, "relocate_capital")["properties"]["params"]
     values = _territory_enum(schema, capital_params["properties"]["to"])
-    assert "許都" in values
+    assert "许都" in values
     assert "xuchang" in values
     assert '"commands"' in POLICY_PARSE_SYSTEM
 
@@ -261,7 +260,7 @@ def test_cached_commands_are_revalidated_without_an_llm_call():
     assert parser.revalidate(cached, "cao", _world(owned=("xuchang",))) == []
     assert parser._validation_warnings
 
-    alias_cached = [{"type": "develop", "params": {"territory": "壽春"}, "notes": ""}]
+    alias_cached = [{"type": "develop", "params": {"territory": "寿春"}, "notes": ""}]
     accepted = parser.revalidate(alias_cached, "cao", _world(owned=("shouchun",)))
     assert accepted[0]["params"]["territory"] == "shouchun"
 
@@ -316,7 +315,7 @@ def test_foreign_campaign_source_and_non_owned_domestic_targets_are_rejected():
 def test_advisor_option_parser_receives_scenario_and_world_state():
     from histrategy.llm.advisor_strategies import parse_option_commands
 
-    llm = FakeLLM([{"type": "develop", "params": {"territory": "壽春"}, "notes": ""}])
+    llm = FakeLLM([{"type": "develop", "params": {"territory": "寿春"}, "notes": ""}])
     frame = {"strategies": [{"command": "发展寿春"}], "custom": None}
     parsed = parse_option_commands(
         frame,

@@ -17,11 +17,42 @@ if TYPE_CHECKING:
 
     from .adapter import LLMAdapter
 
-from .narrative_names import normalize_macro_delta_for_narrative
+from ..engine.settlement_receipt import receipt_narrative_facts, render_receipt_section
 
 # ─── Narrative generation prompt (read-only, no state mutation) ──
 
 # Prompts are now loaded from external files via .prompt_loader
+
+
+def _settlement_fact_context(receipt: dict | None, macro_delta: dict | None, world_state) -> str:
+    """Share the same frozen, non-prose state projection across narrative paths."""
+    from .narrative_names import normalize_macro_delta_for_narrative
+
+    sections = []
+    if receipt:
+        sections.append(
+            "## Settlement Receipt (Authoritative Final State)\n" + str(receipt_narrative_facts(receipt, world_state))
+        )
+    if macro_delta:
+        # Model prose is deliberately excluded. Only explicit non-state outcomes may
+        # enrich the chronicle; ownership and battle facts come exclusively from the receipt.
+        projected = {
+            "diplomatic_reactions": [
+                {"faction": item.get("faction"), "target": item.get("target"), "action": item.get("action")}
+                for item in macro_delta.get("diplomatic_reactions", [])
+                if isinstance(item, dict)
+            ],
+            "political_events": [
+                {"faction": item.get("faction"), "type": item.get("type"), "title": item.get("title")}
+                for item in macro_delta.get("political_events", [])
+                if isinstance(item, dict)
+            ],
+        }
+        projected = {key: value for key, value in projected.items() if value}
+        if projected:
+            safe_macro, _dropped = normalize_macro_delta_for_narrative(projected, world_state, is_en=False)
+            sections.append("## Non-State Events (model proposals)\n" + str(safe_macro))
+    return "\n\n".join(sections)
 
 
 class NarrativeEngine:
@@ -95,6 +126,7 @@ class NarrativeEngine:
         state_deltas: dict | None = None,
         year: int | None = None,
         season=None,
+        settlement_receipt: dict | None = None,
     ) -> str:
         """Generate a single global narrative covering ALL factions for the quarter.
 
@@ -103,8 +135,16 @@ class NarrativeEngine:
         TurnController runs (H39c), causing the era line to be one season ahead
         of what the baseline actually simulated.
         """
+        receipt_section = render_receipt_section(settlement_receipt, ws, is_en=self._language == "en")
         if not self.llm_available or not self.llm:
-            return self._offline_global_narrative(ws, faction_decisions, year=year, season=season)
+            return "\n\n".join(
+                part
+                for part in (
+                    receipt_section,
+                    self._offline_global_narrative(ws, faction_decisions, year=year, season=season),
+                )
+                if part
+            )
 
         is_en = self._language == "en"
         system_prompt = self._get_global_narrative_system_prompt(is_en)
@@ -113,7 +153,8 @@ class NarrativeEngine:
         lines: list[str] = []
         year = year if year is not None else ws.year
         season = (
-            season if season is not None
+            season
+            if season is not None
             else (getattr(ws.season, "cn", str(ws.season)) if hasattr(ws, "season") else "?")
         )
         if hasattr(season, "cn"):
@@ -152,16 +193,19 @@ class NarrativeEngine:
         # 人物键（模型有时给拼音/英文名）→ 正名，避免正文出现「顾 Yong」「nanjun」
         # 这类泄漏（2026-10-12）。**语言感知**：英文叙事取 name_en、取不到保持原样，
         # 绝不把中文名塞进英文正文。
-        if macro_delta:
-            safe_macro, _dropped = normalize_macro_delta_for_narrative(macro_delta, ws, is_en=is_en)
-            lines.append("## Macro Adjustments")
-            lines.append(str(safe_macro))
+        fact_context = _settlement_fact_context(settlement_receipt, macro_delta, ws)
+        if fact_context:
+            lines.append(fact_context)
+            lines.append("")
+            lines.append("The settlement receipt above overrides all model proposals and earlier snapshots.")
             lines.append("")
 
         # Faction snapshots
         # H35y: Build territory ownership from ws.territories[].owner_id first
-        faction_territories: dict[str, list[str]] = {}
-        if hasattr(ws, "territories") and ws.territories:
+        faction_territories: dict[str, list[str]] = {
+            fid: list(owned) for fid, owned in (settlement_receipt or {}).get("faction_owners", {}).items()
+        }
+        if not faction_territories and hasattr(ws, "territories") and ws.territories:
             for tid, territory in ws.territories.items():
                 owner = getattr(territory, "owner_id", "") or ""
                 if owner and owner in ws.factions:
@@ -173,17 +217,28 @@ class NarrativeEngine:
             if not faction:
                 continue
             fname = getattr(faction, "name_en", "") if (is_en and getattr(faction, "name_en", "")) else faction.name
-            troops = getattr(faction, "strength_actual", 0)
-            tids = faction_territories.get(fid, [])
-            if not tids:
-                tids = list(getattr(faction, "territories", []))
+            troops = (
+                (settlement_receipt or {})
+                .get("faction_states", {})
+                .get(fid, {})
+                .get("strength", getattr(faction, "strength_actual", 0))
+            )
+            faction_state = (settlement_receipt or {}).get("faction_states", {}).get(fid, {})
+            food = faction_state.get("food", faction.food)
+            treasury = faction_state.get("treasury", faction.treasury)
+            morale = faction_state.get("morale", getattr(faction, "morale_actual", 50))
+            tids = (
+                faction_territories.get(fid, [])
+                if settlement_receipt
+                else faction_territories.get(fid, []) or list(getattr(faction, "territories", []))
+            )
             territory_names = []
             for tid in tids:
                 t = ws.territories.get(tid) if hasattr(ws, "territories") else None
                 territory_names.append(t.name if t and hasattr(t, "name") else str(tid))
             lines.append(
-                f"- {fname}: troops={troops:,} food={faction.food:,.0f} "
-                f"treasury={faction.treasury:,.0f} morale={getattr(faction, 'morale_actual', 50)} "
+                f"- {fname}: troops={troops:,} food={food:,.0f} "
+                f"treasury={treasury:,.0f} morale={morale} "
                 f"territories={territory_names}"
             )
         lines.append("")
@@ -242,9 +297,17 @@ class NarrativeEngine:
                     "scenario": scenario,
                 },
             )
-            return result.strip()
+            prose = result.strip()
+            return "\n\n".join(part for part in (receipt_section, prose) if part)
         except Exception:
-            return self._offline_global_narrative(ws, faction_decisions)
+            return "\n\n".join(
+                part
+                for part in (
+                    receipt_section,
+                    self._offline_global_narrative(ws, faction_decisions, year=year, season=season),
+                )
+                if part
+            )
 
     def generate_global_narrative_stream(
         self,
@@ -257,6 +320,7 @@ class NarrativeEngine:
         scenario: str = "",
         year: int | None = None,
         season=None,
+        settlement_receipt: dict | None = None,
     ):
         """Stream global narrative via SSE, yielding chunks as they arrive.
 
@@ -266,6 +330,9 @@ class NarrativeEngine:
         year/season: optional PROCESSED-quarter overrides (H39c) — see
         generate_global_narrative.
         """
+        receipt_section = render_receipt_section(settlement_receipt, ws, is_en=self._language == "en")
+        if receipt_section:
+            yield receipt_section + "\n\n"
         if not self.llm_available or not self.llm:
             yield self._offline_global_narrative(ws, faction_decisions, year=year, season=season)
             return
@@ -277,7 +344,8 @@ class NarrativeEngine:
         lines: list[str] = []
         year = year if year is not None else ws.year
         season = (
-            season if season is not None
+            season
+            if season is not None
             else (getattr(ws.season, "cn", str(ws.season)) if hasattr(ws, "season") else "?")
         )
         if hasattr(season, "cn"):
@@ -309,15 +377,18 @@ class NarrativeEngine:
         lines.append("and resource changes above are the GROUND TRUTH. Your narrative")
         lines.append("MUST reflect these facts exactly.")
 
-        if macro_delta:
-            safe_macro, _dropped = normalize_macro_delta_for_narrative(macro_delta, ws, is_en=is_en)
-            lines.append("## Macro Adjustments")
-            lines.append(str(safe_macro))
+        fact_context = _settlement_fact_context(settlement_receipt, macro_delta, ws)
+        if fact_context:
+            lines.append(fact_context)
+            lines.append("")
+            lines.append("The settlement receipt above overrides all model proposals and earlier snapshots.")
             lines.append("")
 
         # H35y: Build territory ownership from ws.territories[].owner_id first
-        faction_territories: dict[str, list[str]] = {}
-        if hasattr(ws, "territories") and ws.territories:
+        faction_territories: dict[str, list[str]] = {
+            fid: list(owned) for fid, owned in (settlement_receipt or {}).get("faction_owners", {}).items()
+        }
+        if not faction_territories and hasattr(ws, "territories") and ws.territories:
             for tid, territory in ws.territories.items():
                 owner = getattr(territory, "owner_id", "") or ""
                 if owner and owner in ws.factions:
@@ -329,17 +400,28 @@ class NarrativeEngine:
             if not faction:
                 continue
             fname = getattr(faction, "name_en", "") if (is_en and getattr(faction, "name_en", "")) else faction.name
-            troops = getattr(faction, "strength_actual", 0)
-            tids = faction_territories.get(fid, [])
-            if not tids:
-                tids = list(getattr(faction, "territories", []))
+            troops = (
+                (settlement_receipt or {})
+                .get("faction_states", {})
+                .get(fid, {})
+                .get("strength", getattr(faction, "strength_actual", 0))
+            )
+            faction_state = (settlement_receipt or {}).get("faction_states", {}).get(fid, {})
+            food = faction_state.get("food", faction.food)
+            treasury = faction_state.get("treasury", faction.treasury)
+            morale = faction_state.get("morale", getattr(faction, "morale_actual", 50))
+            tids = (
+                faction_territories.get(fid, [])
+                if settlement_receipt
+                else faction_territories.get(fid, []) or list(getattr(faction, "territories", []))
+            )
             territory_names = []
             for tid in tids:
                 t = ws.territories.get(tid) if hasattr(ws, "territories") else None
                 territory_names.append(t.name if t and hasattr(t, "name") else str(tid))
             lines.append(
-                f"- {fname}: troops={troops:,} food={faction.food:,.0f} "
-                f"treasury={faction.treasury:,.0f} morale={getattr(faction, 'morale_actual', 50)} "
+                f"- {fname}: troops={troops:,} food={food:,.0f} "
+                f"treasury={treasury:,.0f} morale={morale} "
                 f"territories={territory_names}"
             )
         lines.append("")
@@ -355,6 +437,7 @@ class NarrativeEngine:
         user_prompt = "\n".join(lines)
 
         import logging
+
         _logger = logging.getLogger("histrategy.narrative_stream")
 
         try:
@@ -374,12 +457,14 @@ class NarrativeEngine:
                 yield chunk
             _logger.info(
                 "[room=%s] Global narrative stream: %d chunks from LLM",
-                room_id, chunk_count,
+                room_id,
+                chunk_count,
             )
         except Exception as e:
             _logger.error(
                 "[room=%s] Global narrative LLM stream FAILED, falling back to offline: %s",
-                room_id, str(e)[:200],
+                room_id,
+                str(e)[:200],
             )
             yield self._offline_global_narrative(ws, faction_decisions, year=year, season=season)
 
@@ -397,7 +482,8 @@ class NarrativeEngine:
         is_en = self._language == "en"
         year = year if year is not None else ws.year
         season = (
-            season if season is not None
+            season
+            if season is not None
             else (getattr(ws.season, "cn", str(ws.season)) if hasattr(ws, "season") else "?")
         )
         if hasattr(season, "cn"):
@@ -417,7 +503,11 @@ class NarrativeEngine:
                 era_str = f"{reign_name}{self._number_to_chinese(era_year)}年"
             era_line = f"{era_str}{season}，天下纷争未休。"
         else:
-            era_line = f"Year {year}, {season} — the realm remains in turmoil." if is_en else f"{year}年{season}，天下纷争未休。"
+            era_line = (
+                f"Year {year}, {season} — the realm remains in turmoil."
+                if is_en
+                else f"{year}年{season}，天下纷争未休。"
+            )
 
         lines = []
         header = f"### {season_label} · {'Annals' if is_en else '大事纪'}"
@@ -431,12 +521,8 @@ class NarrativeEngine:
             faction = ws.factions.get(fid)
             if not faction:
                 continue
-            fname = (
-                getattr(faction, "name_en", "")
-                if (is_en and getattr(faction, "name_en", ""))
-                else faction.name
-            )
-            troops = getattr(faction, "strength_actual", 0) or 0
+            fname = getattr(faction, "name_en", "") if (is_en and getattr(faction, "name_en", "")) else faction.name
+            troops = getattr(faction, "strength_actual", 0)
             treasury = int(getattr(faction, "treasury", 0) or 0)
             food = int(getattr(faction, "food", 0) or 0)
             morale = getattr(faction, "morale_actual", 50) or 50
@@ -451,8 +537,7 @@ class NarrativeEngine:
                 )
             else:
                 lines.append(
-                    f"**{fname}**：兵力{troops:,}，府库{treasury:,}，"
-                    f"存粮{food:,}，民心{morale}，城池{terr_count}座。"
+                    f"**{fname}**：兵力{troops:,}，府库{treasury:,}，存粮{food:,}，民心{morale}，城池{terr_count}座。"
                 )
 
         lines.append("")
@@ -462,10 +547,7 @@ class NarrativeEngine:
                 "Detailed narratives will be generated in the next turn._"
             )
         else:
-            lines.append(
-                "_史官如实记录本季度各势力概况。"
-                "详细的战报叙事将在下一回合中生成。_"
-            )
+            lines.append("_史官如实记录本季度各势力概况。详细的战报叙事将在下一回合中生成。_")
 
         return "\n".join(lines)
 
@@ -501,7 +583,7 @@ class NarrativeEngine:
         # Parsed commands with notes
         if getattr(tr, "parsed_commands", None) or getattr(tr, "player_commands", []):
             lines.append("## 解析后的军令")
-            for cmd in (getattr(tr, "parsed_commands", None) or tr.player_commands):
+            for cmd in getattr(tr, "parsed_commands", None) or tr.player_commands:
                 cmd_type = getattr(cmd, "type", "?")
                 cmd_params = getattr(cmd, "params", {})
                 cmd_notes = getattr(cmd, "notes", "")
@@ -552,10 +634,7 @@ class NarrativeEngine:
         # Character events — **只报叛逃/忠诚变化，绝不报人物亡故**
         # 2026-10-12 用户裁定：孙坚/董卓/吕布/袁绍… 这类人物的生死不是玩家
         # 需要关心的事，叙事层不得再出现死讯。引擎内部照旧维护存活状态。
-        living_events = [
-            evt for evt in tr.character_events
-            if "death" not in str(evt.get("type", "")).lower()
-        ]
+        living_events = [evt for evt in tr.character_events if "death" not in str(evt.get("type", "")).lower()]
         if living_events:
             lines.append("## 人物变易")
             for evt in living_events:

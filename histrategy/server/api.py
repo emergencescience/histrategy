@@ -36,8 +36,8 @@ _log = _std_logging.getLogger("histrategy.sse")
 _SSE_STATS: dict[str, int] = {
     "started": 0,
     "completed": 0,
-    "client_aborted": 0,   # generator closed before [DONE] → socket died / tab closed
-    "errored": 0,          # narrative generation raised
+    "client_aborted": 0,  # generator closed before [DONE] → socket died / tab closed
+    "errored": 0,  # narrative generation raised
     "client_reported": 0,  # client told us itself (beacon)
     "heartbeats": 0,
     "chunks": 0,
@@ -142,7 +142,7 @@ def _faction_is_border(ws: Any, faction_id: str, other_id: str) -> bool:
         t = territories.get(tid)
         if not t:
             continue
-        for nid in (getattr(t, "neighbors", []) or []):
+        for nid in getattr(t, "neighbors", []) or []:
             if nid in other_terrs:
                 return True
     return False
@@ -161,7 +161,6 @@ def create_app(llm_provider: str | None = None) -> Any:
     if llm_provider:
         _llm_provider = llm_provider
     elif not _llm_provider:
-
         from histrategy.llm.adapter import detect_provider as _detect_provider
 
         _detected = _detect_provider()
@@ -274,7 +273,6 @@ def create_app(llm_provider: str | None = None) -> Any:
             except Exception as e:
                 llm_debug = {"error": f"{type(e).__name__}: {e}"}
 
-
         # v2 engine is always available (histrategy-engine is a hard dependency)
         v2_available = True
         v2_error = None
@@ -367,8 +365,14 @@ def create_app(llm_provider: str | None = None) -> Any:
                 _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
             ),
         )
-        _log.info("[ui-event] %s room=%s faction=%s len=%s device=%s", event,
-                  body.get("room_id"), body.get("faction_id"), text_len, device)
+        _log.info(
+            "[ui-event] %s room=%s faction=%s len=%s device=%s",
+            event,
+            body.get("room_id"),
+            body.get("faction_id"),
+            text_len,
+            device,
+        )
         return {"ok": True}
 
     @app.post("/api/telemetry/sse")
@@ -383,8 +387,12 @@ def create_app(llm_provider: str | None = None) -> Any:
         _SSE_STATS["client_reported"] = _SSE_STATS.get("client_reported", 0) + 1
         _log.warning(
             "[sse-client] reason=%s device=%s chunks=%s elapsed_ms=%s room=%s turn=%s",
-            body.get("reason"), body.get("device"), body.get("chunks"),
-            body.get("elapsed_ms"), body.get("room_id"), body.get("turn"),
+            body.get("reason"),
+            body.get("device"),
+            body.get("chunks"),
+            body.get("elapsed_ms"),
+            body.get("room_id"),
+            body.get("turn"),
         )
         return {"ok": True}
 
@@ -446,6 +454,7 @@ def create_app(llm_provider: str | None = None) -> Any:
         decision = body.get("decision", "").strip()
         if not decision:
             from fastapi.responses import JSONResponse
+
             return JSONResponse(
                 status_code=400,
                 content={"ok": False, "error": "decision is required (cannot be empty)"},
@@ -482,15 +491,12 @@ def create_app(llm_provider: str | None = None) -> Any:
 
         latest = turns[0]
         narratives_raw = _safe_json_loads(latest.get("narratives"), {})
-        global_narrative = (
-            narratives_raw.get("global", "")
-            if isinstance(narratives_raw, dict)
-            else ""
-        )
+        global_narrative = narratives_raw.get("global", "") if isinstance(narratives_raw, dict) else ""
 
         # If narrative already exists in DB, stream it as a single chunk
         # (this covers the case where LLM already generated it)
         if global_narrative and global_narrative.strip():
+
             async def _serve_cached():
                 # Split into paragraphs for visual pacing
                 for paragraph in global_narrative.split("\n"):
@@ -600,7 +606,11 @@ def create_app(llm_provider: str | None = None) -> Any:
                     _SSE_STATS["completed"] += 1
                     _log.info(
                         "[sse] done room=%s device=%s chunks=%d bytes=%d dur_ms=%d",
-                        room_id, device, chunks, nbytes, dur_ms,
+                        room_id,
+                        device,
+                        chunks,
+                        nbytes,
+                        dur_ms,
                     )
                 else:
                     # Socket died (network drop, tab closed, phone powered off).
@@ -610,7 +620,12 @@ def create_app(llm_provider: str | None = None) -> Any:
                     _SSE_STATS["client_aborted"] += 1
                     _log.warning(
                         "[sse] aborted room=%s device=%s chunks=%d bytes=%d dur_ms=%d after_first_chunk=%s",
-                        room_id, device, chunks, nbytes, dur_ms, chunks > 0,
+                        room_id,
+                        device,
+                        chunks,
+                        nbytes,
+                        dur_ms,
+                        chunks > 0,
                     )
 
         return StreamingResponse(
@@ -725,6 +740,7 @@ def create_app(llm_provider: str | None = None) -> Any:
 
         if not llm or not llm.is_available:
             from histrategy.llm.advisor import StrategicAdvisor
+
             lang_meta = _resolve_advisor_lang(lang, room)
             advisor = StrategicAdvisor(llm, language=lang_meta, scenario=room.scenario)
             result = advisor._offline_structured(local_state, personality)
@@ -922,7 +938,8 @@ def create_app(llm_provider: str | None = None) -> Any:
                 extra = (
                     "\n【Your Plan】<one line: how you interpreted the commander, naming any "
                     "ambiguity>\nDecree: <concrete decree 1>\nDecree: <concrete decree 2, may be multiple>"
-                    if custom_block else ""
+                    if custom_block
+                    else ""
                 )
             else:
                 base = (
@@ -938,9 +955,11 @@ def create_app(llm_provider: str | None = None) -> Any:
                 extra = (
                     "\n\n【玩家决策解析】〈一句话说出你如何理解主公的原话，把模糊之处说破〉\n"
                     "策令：〈具体政令一〉\n策令：〈具体政令二，可多行〉"
-                    if custom_block else ""
+                    if custom_block
+                    else ""
                 )
             query = goal_prefix + base + extra
+
             # JSON-encode each chunk so newlines in the structured format survive
             # SSE framing (the frontend does JSON.parse then concatenates). Same
             # robust framing as narrative-live-stream.
@@ -1043,6 +1062,7 @@ def create_app(llm_provider: str | None = None) -> Any:
         npc_only_ids: set[str] = set()
         try:
             from histrategy.server.room_manager import _get_npc_only_ids
+
             npc_only_ids = _get_npc_only_ids(room_id)
         except Exception:
             pass  # Non-critical; if lookup fails, show all factions
@@ -1088,13 +1108,9 @@ def create_app(llm_provider: str | None = None) -> Any:
             # Filter NPC-only factions from decisions & narratives
             raw_fd = _safe_json_loads(row.get("faction_decisions")) or {}
             raw_narr = _safe_json_loads(row.get("narratives")) or {}
-            fd_filtered = (
-                {fid: v for fid, v in raw_fd.items() if fid not in npc_only_ids}
-                if npc_only_ids else raw_fd
-            )
+            fd_filtered = {fid: v for fid, v in raw_fd.items() if fid not in npc_only_ids} if npc_only_ids else raw_fd
             narr_filtered = (
-                {fid: v for fid, v in raw_narr.items() if fid not in npc_only_ids}
-                if npc_only_ids else raw_narr
+                {fid: v for fid, v in raw_narr.items() if fid not in npc_only_ids} if npc_only_ids else raw_narr
             )
 
             # Filter NPC-only factions from state_changes as well.
@@ -1108,9 +1124,7 @@ def create_app(llm_provider: str | None = None) -> Any:
                 sc_filtered = {k: v for k, v in raw_sc.items() if k not in npc_only_ids}
                 if isinstance(sc_filtered.get("faction_stats"), dict):
                     sc_filtered["faction_stats"] = {
-                        fid: v
-                        for fid, v in sc_filtered["faction_stats"].items()
-                        if fid not in npc_only_ids
+                        fid: v for fid, v in sc_filtered["faction_stats"].items() if fid not in npc_only_ids
                     }
                 raw_sc = sc_filtered
 
@@ -1291,9 +1305,7 @@ def create_app(llm_provider: str | None = None) -> Any:
         )
 
         # 3. Read back from DB to verify (catches race conditions)
-        verify = execute_one(
-            "SELECT is_public FROM game_room WHERE id = ?", (room_id,)
-        )
+        verify = execute_one("SELECT is_public FROM game_room WHERE id = ?", (room_id,))
         if verify is None:
             return JSONResponse(
                 status_code=500,
@@ -1405,6 +1417,7 @@ def create_app(llm_provider: str | None = None) -> Any:
         llm = None
         try:
             from histrategy.llm.adapter import LLMAdapter
+
             llm = LLMAdapter()
             if not llm.is_available:
                 llm = None
@@ -1502,7 +1515,7 @@ def create_app(llm_provider: str | None = None) -> Any:
 
         # Try scenario-specific characters first, fall back to default
         scenario_path = os.path.join("scenarios", scenario_id, "knowledge", "characters.json")
-        default_path = os.path.join("histrategy", "knowledge", "data", "characters.json")
+        default_path = os.path.join("scenarios", "three-kingdoms", "knowledge", "characters.json")
 
         for path in [scenario_path, default_path]:
             if os.path.exists(path):
@@ -1511,16 +1524,18 @@ def create_app(llm_provider: str | None = None) -> Any:
                 # Return minimal fields for hover popups
                 chars = []
                 for c in data:
-                    chars.append({
-                        "id": c.get("id", ""),
-                        "name": c.get("name", ""),
-                        "name_en": c.get("name_en", c.get("name", "")),
-                        "faction": c.get("faction", ""),
-                        "birth": c.get("birth"),
-                        "death": c.get("death"),
-                        "description": c.get("description", ""),
-                        "description_en": c.get("description_en", ""),
-                    })
+                    chars.append(
+                        {
+                            "id": c.get("id", ""),
+                            "name": c.get("name", ""),
+                            "name_en": c.get("name_en", c.get("name", "")),
+                            "faction": c.get("faction", ""),
+                            "birth": c.get("birth"),
+                            "death": c.get("death"),
+                            "description": c.get("description", ""),
+                            "description_en": c.get("description_en", ""),
+                        }
+                    )
                 return {"scenario_id": scenario_id, "characters": chars, "count": len(chars)}
 
         return {"scenario_id": scenario_id, "characters": [], "count": 0}
@@ -1643,7 +1658,6 @@ def create_app(llm_provider: str | None = None) -> Any:
             "count": len(events),
             "has_timeline": len(events) > 0,
         }
-
 
     return app
 

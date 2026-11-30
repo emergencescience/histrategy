@@ -59,7 +59,15 @@
         "changshan",
         "fancheng",
         "shouchun",
-        "hefei"
+        "hefei",
+        "changan",
+        "hongnong",
+        "pingyuan",
+        "nanpi",
+        "pengcheng",
+        "runan",
+        "linzi",
+        "guangling"
       ],
       "treasury": 50000,
       "food": 30000,
@@ -99,7 +107,9 @@
         "lujiang",
         "kuaiji",
         "yuzhang",
-        "danyang"
+        "danyang",
+        "xiling",
+        "nanchang"
       ],
       "treasury": 15000,
       "food": 10000,
@@ -293,6 +303,101 @@
       "terrain": "mountain",
       "climate_zone": "central",
       "fertility": 5
+    },
+    "changan": {
+      "name": "长安",
+      "owner": "cao",
+      "population": 90000,
+      "development": 55,
+      "terrain": "plains",
+      "climate_zone": "north",
+      "fertility": 7
+    },
+    "hongnong": {
+      "name": "弘农",
+      "owner": "cao",
+      "population": 35000,
+      "development": 35,
+      "terrain": "mountain",
+      "climate_zone": "north",
+      "fertility": 5
+    },
+    "pingyuan": {
+      "name": "平原",
+      "owner": "cao",
+      "population": 45000,
+      "development": 35,
+      "terrain": "plains",
+      "climate_zone": "north",
+      "fertility": 6
+    },
+    "nanpi": {
+      "name": "南皮",
+      "owner": "cao",
+      "population": 50000,
+      "development": 40,
+      "terrain": "plains",
+      "climate_zone": "north",
+      "fertility": 6,
+      "has_coast": true
+    },
+    "pengcheng": {
+      "name": "彭城",
+      "owner": "cao",
+      "population": 60000,
+      "development": 45,
+      "terrain": "plains",
+      "climate_zone": "central",
+      "fertility": 7
+    },
+    "runan": {
+      "name": "汝南",
+      "owner": "cao",
+      "population": 40000,
+      "development": 30,
+      "terrain": "hills",
+      "climate_zone": "central",
+      "fertility": 7
+    },
+    "linzi": {
+      "name": "临淄",
+      "owner": "cao",
+      "population": 50000,
+      "development": 45,
+      "terrain": "plains",
+      "climate_zone": "north",
+      "fertility": 7,
+      "has_coast": true
+    },
+    "guangling": {
+      "name": "广陵",
+      "owner": "cao",
+      "population": 40000,
+      "development": 35,
+      "terrain": "coast",
+      "climate_zone": "central",
+      "fertility": 6,
+      "has_coast": true,
+      "has_river": true
+    },
+    "xiling": {
+      "name": "西陵",
+      "owner": "wu",
+      "population": 20000,
+      "development": 30,
+      "terrain": "river",
+      "climate_zone": "central",
+      "fertility": 5,
+      "has_river": true
+    },
+    "nanchang": {
+      "name": "南昌",
+      "owner": "wu",
+      "population": 40000,
+      "development": 30,
+      "terrain": "hills",
+      "climate_zone": "south",
+      "fertility": 7
     }
   },
   "initial_events": [

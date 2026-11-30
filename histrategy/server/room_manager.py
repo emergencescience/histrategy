@@ -38,9 +38,6 @@ class RateLimitError(Exception):
     pass
 
 
-
-
-
 def detect_device_type(user_agent: str) -> str:
     """Parse User-Agent header to classify device type.
 
@@ -88,6 +85,7 @@ from histrategy.db.models import _serialize_world_state  # noqa: F401
 def _try_save(room: GameRoom, ws_dict: dict | None = None):
     """Persist room to DB. Auto-extracts world_state dict if not provided."""
     import time as _t
+
     _t0 = _t.time()
     if ws_dict is None and room.world_state is not None:
         ws_dict = _serialize_world_state(room.world_state)
@@ -144,6 +142,7 @@ def create_room(
         {"ok": True, "room_id": str, "player_links": [{faction, url}], ...}
     """
     import time as _cr_time
+
     _cr_t0 = _cr_time.time()
     _cr_timings: dict[str, float] = {}
     from histrategy.engine.faction_slot import (
@@ -299,8 +298,9 @@ def create_room(
     _cr_total = _cr_time.time() - _cr_t0
     _cr_timings["total"] = _cr_total
     _cr_timings["other"] = _cr_total - sum(v for k, v in _cr_timings.items() if k != "total")
-    print(f"DEBUG create_room room={room.id} scenario={scenario} "
-          f"timings={_cr_timings} total={_cr_total:.2f}s", flush=True)
+    print(
+        f"DEBUG create_room room={room.id} scenario={scenario} timings={_cr_timings} total={_cr_total:.2f}s", flush=True
+    )
     return result
 
 
@@ -425,7 +425,7 @@ def submit_decision(
             opts = meta.get("decision_options")
             if not isinstance(opts, dict):
                 opts = {}
-            opts[faction_id] = (option or "direct")
+            opts[faction_id] = option or "direct"
             meta["decision_options"] = opts
             _try_save(room)
     except Exception as _opt_err:
@@ -441,19 +441,21 @@ def submit_decision(
     parsed_commands: list = []
     try:
         from histrategy.parser.intent import IntentParser
+
         llm = _get_llm()  # V3: use LLM for intent parsing; falls back to keyword if unavailable
         parser = IntentParser(llm_adapter=llm, scenario=room.scenario)
         # Pass world_state so unknown and non-owned targets are rejected.
-        ws_for_parse = room.world_state if hasattr(room, 'world_state') else None
+        ws_for_parse = room.world_state if hasattr(room, "world_state") else None
         parsed = parser.parse(decision, faction_id, ws=ws_for_parse)
         if parsed:
-            parsed_commands = [c.to_dict() if hasattr(c, 'to_dict') else c for c in parsed]
+            parsed_commands = [c.to_dict() if hasattr(c, "to_dict") else c for c in parsed]
             slot.pending_commands = parsed_commands
         # ── Log intent parse for debug traceability ──
         try:
             import json as _json
 
             from histrategy.db.models import log_llm_call
+
             log_llm_call(
                 room_id=room.id,
                 quarter_number=room.quarter_number,
@@ -465,7 +467,9 @@ def submit_decision(
                 total_tokens=len(_json.dumps(parsed, ensure_ascii=False)) if parsed else 0,
                 latency_ms=0,
                 user_prompt=decision,
-                response=_json.dumps([c.to_dict() if hasattr(c, 'to_dict') else c for c in parsed], ensure_ascii=False) if parsed else "[]",
+                response=_json.dumps([c.to_dict() if hasattr(c, "to_dict") else c for c in parsed], ensure_ascii=False)
+                if parsed
+                else "[]",
                 faction_id=faction_id,
             )
         except Exception as _log_err:
@@ -518,6 +522,7 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
     # Dynamic faction names from scenario data (not hardcoded Three Kingdoms)
     lang = getattr(room, "metadata", {}).get("lang", "zh") if getattr(room, "metadata", None) else "zh"
     fnames = _get_faction_names(room, lang=lang)
+
     def _display(fid):
         return fnames.get(fid, fid)
 
@@ -535,7 +540,8 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
         "faction_names": fnames,  # {internal_id: display_name} for orchestrator
         "players": {
             fid: {"role": "human", "display_name": s.display_name or fid}
-            for fid, s in room.slots.items() if s.is_human()
+            for fid, s in room.slots.items()
+            if s.is_human()
         },
         "slots": {
             _display(fid): {
@@ -551,8 +557,7 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
         "pending": pending,
         "is_public": getattr(room, "is_public", False),
         "device_type": (
-            (room.metadata or {}).get("device_type", "unknown")
-            if getattr(room, "metadata", None) else "unknown"
+            (room.metadata or {}).get("device_type", "unknown") if getattr(room, "metadata", None) else "unknown"
         ),
     }
 
@@ -563,6 +568,7 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
         if not narratives or not npc_actions:
             try:
                 from histrategy.db.models import get_quarter_turns as _gqt
+
                 db_turns = _gqt(room.id, limit=1)
                 if db_turns:
                     latest = db_turns[-1]
@@ -678,23 +684,17 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
         quarter_no = status.get("quarter", 0)
         scenario_id = status.get("scenario", "three-kingdoms")
 
-        # 1. Live ownership from game_state rows (each faction's territory list).
+        # Live ownership comes only from this quarter's game_state snapshot.
+        # Scenario owners are never a fallback after a room has started.
         try:
-            terr_states = get_latest_game_states(room_id, quarter_no)
-        except Exception:
-            terr_states = []
-        for row in terr_states:
-            fid = row["faction_id"]
-            terrs = row.get("territories", "[]")
-            terrs = _json.loads(terrs) if isinstance(terrs, str) else (terrs or [])
-            for item in terrs:
-                # territories are serialized as [{"id","name"}, ...] but may be
-                # plain id strings in older rows — handle both.
-                tid = item.get("id") if isinstance(item, dict) else item
-                if tid:
-                    territory_owners[tid] = fid
+            territory_owners = _current_quarter_territory_ownership(room, quarter_no)
+        except ValueError as exc:
+            status["ownership_error"] = str(exc)
+            territory_owners = {}
+            if quarter_no > 0:
+                logger.error("[room=%s] Current-quarter ownership unavailable: %s", room_id, exc)
 
-        # 2. Baseline per-city population + fallback owner from scenario data.
+        # Baseline per-city population is display metadata, not ownership truth.
         #    Read territories.json via a CWD-relative path (like the characters
         #    endpoint). ScenarioLoader resolves relative to __file__, which
         #    breaks when the package is installed outside the CWD on prod.
@@ -703,9 +703,7 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
 
             terr_path = _os.path.join("scenarios", scenario_id, "knowledge", "territories.json")
             if not _os.path.exists(terr_path):
-                terr_path = _os.path.join(
-                    "scenarios", "three-kingdoms", "knowledge", "territories.json"
-                )
+                terr_path = _os.path.join("scenarios", "three-kingdoms", "knowledge", "territories.json")
             if _os.path.exists(terr_path):
                 with open(terr_path, encoding="utf-8") as f:
                     terr_data = _json.load(f)
@@ -716,11 +714,6 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
                     pop = t.get("population", 0) or 0
                     if pop:
                         territory_populations[tid] = pop
-                    # Fill owner for cities not yet in any faction's live list.
-                    if tid not in territory_owners:
-                        base_owner = t.get("owner_id", "") or ""
-                        if base_owner:
-                            territory_owners[tid] = base_owner
         except Exception as e:
             logger.debug("[room=%s] Territory owners lookup failed (display only): %s", room.id, e)
 
@@ -782,11 +775,9 @@ def _trigger_npc_decisions(room: GameRoom):
     major_ids = getattr(room, "major_npc_ids", None)
     if not major_ids:
         from histrategy.engine.faction_slot import LLM_NPC_FACTIONS
+
         major_ids = LLM_NPC_FACTIONS
-    ai_only = {
-        fid: s for fid, s in room.slots.items()
-        if s.is_ai() and s.is_active and fid in major_ids
-    }
+    ai_only = {fid: s for fid, s in room.slots.items() if s.is_ai() and s.is_active and fid in major_ids}
 
     if not ai_only:
         return
@@ -834,7 +825,11 @@ def _trigger_npc_decisions(room: GameRoom):
         # 90s 超时：每个 NPC LLM 调用 60s 超时 + 30s buffer
         _NPC_TRIGGER_TIMEOUT = 90
         decisions = collect_all_decisions(
-            room, ws, llm=llm, turn_memory=room.turn_summaries, lang=lang,
+            room,
+            ws,
+            llm=llm,
+            turn_memory=room.turn_summaries,
+            lang=lang,
             timeout=_NPC_TRIGGER_TIMEOUT,
         )
         # 将 AI 决策写入对应的 slot
@@ -932,8 +927,9 @@ def _save_initial_state_to_db(room: GameRoom):
     if ws is None:
         return
     try:
-        # 追踪所有已创建的 slot（人类 + AI NPC）
-        tracked = set(room.slots.keys())
+        # Persist every active faction, including passive territory holders and
+        # settled factions with no cities. The map API requires a complete snapshot.
+        tracked = {fid for fid, faction in ws.factions.items() if getattr(faction, "is_active", True)}
 
         for fid in tracked:
             faction = ws.factions.get(fid)
@@ -1069,8 +1065,12 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
     else:
         room._turn_processed_year = getattr(ws, "year", 1644)
     _ps = getattr(result, "processed_season", None)
-    room._turn_processed_season = _ps if _ps else (
-        getattr(ws.season, "value", None) or getattr(ws.season, "cn", None) or str(getattr(ws, "season", "winter"))
+    room._turn_processed_season = (
+        _ps
+        if _ps
+        else (
+            getattr(ws.season, "value", None) or getattr(ws.season, "cn", None) or str(getattr(ws, "season", "winter"))
+        )
     )
 
     room._last_narratives = result.narratives
@@ -1085,6 +1085,7 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
     room._last_npc_actions = npc_actions
     # Embed npc_actions into narratives so they survive DB reload
     import json as _json_persist
+
     result.narratives["_npc_actions"] = _json_persist.dumps(npc_actions)
 
     # ── Accumulate narrative history for turn replay ──
@@ -1147,9 +1148,7 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
         room.phase = RoomPhase.FINISHED
         room._last_game_over = result.game_over
         # 结论写入 narratives._conclusion 持久化，pod 重启后可从 DB 恢复
-        result.narratives["_conclusion"] = _json_persist.dumps(
-            result.game_over, ensure_ascii=False
-        )
+        result.narratives["_conclusion"] = _json_persist.dumps(result.game_over, ensure_ascii=False)
         logger.info("[room=%s] 终局: max_quarters 到达, phase=FINISHED, conclusion persisted", room.id)
 
     from histrategy.db.connection import execute_write, transaction
@@ -1207,6 +1206,7 @@ def _capture_faction_state(ws, room=None) -> dict:
     if room:
         try:
             from histrategy.db.models import get_latest_game_states
+
             rows = get_latest_game_states(room.id, room.quarter_number)
             for gs in rows:
                 db_state[gs["faction_id"]] = {
@@ -1234,10 +1234,26 @@ def _capture_faction_state(ws, room=None) -> dict:
 
         # Use DB values when WorldState has reverted to dataclass defaults
         _DEFAULT_TROOPS = 5000
-        troops = db_vals.get("troops", ws_troops) if ws_troops == _DEFAULT_TROOPS and db_vals.get("troops", _DEFAULT_TROOPS) != _DEFAULT_TROOPS else ws_troops
-        food_val = db_vals.get("food", ws_food) if ws_food == _DEFAULT_FOOD and db_vals.get("food", _DEFAULT_FOOD) != _DEFAULT_FOOD else ws_food
-        treasury_val = db_vals.get("treasury", ws_treasury) if ws_treasury == _DEFAULT_TREASURY and db_vals.get("treasury", _DEFAULT_TREASURY) != _DEFAULT_TREASURY else ws_treasury
-        morale_val = db_vals.get("morale", ws_morale) if ws_morale == _DEFAULT_MORALE and db_vals.get("morale", _DEFAULT_MORALE) != _DEFAULT_MORALE else ws_morale
+        troops = (
+            db_vals.get("troops", ws_troops)
+            if ws_troops == _DEFAULT_TROOPS and db_vals.get("troops", _DEFAULT_TROOPS) != _DEFAULT_TROOPS
+            else ws_troops
+        )
+        food_val = (
+            db_vals.get("food", ws_food)
+            if ws_food == _DEFAULT_FOOD and db_vals.get("food", _DEFAULT_FOOD) != _DEFAULT_FOOD
+            else ws_food
+        )
+        treasury_val = (
+            db_vals.get("treasury", ws_treasury)
+            if ws_treasury == _DEFAULT_TREASURY and db_vals.get("treasury", _DEFAULT_TREASURY) != _DEFAULT_TREASURY
+            else ws_treasury
+        )
+        morale_val = (
+            db_vals.get("morale", ws_morale)
+            if ws_morale == _DEFAULT_MORALE and db_vals.get("morale", _DEFAULT_MORALE) != _DEFAULT_MORALE
+            else ws_morale
+        )
 
         # Bug H35a: compute population from territory sum.
         # H39b: prefer the DB game_state column when available — the column is
@@ -1273,6 +1289,7 @@ def _is_settled_faction(ws, faction_id: str) -> bool:
     """
     try:
         from histrategy_engine.world import is_settled
+
         return is_settled(ws, faction_id)
     except ImportError:  # pragma: no cover
         return True
@@ -1315,6 +1332,7 @@ def _resolve_faction_population(faction, ws, territories_list, old_row) -> int:
     if ws is not None and getattr(ws, "territories", None):
         try:
             from histrategy_engine.world import settled_population
+
             return settled_population(faction, ws)
         except ImportError:  # pragma: no cover
             pass
@@ -1324,9 +1342,7 @@ def _resolve_faction_population(faction, ws, territories_list, old_row) -> int:
     if floor:
         return floor
     if territories_list:
-        snapshot_sum = sum(
-            max(0, t.get("population", 0)) for t in territories_list if isinstance(t, dict)
-        )
+        snapshot_sum = sum(max(0, t.get("population", 0)) for t in territories_list if isinstance(t, dict))
         if snapshot_sum:
             return snapshot_sum
     if old_row:
@@ -1368,9 +1384,7 @@ def _resolve_v2_or_v3(room, ws, decisions, llm, mode, old_state, skip_narrative:
             if resolver.narrative_engine:
                 resolver.narrative_engine.lang = lang
 
-    return resolver.resolve(
-        room, ws, decisions, llm=llm, skip_narrative=skip_narrative, guardrail_pre_state=old_state
-    )
+    return resolver.resolve(room, ws, decisions, llm=llm, skip_narrative=skip_narrative, guardrail_pre_state=old_state)
 
 
 # ── DB Save Helpers ─────────────────────────────────────────────
@@ -1397,6 +1411,47 @@ def _sync_faction_territories(ws):
     from histrategy_engine.world import sync_faction_territories
 
     sync_faction_territories(ws)
+
+
+def _current_quarter_territory_ownership(room, quarter_number: int) -> dict[str, str]:
+    """Read a complete current-quarter owner snapshot, failing closed on corruption.
+
+    Zero-territory settled factions still require rows: otherwise a missing row is
+    indistinguishable from a legitimate landless faction. No scenario owner data is
+    consulted, so a started room can never silently reset to its initial map.
+    """
+    from histrategy.db.models import get_latest_game_states
+
+    ws = getattr(room, "world_state", None)
+    if ws is None:
+        raise ValueError("World state is unavailable; ownership is unknown")
+    settled = set(getattr(ws, "settled_faction_ids", None) or ws.factions)
+    settled.update(
+        owner for owner in (getattr(t, "owner_id", "") for t in ws.territories.values()) if owner in ws.factions
+    )
+    rows = get_latest_game_states(room.id, quarter_number)
+    by_faction = {row.get("faction_id"): row for row in rows}
+    missing = sorted(settled - set(by_faction))
+    if missing:
+        raise ValueError(f"Missing current-quarter game_state rows: {', '.join(missing)}")
+
+    owners: dict[str, str] = {}
+    for fid in sorted(settled):
+        raw = by_faction[fid].get("territories", "[]")
+        try:
+            territories = _json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Corrupt territory snapshot for faction {fid}") from exc
+        if not isinstance(territories, list):
+            raise ValueError(f"Corrupt territory snapshot for faction {fid}")
+        for item in territories:
+            tid = item.get("id") if isinstance(item, dict) else item
+            if not isinstance(tid, str) or not tid:
+                raise ValueError(f"Corrupt territory identifier for faction {fid}")
+            if tid in owners and owners[tid] != fid:
+                raise ValueError(f"Conflicting current-quarter owners for territory {tid}")
+            owners[tid] = fid
+    return owners
 
 
 def _territories_from_owner(ws, faction_id: str) -> list[dict]:
@@ -1426,10 +1481,10 @@ def _clamp_extreme_changes(ws, old_state: dict):
     Without proportional scaling → all clamped to 20000 (identical)
     With proportional scaling → 14117, 20000, 11384, 7892 (differentiated)
     """
-    _MAX_TROOP_LOSS = 0.35   # Max 35% per-quarter troop loss
-    _MAX_TROOP_GAIN = 0.50   # Max 50% per-quarter troop gain (was 300%)
-    _MAX_FOOD_LOSS = 0.40    # Max 40% per-quarter food loss (preserve 60%)
-    _MAX_FOOD_GAIN = 1.00    # Max 100% per-quarter food gain (double at most)
+    _MAX_TROOP_LOSS = 0.35  # Max 35% per-quarter troop loss
+    _MAX_TROOP_GAIN = 0.50  # Max 50% per-quarter troop gain (was 300%)
+    _MAX_FOOD_LOSS = 0.40  # Max 40% per-quarter food loss (preserve 60%)
+    _MAX_FOOD_GAIN = 1.00  # Max 100% per-quarter food gain (double at most)
 
     # ── First pass: collect raw changes ──
     faction_changes: dict[str, dict] = {}
@@ -1515,10 +1570,7 @@ def _clamp_extreme_changes(ws, old_state: dict):
             # with 500 food must not be re-based onto 3000.
             effective_old = max(old_food, 1)
             faction.food = int(effective_old * min(_GAIN_CAP, 2.0))
-            logger.warning(
-                f"V3 guardrail: {faction.name} ({fid}) food auto-scaled "
-                f"{effective_old}->{faction.food}"
-            )
+            logger.warning(f"V3 guardrail: {faction.name} ({fid}) food auto-scaled {effective_old}->{faction.food}")
 
     # ── Dedicated food guardrail (always runs, proportional) ──
     # 2026-10-04: the ABSOLUTE floor is gone (was 3000). Every faction's food was
@@ -1528,7 +1580,7 @@ def _clamp_extreme_changes(ws, old_state: dict):
     # below (preserve ≥60% of last quarter, cap gains at +100%) is the part that
     # actually guards against LLM-hallucinated swings — keep that, drop the
     # magic number. A faction with 500 food now keeps 500.
-    _FOOD_FLOOR_ABSOLUTE = 0            # no absolute floor — proportional only
+    _FOOD_FLOOR_ABSOLUTE = 0  # no absolute floor — proportional only
     _FOOD_PRESERVATION_RATIO = 1 - _MAX_FOOD_LOSS  # Preserve at least 60%
     for fid, faction in ws.factions.items():
         if not faction.is_active:
@@ -1570,7 +1622,10 @@ def _save_quarter_state(room, ws, old_state: dict) -> None:
 
     quarter = room.quarter_number
     for fid, faction in ws.factions.items():
-        if not faction.is_active or not _is_settled_faction(ws, fid):
+        # Every settled faction gets a row even after losing every territory.
+        # Passive territory holders also need a row because their ownership is
+        # part of the authoritative map snapshot.
+        if not _is_settled_faction(ws, fid) and not _territories_from_owner(ws, fid):
             continue
 
         territories = _territories_from_owner(ws, fid)
@@ -1591,7 +1646,7 @@ def _save_quarter_state(room, ws, old_state: dict) -> None:
             faction_id=fid,
             territories=territories,
             policies=policies,
-            is_active=True,
+            is_active=getattr(faction, "is_active", True),
             **values,
         )
 
@@ -1701,11 +1756,12 @@ def _save_quarter(room, decisions, result):
         raw_cmds = dr.commands if dr.commands else []
         serialized_cmds = []
         for c in raw_cmds:
-            if hasattr(c, 'to_dict'):
+            if hasattr(c, "to_dict"):
                 serialized_cmds.append(c.to_dict())
-            elif hasattr(c, '__dataclass_fields__'):
+            elif hasattr(c, "__dataclass_fields__"):
                 # dataclasses.asdict fallback
                 import dataclasses
+
                 serialized_cmds.append(dataclasses.asdict(c))
             elif isinstance(c, dict):
                 serialized_cmds.append(c)
@@ -1722,9 +1778,7 @@ def _save_quarter(room, decisions, result):
             "source": dr.source,
         }
         # advisor-first 埋点：只对人类玩家写 `_option`（NPC 不关心）
-        _opt = _resolve_decision_option(
-            getattr(dr, "source", ""), (room_options or {}).get(fid)
-        )
+        _opt = _resolve_decision_option(getattr(dr, "source", ""), (room_options or {}).get(fid))
         if _opt:
             entry["_option"] = _opt
         fd[fid] = entry
@@ -1739,6 +1793,7 @@ def _save_quarter(room, decisions, result):
 
         try:
             import dataclasses
+
             raw = dataclasses.asdict(baseline)
             baseline_dict = _json_safe_deep_convert(raw)
         except TypeError:
@@ -1761,9 +1816,7 @@ def _save_quarter(room, decisions, result):
         faction_decisions=fd,
         baseline_result=baseline_dict,
         macro_delta=macro_dict,
-        narratives=_enrich_narratives_with_npc(
-            result.narratives or {}, decisions, room, baseline_notable=notable
-        ),
+        narratives=_enrich_narratives_with_npc(result.narratives or {}, decisions, room, baseline_notable=notable),
         state_changes=result.state_changes,
         token_usage=token_usage,
     )
@@ -1771,17 +1824,24 @@ def _save_quarter(room, decisions, result):
 
 def _ensure_narrative_fallback(room, decisions, result):
     """Save a chronicle the share page can read while the model is working."""
+    from histrategy.engine.settlement_receipt import render_receipt_section
     from histrategy.llm.narrative import NarrativeEngine
 
     engine = NarrativeEngine(
         llm_adapter=None, language=getattr(room, "metadata", {}).get("lang", "zh"), scenario=room.scenario
     )
-    result.narratives["global"] = engine._offline_global_narrative(
+    receipt_section = render_receipt_section(
+        getattr(result, "settlement_receipt", None),
+        room.world_state,
+        is_en=getattr(room, "metadata", {}).get("lang", "zh") == "en",
+    )
+    offline = engine._offline_global_narrative(
         room.world_state,
         {fid: decision.decision_text for fid, decision in decisions.items()},
         year=result.processed_year,
         season=result.processed_season,
     )
+    result.narratives["global"] = "\n\n".join(part for part in (receipt_section, offline) if part)
 
 
 def _collect_quarter_tokens(room_id: str, quarter_number: int) -> dict | None:
@@ -1902,6 +1962,7 @@ def _get_faction_names(room, lang: str = "zh") -> dict[str, str]:
     if lang == "en":
         try:
             from histrategy.engine.names import _FACTION_EN
+
             for fid in names:
                 if not names[fid] or names[fid] == fid:
                     names[fid] = _FACTION_EN.get(fid, names[fid])
@@ -2004,7 +2065,7 @@ def build_faction_status_for_api(room, faction_id: str) -> dict:
     if pop_sum > 0 and strength_val > pop_sum * 0.15:
         stat_concerns["strength"] = {
             "level": "warning",
-            "hint": f"兵力占人口{strength_val/pop_sum*100:.1f}%，接近动员上限。征兵过多压缩劳动力影响粮食产出。",
+            "hint": f"兵力占人口{strength_val / pop_sum * 100:.1f}%，接近动员上限。征兵过多压缩劳动力影响粮食产出。",
         }
 
     return {

@@ -30,12 +30,15 @@ _MIN_ACTIVE_TROOPS = 500  # an active faction never drops below this from one ba
 _MAX_BATTLE_LOSS_FRAC = 0.40  # a single battle can cost at most 40% of an army
 _MIN_BATTLE_LOSS_FRAC = 0.02  # even a rout costs the winner something
 _BASE_ATTRITION = 0.10  # baseline per-battle attrition scalar
-_TERRITORY_CAPTURE_POWER_RATIO = 1.0  # attacker effective power must exceed this × defender's (local superiority, after terrain bonus)
+_TERRITORY_CAPTURE_POWER_RATIO = (
+    1.0  # attacker effective power must exceed this × defender's (local superiority, after terrain bonus)
+)
 _MORALE_COLLAPSE_THRESHOLD = 20  # defender morale below this → city may fall regardless of force
 _MORALE_EVENT_CAP = 15  # single-turn morale change hard cap
 _TROOP_ABSORB_FRAC = 0.15  # captured city → victor absorbs this fraction of loser's troops
 _MORALE_EQUILIBRIUM = 55  # wartime morale mean-reversion target
 _MORALE_REVERT_MAX = 3  # max mean-reversion step per quarter
+
 
 def _local_faction_id_map(ws) -> dict:
     """name/id → faction pinyin id (inlined to avoid circular import)."""
@@ -150,12 +153,14 @@ class StateApplier:
             "political_events": 0,
             "npc_actions": 0,
             "butterfly_effects": 0,
+            "troops_lost": 0,
         }
 
         # ── Apply battle overrides ──
         for bo in delta.get("battle_overrides", []):
-            _apply_battle_override(bo, world_state)
+            losses = _apply_battle_override(bo, world_state)
             summary["battles_modified"] += 1
+            summary["troops_lost"] += losses["attacker"] + losses["defender"]
 
         # ── Apply morale events ──
         for me in delta.get("morale_events", []):
@@ -178,10 +183,11 @@ class StateApplier:
         return summary
 
 
-def _apply_battle_override(bo: dict, ws) -> None:
-    """Apply a single battle override."""
+def _apply_battle_override(bo: dict, ws) -> dict[str, int]:
+    """Apply a single battle override and return actual army losses."""
     location = bo.get("location", "")
     casualties = bo.get("casualties", {})
+    losses = {"attacker": 0, "defender": 0}
 
     # Apply casualties to armies at this location
     # Auto-detect attacker/defender: attacker is the faction NOT owning the territory
@@ -201,12 +207,17 @@ def _apply_battle_override(bo: dict, ws) -> None:
 
         if is_attacker and (not attacker_id or army.faction_id == attacker_id):
             loss = casualties.get("attacker", 0)
+            before = army.total_troops
             _reduce_army(army, loss)
+            losses["attacker"] += before - army.total_troops
         elif is_defender:
             loss = casualties.get("defender", 0)
+            before = army.total_troops
             _reduce_army(army, loss)
+            losses["defender"] += before - army.total_troops
 
     # Handle territory capture
+    before_owner = territory.owner_id if territory else ""
     if bo.get("territory_captured") and territory:
         # Find attacker ID from context
         for army in ws.armies.values():
@@ -224,6 +235,15 @@ def _apply_battle_override(bo: dict, ws) -> None:
             char.faction_id = ""  # Captured — removed from faction
             char.is_commanding = False
             char.is_governor = False
+
+    captured = bool(territory and before_owner and territory.owner_id != before_owner)
+    bo["settled"] = {
+        "captured": captured,
+        "reason": "ownership_changed" if captured else "defense_held",
+        "attacker_losses": losses["attacker"],
+        "defender_losses": losses["defender"],
+    }
+    return losses
 
 
 def _is_settled_faction(ws, faction_id: str) -> bool:
@@ -268,6 +288,8 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
     """
     loc = tmap.get(br.get("location", ""), br.get("location", ""))
     territory = ws.territories.get(loc)
+    # Persist canonical identifiers so receipts never depend on model aliases.
+    br["location"] = loc
 
     atk = fmap.get(br.get("attacker", ""), br.get("attacker", ""))
     dfd_raw = br.get("defender", "") or br.get("defender_faction", "")
@@ -277,14 +299,42 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
 
     af = ws.factions.get(atk)
     df = ws.factions.get(dfd)
+    br["attacker"] = atk
+    br["defender"] = dfd
     if not af or not df or atk == dfd:
+        br["settled"] = {
+            "captured": False,
+            "reason": "invalid_faction",
+            "attacker_losses": 0,
+            "defender_losses": 0,
+        }
         return
     if not getattr(af, "is_active", True) or not getattr(df, "is_active", True):
+        br["settled"] = {
+            "captured": False,
+            "reason": "inactive_faction",
+            "attacker_losses": 0,
+            "defender_losses": 0,
+        }
+        return
+    if not territory:
+        br["settled"] = {
+            "captured": False,
+            "reason": "invalid_location",
+            "attacker_losses": 0,
+            "defender_losses": 0,
+        }
         return
 
     a_tr = max(0, int(getattr(af, "strength_actual", 0)))
     d_tr = max(0, int(getattr(df, "strength_actual", 0)))
     if a_tr <= 0 or d_tr <= 0:
+        br["settled"] = {
+            "captured": False,
+            "reason": "no_active_forces",
+            "attacker_losses": 0,
+            "defender_losses": 0,
+        }
         return
 
     a_mor = getattr(af, "morale_actual", 50)
@@ -310,8 +360,12 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
     # Baseline: 10% attrition, scaled by force ratio
     atk_morale_loss_mod = 2.0 - a_morale_mult  # 1.0 at 100 mor, 1.4 at 0 mor (40% more losses)
     def_morale_loss_mod = 2.0 - d_morale_mult
-    atk_loss_frac = _clamp(_BASE_ATTRITION * atk_morale_loss_mod / max(ratio, 0.25), _MIN_BATTLE_LOSS_FRAC, _MAX_BATTLE_LOSS_FRAC)
-    def_loss_frac = _clamp(_BASE_ATTRITION * def_morale_loss_mod * max(ratio, 0.25), _MIN_BATTLE_LOSS_FRAC, _MAX_BATTLE_LOSS_FRAC)
+    atk_loss_frac = _clamp(
+        _BASE_ATTRITION * atk_morale_loss_mod / max(ratio, 0.25), _MIN_BATTLE_LOSS_FRAC, _MAX_BATTLE_LOSS_FRAC
+    )
+    def_loss_frac = _clamp(
+        _BASE_ATTRITION * def_morale_loss_mod * max(ratio, 0.25), _MIN_BATTLE_LOSS_FRAC, _MAX_BATTLE_LOSS_FRAC
+    )
     det_atk_loss = int(a_tr * atk_loss_frac)
     det_def_loss = int(d_tr * def_loss_frac)
 
@@ -325,7 +379,9 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
     # ── Apply casualties (floor active factions at _MIN_ACTIVE_TROOPS) ──
     af.strength_actual = max(_MIN_ACTIVE_TROOPS, a_tr - atk_loss)
     df.strength_actual = max(_MIN_ACTIVE_TROOPS, d_tr - def_loss)
-    summary["troops_lost"] += (a_tr - af.strength_actual) + (d_tr - df.strength_actual)
+    actual_atk_loss = max(0, a_tr - af.strength_actual)
+    actual_def_loss = max(0, d_tr - df.strength_actual)
+    summary["troops_lost"] += actual_atk_loss + actual_def_loss
     summary["battles_settled"] += 1
 
     # ── Territory capture: decided by DETERMINISTIC force ratio + morale ──
@@ -342,29 +398,28 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
     adjacency_ok = _attacker_borders_territory(atk, loc, ws)
     captured = False
     reason = None
-    if territory and capture_authorized:
-        if not adjacency_ok:
-            logger.warning(
-                "Territory capture BLOCKED: %s does not border %s (%s)",
-                atk, loc, getattr(territory, "name", loc),
-            )
-        else:
-            _transfer_territory(loc, atk, dfd, ws, summary)
-            # capture morale swing
-            af.morale_actual = _clamp(getattr(af, "morale_actual", 50) + 5, 0, 100)
-            df.morale_actual = _clamp(getattr(df, "morale_actual", 50) - 8, 0, 100)
-            # 势力永生：失去最后一座城池不再判灭亡，作为流亡军继续存在。
-            captured = True
-            reason = ("morale_collapse" if morale_collapse and not force_permits
-                      else "force_superiority")
+    if territory.owner_id == atk:
+        reason = "already_owned"
+    elif not capture_authorized:
+        reason = "insufficient_power"
+    elif not adjacency_ok:
+        reason = "not_adjacent"
+    else:
+        _transfer_territory(loc, atk, dfd, ws, summary)
+        # capture morale swing
+        af.morale_actual = _clamp(getattr(af, "morale_actual", 50) + 5, 0, 100)
+        df.morale_actual = _clamp(getattr(df, "morale_actual", 50) - 8, 0, 100)
+        # 势力永生：失去最后一座城池不再判灭亡，作为流亡军继续存在。
+        captured = True
+        reason = "morale_collapse" if morale_collapse and not force_permits else "force_superiority"
 
     # Persist the settled outcome so battle records and narratives agree with world state.
     br["territory_captured"] = captured
     br["settled"] = {
         "captured": captured,
         "reason": reason,
-        "attacker_losses": atk_loss,
-        "defender_losses": def_loss,
+        "attacker_losses": max(actual_atk_loss, a_tr - af.strength_actual),
+        "defender_losses": max(actual_def_loss, d_tr - df.strength_actual),
         "power_ratio": round(ratio, 3),
     }
     if captured:
@@ -407,10 +462,7 @@ def _attacker_borders_territory(attacker_id: str, target_id: str, ws) -> bool:
     if not target:
         return False
     # Get all territories owned by the attacker
-    atk_territories = {
-        tid for tid, t in ws.territories.items()
-        if getattr(t, "owner_id", "") == attacker_id
-    }
+    atk_territories = {tid for tid, t in ws.territories.items() if getattr(t, "owner_id", "") == attacker_id}
     # Check if any of them are neighbors of the target
     target_neighbors = set(getattr(target, "neighbors", []))
     if target_neighbors & atk_territories:
@@ -446,15 +498,17 @@ def _transfer_territory(loc: str, new_owner: str, old_owner: str, ws, summary: d
     if old not in ws.factions:
         if old:
             logger.warning(
-                "[owner_id-invalid] territory %s owner_id=%r not a faction, "
-                "falling back to old_owner=%r",
-                loc, old, old_owner,
+                "[owner_id-invalid] territory %s owner_id=%r not a faction, falling back to old_owner=%r",
+                loc,
+                old,
+                old_owner,
             )
         else:
             logger.warning(
                 "[owner_id-empty] territory %s has empty owner_id "
                 "(deserialization loss?), falling back to old_owner=%r",
-                loc, old_owner,
+                loc,
+                old_owner,
             )
         old = old_owner if old_owner in ws.factions else ""
     territory.owner_id = new_owner
@@ -489,7 +543,10 @@ def _transfer_territory(loc: str, new_owner: str, old_owner: str, ws, summary: d
         summary["loot_gold"] += loot_gold
         logger.info(
             "Conquest loot: %s took %s → +%d gold, +%d food",
-            new_owner, loc, loot_gold, loot_food,
+            new_owner,
+            loc,
+            loot_gold,
+            loot_food,
         )
 
 

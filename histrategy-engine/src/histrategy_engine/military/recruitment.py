@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..settlement_factors import recruitment_factor
+
 
 @dataclass(frozen=True)
 class RecruitmentRules:
@@ -79,13 +81,14 @@ class RecruitmentResult:
     treasury_delta: float = 0
     morale_delta: float = 0
     reason: str = ""
+    food_delta: float = 0
 
     @property
     def accepted(self):
         return self.amount > 0
 
 
-def plan_recruitment(action, *, population, strength, treasury, rules, remaining):
+def plan_recruitment(action, *, population, strength, treasury, rules, remaining, food=None, factor=1.0):
     """Compute effects without mutations. Population includes enlisted residents."""
     if (
         action.kind not in {"recruit", "conscript", "disband"}
@@ -94,7 +97,7 @@ def plan_recruitment(action, *, population, strength, treasury, rules, remaining
         or action.amount <= 0
     ):
         return RecruitmentResult(action.kind, reason="invalid_action")
-    values = (population, strength, treasury, remaining)
+    values = (population, strength, treasury, remaining, factor) + (() if food is None else (food,))
     if any(
         isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0
         for v in values
@@ -107,12 +110,18 @@ def plan_recruitment(action, *, population, strength, treasury, rules, remaining
     else:
         cost = rules.recruit_cost if action.kind == "recruit" else rules.conscript_cost
         headroom = max(0, int(population * rules.standing_army_rate) - int(strength))
-        amount = min(action.amount, int(remaining), headroom, int(treasury / cost))
+        adjusted = int(action.amount * max(0.5, min(1.5, factor)))
+        amount = min(adjusted, int(remaining), headroom, int(treasury / cost))
+        if food is not None:
+            amount = min(amount, int(food))
         delta = -amount * cost
         morale = -rules.conscript_morale_penalty if action.kind == "conscript" else 0
     if amount < rules.minimum_action:
         return RecruitmentResult(action.kind, reason="below_minimum_or_budget")
-    return RecruitmentResult(action.kind, amount, delta, morale)
+    return RecruitmentResult(
+        action.kind, amount, delta, morale,
+        food_delta=-amount if action.kind != "disband" and food is not None else 0,
+    )
 
 
 def _army_reductions(armies, faction_id, amount):
@@ -164,6 +173,8 @@ def apply_recruitment_commands(world_state, faction_id, commands, rules):
             treasury=faction.treasury,
             rules=rules,
             remaining=budgets[action.kind],
+            food=getattr(faction, "food", None),
+            factor=recruitment_factor(getattr(faction, "legitimacy", 50), getattr(faction, "economy_actual", 50)),
         )
         if not result.accepted:
             results.append(result)
@@ -184,6 +195,8 @@ def apply_recruitment_commands(world_state, faction_id, commands, rules):
             army.units[unit] -= loss
         faction.strength_actual += -result.amount if action.kind == "disband" else result.amount
         faction.treasury += result.treasury_delta
+        if result.food_delta:
+            faction.food += result.food_delta
         faction.morale_actual = max(0, faction.morale_actual + result.morale_delta)
         budgets[action.kind] -= result.amount
         results.append(result)

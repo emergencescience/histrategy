@@ -78,6 +78,7 @@ def _generate(job: NarrativeJob, room: GameRoom, quarter: int, context: dict, ll
             scenario=room.scenario,
             year=context["processed_year"],
             season=context["processed_season"],
+            settlement_receipt=context.get("settlement_receipt"),
         ):
             if chunk:
                 job.publish(chunk)
