@@ -141,6 +141,8 @@ def precompute_and_cache(
     room_id: str,
     quarter_number: int,
     llm_adapter=None,
+    scenario: str | None = None,
+    world_state=None,
 ) -> None:
     """Run intent_parse in background and cache the result.
 
@@ -163,8 +165,8 @@ def precompute_and_cache(
         try:
             from histrategy.parser.intent import IntentParser
 
-            parser = IntentParser(llm_adapter)
-            commands = parser.parse(command_text, faction_id)
+            parser = IntentParser(llm_adapter, scenario=scenario)
+            commands = parser.parse(command_text, faction_id, ws=world_state)
             serialized = _serialize_commands(commands)
             store(suggestion_id, serialized, room_id, quarter_number, faction_id)
             elapsed = time.time() - _t0

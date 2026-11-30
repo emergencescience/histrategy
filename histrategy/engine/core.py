@@ -187,8 +187,8 @@ class GameEngineCore:
             from ..policy.policy_parser import PolicyParser
             from ..policy.policy_validator import PolicyValidator
 
-            # PolicyParser uses the default LLM
-            self._macro_parser = PolicyParser(llm)
+            # Share the room scenario so city aliases come from its map data.
+            self._macro_parser = PolicyParser(llm, scenario=self.scenario)
             self._macro_validator = PolicyValidator()
             self._quarterly_engine = QuarterlyEngine(scenario=self.scenario)
             self._black_swan = BlackSwanInjector()

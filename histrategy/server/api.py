@@ -973,7 +973,13 @@ def create_app(llm_provider: str | None = None) -> Any:
                 try:
                     from histrategy.llm.advisor_strategies import parse_option_commands
 
-                    parsed = parse_option_commands(frame_dict, fid, llm)
+                    parsed = parse_option_commands(
+                        frame_dict,
+                        fid,
+                        llm,
+                        scenario=room.scenario,
+                        world_state=ws,
+                    )
                     if not parsed:
                         return None
                     return f"data: {_json_adv.dumps(parsed, ensure_ascii=False)}\n\n"
@@ -1412,6 +1418,8 @@ def create_app(llm_provider: str | None = None) -> Any:
             room_id=room_id,
             quarter_number=quarter,
             llm_adapter=llm,
+            scenario=room.scenario if room else None,
+            world_state=room.world_state if room else None,
         )
 
         return {

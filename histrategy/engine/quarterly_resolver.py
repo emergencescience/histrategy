@@ -14,6 +14,7 @@ QuarterlyResolver — 对称多 faction 季度引擎。
 
 from __future__ import annotations
 
+import copy
 import logging
 import time
 from typing import TYPE_CHECKING
@@ -308,8 +309,20 @@ class QuarterlyResolver:
         for faction_id, dr in decisions.items():
             all_decisions[faction_id] = dr.decision_text
             if dr.commands:
-                # AI 已预解析
-                all_commands[faction_id] = dr.commands
+                if dr.source == "human" and self.intent_parser:
+                    # Submit-time parsing is reusable, but ownership may have
+                    # changed before settlement. Revalidate without another LLM call.
+                    all_commands[faction_id] = self.intent_parser.revalidate(
+                        copy.deepcopy(dr.commands),
+                        faction_id,
+                        world_state,
+                    )
+                    _warns = getattr(self.intent_parser, "_validation_warnings", None)
+                    if _warns:
+                        parse_warnings.setdefault(faction_id, []).extend(_warns)
+                else:
+                    # AI commands are already parsed by their decision workflow.
+                    all_commands[faction_id] = dr.commands
             elif self.intent_parser:
                 # 人类决策 → 优先检查预计算缓存
                 parsed = None
@@ -327,7 +340,13 @@ class QuarterlyResolver:
                             faction_id,
                         )
                         if cached:
-                            parsed = cached
+                            # A cache hit saves the LLM call, not validation.
+                            # Recheck aliases, map membership, and ownership.
+                            parsed = self.intent_parser.revalidate(
+                                copy.deepcopy(cached),
+                                faction_id,
+                                world_state,
+                            )
                             logger.info(
                                 "[room=%s] Intent cache HIT: sid=%s cmds=%d",
                                 room.id, sid, len(parsed),

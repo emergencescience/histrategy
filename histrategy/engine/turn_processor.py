@@ -100,7 +100,11 @@ class TurnProcessorMixin:
         # Step 1: Parse player intent into commands
         player_commands = []
         if self.intent_parser:
-            player_commands = self.intent_parser.parse(player_decision, ws.player_faction_id)
+            player_commands = self.intent_parser.parse(
+                player_decision,
+                ws.player_faction_id,
+                ws=ws,
+            )
 
         # Store for simulation history logging
         self._last_player_decision = player_decision
@@ -335,7 +339,11 @@ class TurnProcessorMixin:
         # Step 1: Parse player intent (same as v2)
         player_commands = []
         if self.intent_parser:
-            player_commands = self.intent_parser.parse(player_decision, ws.player_faction_id)
+            player_commands = self.intent_parser.parse(
+                player_decision,
+                ws.player_faction_id,
+                ws=ws,
+            )
         self._last_player_decision = player_decision
         self._last_player_commands = list(player_commands)
 
@@ -707,7 +715,11 @@ class TurnProcessorMixin:
         # Step 1: Parse player policy
         policy_commands = []
         if self._macro_parser:
-            policy_commands = self._macro_parser.parse(player_decision, ws.player_faction_id)
+            policy_commands = self._macro_parser.parse(
+                player_decision,
+                ws.player_faction_id,
+                ws=ws,
+            )
         self._last_player_decision = player_decision
 
         # Step 2: Validate
