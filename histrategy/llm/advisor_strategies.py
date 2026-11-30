@@ -201,7 +201,8 @@ def parse_option_commands(
     faction_id: str,
     llm_adapter=None,
     max_workers: int = 4,
-    scenario: str = "three-kingdoms",
+    scenario: str | None = None,
+    world_state=None,
 ) -> dict | None:
     """把每个选项的政令**解析成结构化 commands**，供前端在**提交前**显示"这条会做什么"。
 
@@ -240,7 +241,8 @@ def parse_option_commands(
             from histrategy.parser.intent import IntentParser
             from histrategy.server.intent_cache import _serialize_commands
 
-            cmds = IntentParser(llm_adapter, scenario=scenario).parse(text, faction_id)
+            parser = IntentParser(llm_adapter, scenario=scenario)
+            cmds = parser.parse(text, faction_id, ws=world_state)
             out: list[dict] = []
             for c in _serialize_commands(cmds)[:4]:
                 out.append({"type": c.get("type", ""), "params": c.get("params", {})})

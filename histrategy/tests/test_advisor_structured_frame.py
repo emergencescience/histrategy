@@ -284,11 +284,11 @@ def test_parse_option_commands_survives_a_failing_entry(monkeypatch):
     except Exception:
         pass
 
-    def _boom(self, text, faction_id):
+    def _boom(self, text, faction_id, ws=None):
         calls["n"] += 1
         if "炸" in text:
             raise RuntimeError("boom")
-        return real_parse(self, text, faction_id)
+        return real_parse(self, text, faction_id, ws=ws)
 
     monkeypatch.setattr("histrategy.parser.intent.IntentParser.parse", _boom, raising=False)
     frame = {"custom": {"commands": ["炸一条"]}, "strategies": [{"command": "征兵五千"}]}
@@ -304,10 +304,10 @@ def test_parsed_commands_uses_the_same_parser_as_the_game(monkeypatch):
     前后端各有一份解析实现已经够危险了；这里做源码级约束。
     """
     import pathlib
-    import re as _re
 
     src = pathlib.Path(mod_path := __file__).parent.parent / "llm" / "advisor_strategies.py"
     text = src.read_text(encoding="utf-8")
     assert "from histrategy.parser.intent import IntentParser" in text
-    assert _re.search(r"IntentParser\(llm_adapter\)\.parse\(", text), "应使用 IntentParser(...).parse(...)"
+    assert "IntentParser(llm_adapter, scenario=scenario)" in text
+    assert "parser.parse(text, faction_id, ws=world_state)" in text
     assert mod_path  # 占位，避免 lint 报未使用

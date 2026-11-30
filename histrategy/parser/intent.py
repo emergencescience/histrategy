@@ -29,15 +29,76 @@ _log = logging.getLogger("histrategy.parser")
 # the command is dropped (or, worse, executes with no source and raises no
 # error). Collapse to one canonical id and LOG when it happens — silent
 # multi-value collapse is how this survived unnoticed.
-_TERRITORY_PARAM_KEYS = (
-    "territory",
-    "target_territory",
-    "source_territory",
-    "destination",
-    "from_territory",
-    "to_territory",
-)
 _TERRITORY_SPLIT_RE = re.compile(r"[,，、;；/／|]+")
+
+_INTENT_COMMAND_TYPES = (
+    "recruit",
+    "move",
+    "attack",
+    "develop",
+    "tax",
+    "train",
+    "spy",
+    "trade",
+    "rest",
+    "appoint",
+    "dismiss",
+    "negotiate",
+    "research",
+    "defend",
+    "military_posture",
+)
+
+
+def _intent_orders_schema(catalog: TerritoryCatalog) -> dict:
+    """Build the LLM-facing schema from the parser's supported command set."""
+    city = territory_value_schema(catalog)
+    amount = {"type": "integer", "minimum": 0}
+    unit = {
+        "type": "string",
+        "description": "infantry, cavalry, archer, navy, all, or a comma-separated combination",
+    }
+    fields = {
+        "recruit": ({"territory": city, "unit_type": unit, "amount": amount}, ()),
+        "move": (
+            {"destination": city, "source_territory": city, "amount": amount, "unit_type": unit},
+            ("destination",),
+        ),
+        "attack": (
+            {"target_territory": city, "source_territory": city, "amount": amount, "unit_type": unit},
+            ("target_territory",),
+        ),
+        "develop": ({"territory": city, "focus": {"type": "string"}}, ()),
+        "tax": ({"rate": {"type": "number", "minimum": 0, "maximum": 1}, "territory": city}, ("rate",)),
+        "train": ({"territory": city}, ()),
+        "spy": ({"target_faction": {"type": "string"}}, ("target_faction",)),
+        "trade": (
+            {"target_faction": {"type": "string"}, "resource": {"type": "string"}, "action": {"type": "string"}},
+            ("target_faction",),
+        ),
+        "rest": ({}, ()),
+        "appoint": ({"character": {"type": "string"}, "role": {"type": "string"}}, ("character",)),
+        "dismiss": ({"character": {"type": "string"}}, ("character",)),
+        "negotiate": (
+            {"target_faction": {"type": "string"}, "action": {"type": "string"}, "proposal": {"type": "string"}},
+            ("target_faction", "action"),
+        ),
+        "research": ({"tech": {"type": "string"}}, ("tech",)),
+        "defend": ({"territory": city, "amount": amount, "unit_type": unit}, ()),
+        "military_posture": (
+            {"stance": {"type": "string", "enum": ["defensive", "offensive", "neutral"]}, "territory": city},
+            ("stance",),
+        ),
+    }
+    return build_orders_schema(
+        catalog,
+        {
+            command_type: {"params": fields[command_type][0], "required": fields[command_type][1]}
+            for command_type in _INTENT_COMMAND_TYPES
+        },
+        schema_name="histrategy_intent_orders",
+    )
+
 
 # Attack verbs, longest first so rfind() lands on the real verb.
 _ATTACK_KEYWORDS = (
@@ -52,11 +113,17 @@ _ATTACK_VERBS = (
 )
 
 
-def _canonical_territory(token: str, known_ids: set[str] | None) -> str:
+def _canonical_territory(
+    token: str,
+    known_ids: set[str] | None,
+    catalog: TerritoryCatalog | None = None,
+) -> str:
     """Map one token to a canonical territory id, or '' when unresolvable."""
     tok = token.strip()
     if not tok:
         return ""
+    if catalog is not None:
+        return catalog.resolve(tok) or ""
     mapped = TERRITORY_NAME_MAP.get(tok) or TERRITORY_NAME_MAP.get(tok.lower())
     if mapped:
         return mapped
@@ -83,18 +150,32 @@ def name_in_text(name: str, text: str) -> bool:
     return name in text
 
 
-def normalize_territory_params(commands: list, known_ids: set[str] | None = None) -> int:
-    """Collapse multi-valued territory params to one canonical id.
+def normalize_territory_params(
+    commands: list,
+    known_ids: set[str] | None = None,
+    catalog: TerritoryCatalog | None = None,
+) -> int:
+    """Canonicalize exact aliases and collapse multi-valued territory params.
 
     Returns the number of fields that had to be split. Mutates command.params
-    in place (Command.params is a plain dict).
+    in place (Command.params is a plain dict). Unknown values are left for the
+    ownership/map validator to reject; they are never guessed or redirected.
     """
+    if catalog is None:
+        catalog = load_territory_catalog(legacy_aliases=TERRITORY_NAME_MAP)
+        if known_ids is not None:
+            catalog = TerritoryCatalog(
+                aliases={key: value for key, value in catalog.aliases.items() if value in known_ids},
+                ambiguous=catalog.ambiguous,
+            )
     fixed = 0
     for cmd in commands:
         params = getattr(cmd, "params", None)
+        if not isinstance(params, dict) and isinstance(cmd, dict):
+            params = cmd.get("params")
         if not isinstance(params, dict):
             continue
-        for key in _TERRITORY_PARAM_KEYS:
+        for key in TERRITORY_PARAM_KEYS:
             raw = params.get(key)
             if not isinstance(raw, str) or not raw.strip():
                 continue
@@ -102,26 +183,38 @@ def normalize_territory_params(commands: list, known_ids: set[str] | None = None
             if not parts:
                 continue
             if len(parts) == 1:
-                canonical = _canonical_territory(parts[0], known_ids)
+                canonical = _canonical_territory(parts[0], known_ids, catalog)
                 if canonical:
                     params[key] = canonical
+                else:
+                    _log.warning(
+                        "[intent] %s=%r is not an exact territory name (command=%s)",
+                        key,
+                        raw,
+                        getattr(cmd, "type", "?"),
+                    )
                 continue
-            resolved = next(
-                (c for c in (_canonical_territory(p, known_ids) for p in parts) if c),
-                "",
-            )
-            if resolved:
+            resolved_parts = [_canonical_territory(p, known_ids, catalog) for p in parts]
+            resolved = next((c for c in resolved_parts if c), "")
+            if resolved and all(resolved_parts):
                 _log.warning(
                     "[intent] %s=%r holds %d places → collapsed to %r (command=%s)",
-                    key, raw, len(parts), resolved, getattr(cmd, "type", "?"),
+                    key,
+                    raw,
+                    len(parts),
+                    resolved,
+                    getattr(cmd, "type", "?"),
                 )
                 params[key] = resolved
                 fixed += 1
             else:
                 _log.warning(
-                    "[intent] %s=%r holds %d places and NONE resolve to a territory "
+                    "[intent] %s=%r holds %d places but not all resolve to territories "
                     "(command=%s) — left as-is for the validator to reject",
-                    key, raw, len(parts), getattr(cmd, "type", "?"),
+                    key,
+                    raw,
+                    len(parts),
+                    getattr(cmd, "type", "?"),
                 )
     return fixed
 
@@ -132,6 +225,14 @@ from histrategy.engine.faction_slot import (
     TERRITORY_NAME_MAP,
 )
 from histrategy.llm.prompt_loader import INTENT_PARSE_SYSTEM
+from histrategy.parser.territory_catalog import (
+    TERRITORY_PARAM_KEYS,
+    TerritoryCatalog,
+    build_orders_schema,
+    json_schema_response_format,
+    load_territory_catalog,
+    territory_value_schema,
+)
 
 
 def _load_intent_prompt(scenario: str | None = None) -> str:
@@ -153,52 +254,6 @@ def _load_intent_prompt(scenario: str | None = None) -> str:
             if scenario_prompt:
                 return base + "\n\n---\n\n" + scenario_prompt
     return base
-
-
-def _ensure_scenario_territories(scenario: str | None = None):
-    """Lazily populate TERRITORY_NAME_MAP with scenario-specific territory names.
-
-    The base TERRITORY_NAME_MAP only has Three Kingdoms territories.
-    Nanming/Rome etc. territories are loaded from scenarios/<id>/knowledge/territories.json.
-    """
-    if not scenario or getattr(_ensure_scenario_territories, "_loaded", None) == scenario:
-        return
-    _ensure_scenario_territories._loaded = scenario  # type: ignore[attr-defined]
-    try:
-        import json
-        from pathlib import Path
-
-        repo_root = Path(__file__).resolve().parents[2]  # histrategy/ repo root
-        tfile = repo_root / "scenarios" / scenario / "knowledge" / "territories.json"
-        if not tfile.exists():
-            return
-        with open(tfile) as f:
-            territories = json.load(f)
-        for t in territories:
-            tid = t["id"]
-            name = t.get("name", "")
-            # Only add if not already present (don't overwrite existing mappings)
-            if name and name not in TERRITORY_NAME_MAP:
-                TERRITORY_NAME_MAP[name] = tid
-            if tid and tid not in TERRITORY_NAME_MAP:
-                TERRITORY_NAME_MAP[tid] = tid
-            # 2026-10-04: 英文名 + 城市名/别名也要注册。
-            # 玩家说的是**城市**，地图上画的是**行省**：屋大维玩家说"尤其是叙拉古"，
-            # 而地图上只有 sicilia（西西里）—— 此前 TERRITORY_NAME_MAP 里没有
-            # "叙拉古"，于是 intent parser 解析不出目标，指令被丢弃，玩家只看到
-            # 顾问一句"叙拉古不在当前已知势力领地内"。（仓库里此前根本搜不到
-            # "叙拉古" 这个词 —— 那句话是 LLM 现编的。）
-            name_en = t.get("name_en", "")
-            if name_en and name_en not in TERRITORY_NAME_MAP:
-                TERRITORY_NAME_MAP[name_en] = tid
-            for alias in t.get("cities", []) or []:
-                if alias and alias not in TERRITORY_NAME_MAP:
-                    TERRITORY_NAME_MAP[alias] = tid
-    except Exception as e:
-        import logging
-        logging.getLogger("histrategy.parser").warning(
-            "Failed to load scenario territories for %s: %s", scenario, e
-        )
 
 
 def _ensure_scenario_factions(scenario: str | None = None):
@@ -236,8 +291,10 @@ def _ensure_scenario_factions(scenario: str | None = None):
             "Failed to load scenario factions for %s: %s", scenario, e
         )
 
+
 class IntentParser:
     """Parses player free-text into structured Command objects via LLM or keyword fallback."""
+
     def _build_state_context(self, ws, faction_id: str) -> str:
         """Build a concise game-state snapshot for the intent parse prompt.
 
@@ -299,9 +356,22 @@ class IntentParser:
         self.llm = llm_adapter
         self.llm_available = llm_adapter is not None and llm_adapter.is_available
         self.scenario = scenario
-        # Ensure scenario territory and faction names are loaded for keyword matching
-        _ensure_scenario_territories(scenario)
+        self._base_catalog = load_territory_catalog(scenario, legacy_aliases=TERRITORY_NAME_MAP)
+        # Faction names retain their existing loader; territory aliases are
+        # scenario-isolated in the catalog instead of mutating a global map.
         _ensure_scenario_factions(scenario)
+
+    def _catalog_for(self, ws=None) -> TerritoryCatalog:
+        if ws is None:
+            return self._base_catalog
+        return load_territory_catalog(self.scenario, ws, TERRITORY_NAME_MAP)
+
+    def _territory_items(self) -> list[tuple[str, str]]:
+        return [
+            (name, territory_id)
+            for territory_id, names in (self._base_catalog.names_by_id or {}).items()
+            for name in names
+        ]
 
     def parse(self, raw_text: str, faction_id: str, ws=None) -> list:
         """Parse natural language text into a list of Command objects.
@@ -339,26 +409,22 @@ class IntentParser:
         # would otherwise pass straight through to the engine, which drops the
         # command or applies it with no source — silently.
         known_ids = set(getattr(ws, "territories", {}) or {}) if ws is not None else None
-        collapsed = normalize_territory_params(commands, known_ids)
+        collapsed = normalize_territory_params(commands, known_ids, self._catalog_for(ws))
         if collapsed:
             _log.info(
                 "[intent] collapsed %d multi-valued territory param(s) for faction=%s",
-                collapsed, faction_id,
+                collapsed,
+                faction_id,
             )
 
-        # ── Post-parse validation: redirect commands targeting non-owned territories ──
+        # ── Post-parse validation: reject unknown or non-owned targets ──
         if ws is not None:
             commands = self._validate_territory_ownership(commands, ws, faction_id)
 
         return commands
 
     def _validate_territory_ownership(self, commands: list, ws, faction_id: str) -> list:
-        """Validate that recruit/develop/train commands target player-owned territories.
-
-        If a command targets a territory the player doesn't own, either:
-        - Redirect to the player's capital/primary territory
-        - Drop the command if no valid territory exists
-        """
+        """Reject unknown or unauthorized territory targets without rewriting intent."""
         if not commands:
             return commands
 
@@ -372,14 +438,15 @@ class IntentParser:
             return commands
 
         owned_territories = set(getattr(player_faction, "territories", []) or [])
-        if not owned_territories:
-            return commands  # No territories at all — can't validate
 
         import logging
+
         _log = logging.getLogger("histrategy.parser")
         _log.info(
             "[intent-validate] Checking %d commands for %s (owns: %s)",
-            len(commands), faction_id, sorted(owned_territories),
+            len(commands),
+            faction_id,
+            sorted(owned_territories),
         )
 
         validated = []
@@ -391,29 +458,45 @@ class IntentParser:
             elif isinstance(cmd, dict):
                 tid = cmd.get("params", {}).get("territory", "") or cmd.get("params", {}).get("target_territory", "")
 
-            # Only validate commands that operate on a specific territory
-            territory_scoped_types = {"recruit", "develop", "train", "defend"}
-            if cmd_type in territory_scoped_types and tid and tid not in owned_territories:
-                # Redirect to first owned territory
-                fallback = next(iter(owned_territories))
-                fallback_name = getattr(ws.territories.get(fallback), "name", fallback) if hasattr(ws, "territories") else fallback
-                _log.info(
-                    "[intent] Redirected %s from %s → %s (not owned by %s)",
-                    cmd_type, tid, fallback, faction_id,
+            params = getattr(cmd, "params", None)
+            if not isinstance(params, dict) and isinstance(cmd, dict):
+                params = cmd.get("params", {})
+            if isinstance(params, dict):
+                unknown = next(
+                    (
+                        (key, value)
+                        for key in TERRITORY_PARAM_KEYS
+                        if (value := params.get(key)) and (not isinstance(value, str) or value not in ws.territories)
+                    ),
+                    None,
                 )
-                if hasattr(cmd, "params"):
-                    if "territory" in cmd.params:
-                        cmd.params["territory"] = fallback
-                    if "target_territory" in cmd.params:
-                        cmd.params["target_territory"] = fallback
-                    # Append correction note
-                    existing_notes = getattr(cmd, "notes", "") or ""
-                    cmd.notes = f"[已自动纠正: {tid}不属于你, 改为{fallback}({fallback_name})] {existing_notes}"
-                elif isinstance(cmd, dict):
-                    if "territory" in cmd.get("params", {}):
-                        cmd["params"]["territory"] = fallback
-                    if "target_territory" in cmd.get("params", {}):
-                        cmd["params"]["target_territory"] = fallback
+                if unknown:
+                    key, value = unknown
+                    warning = f"「{cmd_type}」的 {key}={value!r} 不在当前地图上，命令已作废"
+                    self._validation_warnings.append(warning)
+                    _log.warning("[intent] %s", warning)
+                    continue
+
+            # Domestic commands must target an actually owned territory. Never
+            # silently substitute another city: that changes the player's order.
+            territory_scoped_types = {
+                "recruit", "develop", "train", "defend", "tax", "military_posture",
+            }
+            if cmd_type in territory_scoped_types and tid and tid not in owned_territories:
+                warning = f"「{cmd_type} {tid}」的目标不属于你，命令已作废"
+                self._validation_warnings.append(warning)
+                _log.warning("[intent] %s", warning)
+                continue
+
+            # A campaign may start only from the player's own territory. An
+            # explicit foreign source must not be replaced by an arbitrary army.
+            if isinstance(params, dict):
+                source = params.get("source_territory") or params.get("from_territory")
+                if source and source not in owned_territories:
+                    warning = f"「{cmd_type}」的出发地 {source} 不属于你，命令已作废"
+                    self._validation_warnings.append(warning)
+                    _log.warning("[intent] %s", warning)
+                    continue
 
             # ── P1-1: attack/move 目标必须是地图上存在的城，且不能是自己的城 ──
             # H38c 幻影战场根因修复：此前只打 [目标不存在] 注释不拦截，命令继续流入
@@ -423,7 +506,11 @@ class IntentParser:
             if cmd_type in ("attack", "move"):
                 atk_tid = None
                 if hasattr(cmd, "params"):
-                    atk_tid = cmd.params.get("target_territory") or cmd.params.get("destination") or cmd.params.get("territory", "")
+                    atk_tid = (
+                        cmd.params.get("target_territory")
+                        or cmd.params.get("destination")
+                        or cmd.params.get("territory", "")
+                    )
                 elif isinstance(cmd, dict):
                     p = cmd.get("params", {}) or {}
                     atk_tid = p.get("target_territory") or p.get("destination") or p.get("territory", "")
@@ -433,21 +520,38 @@ class IntentParser:
                             f"「{cmd_type} {atk_tid}」的目标不在当前地图上（如菲律宾/吕宋/苏禄/婆罗洲/马鲁古等地图外地点），命令已作废"
                         )
                         _log.warning(
-                            "[intent] %s 目标 %s 不存在于地图，命令已丢弃", cmd_type, atk_tid,
+                            "[intent] %s 目标 %s 不存在于地图，命令已丢弃",
+                            cmd_type,
+                            atk_tid,
                         )
                         continue  # H38c: DROP the invalid command
                     elif cmd_type == "attack" and atk_tid in owned_territories:
-                        self._validation_warnings.append(
-                            f"「攻击 {atk_tid}」是己方领地，攻击令已作废"
-                        )
+                        self._validation_warnings.append(f"「攻击 {atk_tid}」是己方领地，攻击令已作废")
                         _log.warning(
-                            "[intent] attack 目标 %s 是 %s 自己的领地，命令已丢弃", atk_tid, faction_id,
+                            "[intent] attack 目标 %s 是 %s 自己的领地，命令已丢弃",
+                            atk_tid,
+                            faction_id,
                         )
                         continue  # H38c: DROP the invalid command
 
             validated.append(cmd)
 
         return validated
+
+    def revalidate(
+        self,
+        commands: list,
+        faction_id: str,
+        world_state,
+    ) -> list:
+        """Recheck cached or pre-parsed commands against the current live map.
+
+        Cached parsing avoids another LLM call, not map and ownership checks.
+        This method deliberately does not invoke the keyword or LLM parser.
+        """
+        known_ids = set(getattr(world_state, "territories", {}) or {})
+        normalize_territory_params(commands, known_ids, self._catalog_for(world_state))
+        return self._validate_territory_ownership(commands, world_state, faction_id)
 
     def _llm_parse(self, text: str, faction_id: str, ws=None) -> list:
         """Use LLM to parse text into commands.
@@ -471,24 +575,16 @@ class IntentParser:
         if state_ctx:
             system_prompt += "\n\n" + state_ctx
 
-        # Inject current scenario's territory map so LLM knows valid IDs
-        # 2026-10-04: 按行省聚合别名（含英文名与主要城市名）。玩家说的是城市，
-        # 地图上是行省 —— 必须显式告诉 LLM「城市名 → 该行省的 ID」，
-        # 否则它会因为找不到"叙拉古"而放弃整个攻击指令。
-        _names_by_tid: dict[str, list[str]] = {}
-        for _nm, _tid in TERRITORY_NAME_MAP.items():
-            if len(_nm) > 1 and _nm != _tid and not _nm.startswith("_"):
-                bucket = _names_by_tid.setdefault(_tid, [])
-                if _nm not in bucket:
-                    bucket.append(_nm)
-        if _names_by_tid:
-            _refs = [f"{_tid}({'/'.join(_names)})" for _tid, _names in sorted(_names_by_tid.items())]
+        # The schema carries the authoritative alias enum. Keep a compact
+        # scenario-only reference in the prompt for semantic disambiguation,
+        # never aliases imported from another scenario's global legacy map.
+        catalog = self._catalog_for(ws)
+        if catalog.ids:
+            _refs = [f"{territory_id}({'/'.join(catalog.names_for(territory_id))})" for territory_id in catalog.ids]
             system_prompt += (
                 "\n\n## 当前可用领土ID\n"
-                "（括号内 = 该领地的中文名/英文名/主要城市名；玩家用城市名指代时，"
-                "一律解析为该领地的 ID。例：叙拉古 → sicilia，卡普亚 → campania，"
-                "亚历山大里亚 → aegyptus）\n"
-                + ", ".join(_refs)
+                "（括号内 = 该领地的合法名称；输出必须使用 Schema enum 中的精确值，"
+                "服务端会将城市别名转换为 canonical territory ID）\n" + ", ".join(_refs)
             )
 
         # Inject faction map
@@ -509,7 +605,10 @@ class IntentParser:
             try:
                 result = self.llm.chat_structured(
                     msgs,
-                    response_format={"type": "json_object"},
+                    response_format=json_schema_response_format(
+                        "histrategy_intent_orders",
+                        _intent_orders_schema(catalog),
+                    ),
                     temperature=0.1,
                     max_tokens=4096,
                 )
@@ -592,7 +691,7 @@ class IntentParser:
             amount = self._extract_number(text) or 500
             unit_type = self._extract_unit_type(text)
             # Allow faction-wide recruit (no territory needed).
-            # Territory ownership validation in parse() will redirect to owned territory.
+            # Territory ownership validation in parse() rejects unowned targets.
             commands.append(
                 Command(
                     type="recruit",
@@ -641,7 +740,7 @@ class IntentParser:
 
                 # Extract source territory if another territory is mentioned
                 mentioned = []
-                for name, tid in TERRITORY_NAME_MAP.items():
+                for name, tid in self._territory_items():
                     if len(name) > 1 and name_in_text(name, text) and tid not in mentioned:
                         mentioned.append(tid)
                 if len(mentioned) > 1:
@@ -674,7 +773,7 @@ class IntentParser:
 
                 # Extract source territory if another territory is mentioned
                 mentioned = []
-                for name, tid in TERRITORY_NAME_MAP.items():
+                for name, tid in self._territory_items():
                     if len(name) > 1 and name_in_text(name, text) and tid not in mentioned:
                         mentioned.append(tid)
                 if len(mentioned) > 1:
@@ -855,7 +954,7 @@ class IntentParser:
         # Phase 1: detect which names are already resolved.
         # When we find '刘备(shu)', mark both '刘备' AND 'shu' as resolved.
         already_resolved: set[str] = set()
-        for name, tid in TERRITORY_NAME_MAP.items():
+        for name, tid in self._territory_items():
             if len(name) > 1 and f"{name}({tid})" in result:
                 already_resolved.add(name)
                 already_resolved.add(tid)  # also mark the bare id as resolved
@@ -867,11 +966,22 @@ class IntentParser:
         # Phase 2: replace only unresolved names.
         # After each replacement, mark the inserted ID as resolved to prevent
         # newly-inserted IDs from being re-resolved in subsequent iterations.
-        for name, tid in TERRITORY_NAME_MAP.items():
-            if len(name) <= 1 or name in already_resolved:
-                continue
-            result = result.replace(name, f"{name}({tid})")
-            already_resolved.add(tid)  # prevent re-resolution of inserted ID
+        replacements = {
+            name: tid
+            for name, tid in self._territory_items()
+            if len(name) > 1 and name != tid and name not in already_resolved
+        }
+        if replacements:
+            # Replace in one pass so a shorter alias cannot match inside the
+            # display text of a longer alias that was just expanded.
+            pattern = re.compile("|".join(
+                re.escape(name)
+                for name in sorted(replacements, key=len, reverse=True)
+            ))
+            result = pattern.sub(
+                lambda match: f"{match.group(0)}({replacements[match.group(0)]})",
+                result,
+            )
 
         for name, fid in FACTION_NAME_MAP.items():
             if len(name) <= 1 or name in already_resolved:
@@ -886,23 +996,7 @@ class IntentParser:
         from histrategy_engine.world import Command
 
         cmd_type = cmd_data.get("type", "").strip().lower()
-        if cmd_type not in (
-            "recruit",
-            "move",
-            "attack",
-            "develop",
-            "tax",
-            "train",
-            "spy",
-            "trade",
-            "rest",
-            "appoint",
-            "dismiss",
-            "negotiate",
-            "research",
-            "defend",
-            "military_posture",
-        ):
+        if cmd_type not in _INTENT_COMMAND_TYPES:
             return None
 
         params = cmd_data.get("params", {})
@@ -926,7 +1020,7 @@ class IntentParser:
         Sorted by name length descending to prefer longest match
         (e.g. 'xinye' over 'ye', 'changsha' over 'sha').
         """
-        sorted_names = sorted(TERRITORY_NAME_MAP.items(), key=lambda x: -len(x[0]))
+        sorted_names = sorted(self._territory_items(), key=lambda x: -len(x[0]))
         for name, tid in sorted_names:
             if name_in_text(name, text):
                 return tid
@@ -945,7 +1039,7 @@ class IntentParser:
             return None
         tail = text[idx:]
         best: tuple[int, int, str] | None = None
-        for name, tid in TERRITORY_NAME_MAP.items():
+        for name, tid in self._territory_items():
             if len(name) <= 1:
                 continue
             if name.isascii():

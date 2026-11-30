@@ -543,8 +543,9 @@ class LLMAdapter:
     ) -> dict:
         """Send a chat completion request with structured output.
 
-        Uses JSON mode when the provider supports it, otherwise
-        parses JSON from the text response.
+        Uses JSON Schema when requested and supported by the provider. If a
+        provider rejects the schema, retry in JSON-object mode before falling
+        back to text parsing; server-side validation remains authoritative.
         """
         if not self.is_available:
             raise RuntimeError(
@@ -564,6 +565,9 @@ class LLMAdapter:
 
         # JSON mode for supported providers
         use_json_mode = response_format and self.supports_json
+        schema_requested = bool(
+            response_format and response_format.get("type") == "json_schema"
+        )
         # OpenAI/DeepSeek use response_format, others may not
         if use_json_mode:
             if response_format:
@@ -600,31 +604,51 @@ class LLMAdapter:
             return self._extract_json(content)
         except Exception as e:
             latency = time.perf_counter() - start_time
-            # ── Fallback: retry without JSON mode if it failed ──
+            # Schema support varies across OpenAI-compatible providers. Retry
+            # with JSON-object mode first; only plain JSON-mode failures drop
+            # response_format entirely.
             if use_json_mode and response is not None and 400 <= response.status_code < 500:
-                self._logger.warning(
-                    "chat_structured JSON mode failed (HTTP %s), retrying without response_format",
-                    response.status_code,
+                retry_formats = (
+                    [{"type": "json_object"}, None]
+                    if schema_requested
+                    else [None]
                 )
-                payload.pop("response_format", None)
-                try:
-                    retry_start = time.perf_counter()
-                    response2 = self.client.post(
-                        "/chat/completions",
-                        json=payload,
+                for retry_format in retry_formats:
+                    retry_response = None
+                    self._logger.warning(
+                        "chat_structured %s failed (HTTP %s), retrying with %s",
+                        "JSON Schema" if schema_requested else "JSON mode",
+                        response.status_code,
+                        "JSON-object mode" if retry_format else "text output",
                     )
-                    retry_latency = time.perf_counter() - retry_start
-                    response2.raise_for_status()
-                    data2 = response2.json()
-                    self._record_stats_and_log(
-                        messages, data2, retry_latency, metadata=metadata
-                    )
-                    content2 = data2["choices"][0]["message"]["content"]
-                    return self._extract_json(content2)
-                except Exception as retry_e:
-                    self._logger.error(
-                        "chat_structured fallback also failed: %s", retry_e
-                    )
+                    if retry_format:
+                        payload["response_format"] = retry_format
+                    else:
+                        payload.pop("response_format", None)
+                    try:
+                        retry_start = time.perf_counter()
+                        response2 = self.client.post(
+                            "/chat/completions",
+                            json=payload,
+                        )
+                        retry_response = response2
+                        retry_latency = time.perf_counter() - retry_start
+                        response2.raise_for_status()
+                        data2 = response2.json()
+                        self._record_stats_and_log(
+                            messages, data2, retry_latency, metadata=metadata
+                        )
+                        content2 = data2["choices"][0]["message"]["content"]
+                        return self._extract_json(content2)
+                    except Exception as retry_e:
+                        self._logger.error(
+                            "chat_structured fallback failed: %s", retry_e
+                        )
+                        if not (
+                            retry_response is not None
+                            and 400 <= retry_response.status_code < 500
+                        ):
+                            break
             self._record_error_and_log(messages, e, latency, response, metadata=metadata)
             raise
 
