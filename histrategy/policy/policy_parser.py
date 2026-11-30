@@ -9,7 +9,20 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from histrategy.policy.policy_types import PolicyCommand
+from histrategy.parser.territory_catalog import (
+    TERRITORY_PARAM_KEYS,
+    TerritoryCatalog,
+    build_orders_schema,
+    json_schema_response_format,
+    load_territory_catalog,
+    territory_value_schema,
+)
+from histrategy.policy.policy_types import (
+    OPTIONAL_PARAMS,
+    POLICY_COMMAND_TYPES,
+    REQUIRED_PARAMS,
+    PolicyCommand,
+)
 
 if TYPE_CHECKING:
     from histrategy.llm.adapter import LLMAdapter
@@ -52,13 +65,15 @@ POLICY_PARSE_SYSTEM = (
     "「主动出击」「出城野战」「进攻」「北伐」「南征」→ stance=offensive。territory 只在玩家明确指定某座城时填写。\n\n"
     "10. **notes 必须简明（2026-10-04）**：每条策令的 notes ≤ 30 字，只提炼玩家意图的要点。"
     "**不要抄写玩家原文，不要复述、不要解释、不要展开**。宁可短，不要长。\n"
-    "11. **不要输出多余文本**：只输出 JSON 行，不要前言、后记、总结或说明。\n\n"
+    "11. **不要输出多余文本**：只输出一个 JSON 对象，不要前言、后记、总结或说明。\n"
+    "12. 城市字段必须使用 JSON Schema enum 中的精确名称；服务端会解析别名。\n\n"
     "## 输出格式\n\n"
-    "每行一个 JSON 对象（不要数组包裹）：\n\n"
-    '{"type": "tax_rate", "params": {"rate": 0.30}, "notes": "减轻百姓负担，藏富于民"}\n'
-    '{"type": "law", "params": {"name": "屯田制"}, "notes": "利用荒地和无主田，军队屯垦"}\n'
-    '{"type": "declare_war", "params": {"target": "liubiao", '
+    '{"commands": [\n'
+    '  {"type": "tax_rate", "params": {"rate": 0.30}, "notes": "减轻百姓负担，藏富于民"},\n'
+    '  {"type": "law", "params": {"name": "屯田制"}, "notes": "利用荒地和无主田，军队屯垦"},\n'
+    '  {"type": "declare_war", "params": {"target": "liubiao", '
     '"reason": "刘表占据荆州，阻碍统一大业"}, "notes": "趁刘表病危取荆州"}\n'
+    "]}\n"
 )
 
 # ─── Name mapping ──────────────────────────────────────────────
@@ -168,13 +183,53 @@ CHARACTER_TO_ID: dict[str, str] = {
 }
 
 
+def _policy_orders_schema(catalog: TerritoryCatalog) -> dict:
+    """Generate the policy schema from the canonical command/param registry."""
+    city = territory_value_schema(catalog)
+    specs = {}
+    for command_type in sorted(POLICY_COMMAND_TYPES):
+        params = {}
+        for key in sorted(REQUIRED_PARAMS[command_type] | OPTIONAL_PARAMS.get(command_type, set())):
+            if key in {"territory", "to"}:
+                params[key] = city
+            elif key == "rate":
+                params[key] = {"type": "number", "minimum": 0, "maximum": 1}
+            elif key == "amount":
+                params[key] = {"type": "integer", "minimum": 0}
+            elif key == "stance":
+                params[key] = {"type": "string", "enum": ["defensive", "offensive", "neutral"]}
+            elif key in {"gift", "tribute"}:
+                params[key] = {"description": "Numeric amount or textual terms"}
+            else:
+                params[key] = {"type": "string"}
+        specs[command_type] = {
+            "params": params,
+            "required": sorted(REQUIRED_PARAMS[command_type]),
+        }
+    return build_orders_schema(
+        catalog,
+        specs,
+        schema_name="histrategy_policy_orders",
+    )
+
+
 class PolicyParser:
     """Parses player natural language into structured PolicyCommand objects."""
 
-    def __init__(self, llm_adapter: LLMAdapter | None = None, scenario: str = "three-kingdoms"):
-        self.scenario = scenario
+    def __init__(
+        self,
+        llm_adapter: LLMAdapter | None = None,
+        scenario: str | None = None,
+    ):
         self.llm = llm_adapter
         self.llm_available = llm_adapter is not None and llm_adapter.is_available
+        self.scenario = scenario
+        self._base_catalog = load_territory_catalog(scenario, legacy_aliases=TERRITORY_TO_ID)
+
+    def _catalog_for(self, ws=None) -> TerritoryCatalog:
+        if ws is None:
+            return self._base_catalog
+        return load_territory_catalog(self.scenario, ws, TERRITORY_TO_ID)
 
     def parse(self, raw_text: str, faction_id: str, ws=None) -> list[PolicyCommand]:
         """Parse natural language into policy commands.
@@ -205,55 +260,90 @@ class PolicyParser:
             # Keyword parsing is an explicit offline facility, never an online override.
             commands = self._keyword_parse(resolved)
 
-        # ── Post-parse: redirect commands targeting non-owned territories ──
+        commands = self._canonicalize_territories(commands, self._catalog_for(ws))
+
+        # Reject unknown or unauthorized targets instead of changing the order.
         if ws is not None and commands:
             commands = self._validate_territory_ownership(commands, ws, faction_id)
 
         return commands
 
-    def _validate_territory_ownership(self, commands: list, ws, faction_id: str) -> list:
-        """Redirect recruit/develop/train targeting non-owned territories."""
+    @staticmethod
+    def _canonicalize_territories(
+        commands: list[PolicyCommand],
+        catalog: TerritoryCatalog,
+    ) -> list[PolicyCommand]:
+        """Resolve exact aliases after generation, independently of the provider."""
         import logging
-        _log = logging.getLogger("histrategy.policy")
 
+        logger = logging.getLogger("histrategy.policy")
+        keys = TERRITORY_PARAM_KEYS + ("to",)
+        for cmd in commands:
+            if not isinstance(cmd.params, dict):
+                continue
+            for key in keys:
+                value = cmd.params.get(key)
+                if not isinstance(value, str) or not value.strip():
+                    continue
+                canonical = catalog.resolve(value)
+                if canonical:
+                    cmd.params[key] = canonical
+                else:
+                    logger.warning("Unknown policy territory name %r in %s", value, key)
+        return commands
+
+    def _validate_territory_ownership(self, commands: list, ws, faction_id: str) -> list:
+        """Reject unknown or non-owned territory targets without substitution."""
+        import logging
+
+        logger = logging.getLogger("histrategy.policy")
         player_faction = ws.factions.get(faction_id)
         if not player_faction:
             return commands
 
         owned = set(getattr(player_faction, "territories", []) or [])
-        if not owned:
-            return commands
 
-        _log.info("[policy-validate] %d commands for %s (owns: %s)", len(commands), faction_id, sorted(owned))
-
-        # Only command types that carry a territory param and are actually
-        # produced by PolicyParser need ownership redirection: develop and
-        # military_posture (defensive stance can name a specific city).
-        territory_types = {"develop", "military_posture"}
+        territory_types = {
+            "tax_rate",
+            "law",
+            "appoint",
+            "relocate_capital",
+            "develop",
+            "conscript",
+            "military_posture",
+        }
+        validated = []
         for cmd in commands:
-            ct = getattr(cmd, "type", "") if hasattr(cmd, "type") else cmd.get("type", "")
-            tid = None
-            if hasattr(cmd, "params"):
-                tid = cmd.params.get("territory", "") or cmd.params.get("target_territory", "")
-            elif isinstance(cmd, dict):
-                tid = cmd.get("params", {}).get("territory", "") or cmd.get("params", {}).get("target_territory", "")
+            params = cmd.params
+            unknown = next(
+                (
+                    (key, value)
+                    for key in TERRITORY_PARAM_KEYS + ("to",)
+                    if (value := params.get(key)) and (not isinstance(value, str) or value not in ws.territories)
+                ),
+                None,
+            )
+            if unknown:
+                key, value = unknown
+                logger.warning(
+                    "[policy-validate] Dropping %s: %s=%r is not on the map",
+                    cmd.type,
+                    key,
+                    value,
+                )
+                continue
 
-            if ct in territory_types and tid and tid not in owned:
-                fallback = next(iter(owned))
-                fn = getattr(ws.territories.get(fallback), "name", fallback) if hasattr(ws, "territories") else fallback
-                _log.info("[policy-validate] Redirected %s %s→%s for %s", ct, tid, fallback, faction_id)
-                if hasattr(cmd, "params"):
-                    if "territory" in cmd.params:
-                        cmd.params["territory"] = fallback
-                    if "target_territory" in cmd.params:
-                        cmd.params["target_territory"] = fallback
-                    n = getattr(cmd, "notes", "") or ""
-                    cmd.notes = f"[已纠正: {tid}→{fallback}({fn})] {n}"
-                elif isinstance(cmd, dict):
-                    if "territory" in cmd.get("params", {}):
-                        cmd["params"]["territory"] = fallback
-
-        return commands
+            targets = [params[key] for key in ("territory", "to") if params.get(key)]
+            if cmd.type in territory_types and any(target not in owned for target in targets):
+                logger.warning(
+                    "[policy-validate] Dropping %s: targets %s are not owned by %s",
+                    cmd.type,
+                    targets,
+                    faction_id,
+                )
+                continue
+            validated.append(cmd)
+        return validated
 
     # ── Name resolution ────────────────────────────────────
 
@@ -261,9 +351,13 @@ class PolicyParser:
         """Replace Chinese names with pinyin IDs for LLM consistency."""
         import re as _re
 
-        # Collect all known name→ID mappings
+        # Use only this scenario's accepted place names. The schema and this
+        # annotation step therefore share the same catalog.
         all_terms: dict[str, str] = {}
-        all_terms.update(TERRITORY_TO_ID)
+        for territory_id, names in (self._base_catalog.names_by_id or {}).items():
+            for name in names:
+                if name != territory_id:
+                    all_terms[name] = territory_id
         all_terms.update(FACTION_TO_ID)
         all_terms.update(CHARACTER_TO_ID)
 
@@ -296,7 +390,6 @@ class PolicyParser:
     def _llm_parse(self, text: str, faction_id: str = "", ws=None) -> list[PolicyCommand]:
         import json
 
-        # Use one JSON object, not NDJSON repaired into executable guesses.
         system = POLICY_PARSE_SYSTEM.split("## 输出格式")[0]
         system += (
             '\n## 输出格式\n只返回 {"commands": [{"type": "...", "params": {}, "notes": "..."}]}。'
@@ -306,21 +399,26 @@ class PolicyParser:
         state = {"scenario": self.scenario, "player_faction_id": faction_id}
         if ws is not None:
             state["factions"] = {fid: getattr(f, "name", fid) for fid, f in ws.factions.items()}
-            state["territories"] = {tid: {"name": getattr(t, "name", tid), "owner": getattr(t, "owner_id", "")}
-                                    for tid, t in ws.territories.items()}
+            state["territories"] = {
+                tid: {"name": getattr(t, "name", tid), "owner": getattr(t, "owner_id", "")}
+                for tid, t in ws.territories.items()
+            }
         messages = [
             {"role": "system", "content": system},
             {"role": "user", "content": json.dumps({"state": state, "instruction": text}, ensure_ascii=False)},
         ]
-        kwargs = {"temperature": 0.1, "max_tokens": 2048, "metadata": {
-            "category": "policy_parse", "reason": "parse_policy", "faction_id": faction_id}}
-        structured = getattr(self.llm, "chat_structured", None)
-        if callable(structured):
-            response = structured(messages, response_format={"type": "json_object"}, **kwargs)
-            if not isinstance(response, dict) or not isinstance(response.get("commands"), list):
-                raise ValueError("Policy response must contain a commands array")
-        else:
-            response = self.llm.chat(messages, **kwargs)
+        catalog = self._catalog_for(ws)
+        response = self.llm.chat_structured(
+            messages,
+            response_format=json_schema_response_format(
+                "histrategy_policy_orders", _policy_orders_schema(catalog)
+            ),
+            temperature=0.1,
+            max_tokens=2048,
+            metadata={"category": "policy_parse", "reason": "parse_policy", "faction_id": faction_id},
+        )
+        if not isinstance(response, dict) or not isinstance(response.get("commands"), list):
+            raise ValueError("Policy response must contain a commands array")
         return self._parse_llm_response(response)
 
     def _parse_llm_response(self, result) -> list[PolicyCommand]:
@@ -351,25 +449,14 @@ class PolicyParser:
             if not isinstance(item, dict):
                 continue
             cmd_type = item.get("type", "")
-            if not isinstance(cmd_type, str) or not isinstance(item.get("params", {}), dict):
+            if not isinstance(cmd_type, str):
                 continue
             cmd_type = cmd_type.strip()
-            if cmd_type not in {
-                "tax_rate",
-                "law",
-                "appoint",
-                "diplomacy",
-                "declare_war",
-                "sue_peace",
-                "relocate_capital",
-                "intelligence",
-                "develop",
-                "trade",
-                "conscript",
-                "military_posture",
-            }:
+            if cmd_type not in POLICY_COMMAND_TYPES:
                 continue
             params = item.get("params", {})
+            if not isinstance(params, dict):
+                continue
             notes = item.get("notes", "")
             try:
                 cmd = PolicyCommand(
