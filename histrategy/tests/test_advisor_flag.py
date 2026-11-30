@@ -93,7 +93,15 @@ def test_custom_block_flag_is_evaluated_outside_the_language_branches():
 def test_flag_is_used_to_gate_the_fourth_block():
     src = API.read_text(encoding="utf-8")
     assert "_advisor_first_enabled(room.scenario)" in src
-    assert "if custom_block else" in src, "第 4 块必须受开关控制"
+    tree = ast.parse(src)
+    gated_blocks = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.IfExp)
+        and isinstance(node.test, ast.Name)
+        and node.test.id == "custom_block"
+    ]
+    assert len(gated_blocks) >= 2, "第 4 块必须受开关控制"
 
 
 def test_fourth_block_only_when_the_player_actually_wrote_something():

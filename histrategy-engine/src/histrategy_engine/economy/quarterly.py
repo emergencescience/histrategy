@@ -8,6 +8,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ..rules.interpreter import RuleInterpreter
+from ..settlement_factors import (
+    conscript_with_resources,
+    morale_state_effect,
+    tax_realization_factor,
+)
 from ..world import is_settled
 from .effects import apply_effects, collect_effects
 from .parameters import EconomyParams
@@ -220,7 +225,8 @@ class QuarterlyEngine:
             faction.population = max(0, int(faction_pop + population_delta))
 
             # ── Tax Revenue ──
-            revenue = total_pop * p.base_tax_revenue_per_pop * tax_rate
+            revenue = (total_pop * p.base_tax_revenue_per_pop * tax_rate
+                       * tax_realization_factor(faction.legitimacy, getattr(faction, "economy_actual", 50)))
             result.tax_revenue[fid] = revenue
 
             # ── Food ──
@@ -262,7 +268,7 @@ class QuarterlyEngine:
             result.food_delta[fid] = food_delta
 
             # ── Morale ──
-            morale_change = 0
+            morale_change = morale_state_effect(faction.legitimacy, getattr(faction, "economy_actual", 50))
             # Tax effect
             if tax_rate > 0.2:
                 morale_change -= int((tax_rate - 0.2) * 100 * p.morale_tax_penalty)
@@ -317,16 +323,14 @@ class QuarterlyEngine:
                 dyn_ratio = p.dynamic_conscript_ratio(total_pop)
                 max_draft = int(adjusted_pool * dyn_ratio)
                 actual_amount = min(conscript_amount, max_draft)
-                # Cap: can't spend more than available treasury
-                max_affordable = (
-                    int(treasury / p.conscript_cost) if p.conscript_cost > 0 else actual_amount
+                actual_amount = conscript_with_resources(
+                    faction, actual_amount, max_draft, p.conscript_cost
                 )
-                actual_amount = min(actual_amount, max_affordable)
                 if actual_amount > 0:
                     faction.strength_actual = getattr(faction, "strength_actual", 0) + actual_amount
                     cost = actual_amount * p.conscript_cost
-                    faction.treasury = max(0, treasury - cost)
                     treasury = faction.treasury  # update local for subsequent cost calcs
+                    result.food_delta[fid] -= food - faction.food
                     # Drafting reduces food output
                     result.food_delta[fid] -= actual_amount * p.conscript_food_penalty
                     fatigue_note = (

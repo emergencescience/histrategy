@@ -156,10 +156,16 @@
   {
     "id": "liuzhang",
     "name": "刘璋",
+    "ruler_id": null,
     "color": "#8B4513",
     "npc_only": true,
     "description": "益州牧，暗弱无能，偏安一隅。",
     "strength": 50000,
+    "economy": 40,
+    "morale": 55,
+    "intel_level": 55,
+    "aggression": 20,
+    "diplomacy_tendency": "neutral",
     "capital": "chengdu",
     "starting_territories": [
       "chengdu",

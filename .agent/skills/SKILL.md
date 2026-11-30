@@ -13,7 +13,7 @@ Instructions for AI coding agents (Claude Code, Hermes, Cursor, etc.) contributi
 1. Read `CLAUDE.md` for critical architecture context and current priorities
 2. Read `docs/PRD.md` and `docs/tech-design.md` for product vision and architecture
 3. Understand the Plan/Command two-tier architecture before touching engine code
-4. Check `histrategy/knowledge/data/schema.json` before editing any JSON data file
+4. Check `scenarios/three-kingdoms/knowledge/schema.json` before editing any JSON data file
 
 ### While Writing Code
 

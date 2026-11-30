@@ -1,0 +1,439 @@
+"""Regression coverage for authoritative ownership, receipts, and faction-state factors."""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from histrategy_engine.military import MilitaryEngine
+from histrategy_engine.settlement_factors import (
+    conscript_with_resources,
+    morale_state_effect,
+    recruitment_factor,
+    tax_realization_factor,
+)
+from histrategy_engine.turn import TurnController
+from histrategy_engine.world import Army, Command, FactionState, Territory, UnitType, WorldState
+
+from histrategy.db import connection, init_db, models
+from histrategy.engine.quarterly_engine import QuarterlyEngine
+from histrategy.engine.quarterly_resolver import (
+    QuarterlyResolver,
+    _available_recruitment_population,
+    _consume_owned_population,
+)
+from histrategy.engine.settlement_receipt import RECEIPT_KEY, build_settlement_receipt, receipt_narrative_facts
+from histrategy.engine.state_applier import StateApplier
+from histrategy.llm.narrative import NarrativeEngine
+from histrategy.server import room_manager
+from histrategy.server.api import create_app
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    url = f"sqlite:///{tmp_path / 'settlement.db'}"
+    monkeypatch.setenv("HISTRATEGY_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("HISTRATEGY_ENGINE", "v3")
+    monkeypatch.setattr(connection, "DATABASE_URL", url)
+    monkeypatch.setattr(connection, "_IS_SQLITE", True)
+    monkeypatch.setattr(connection, "_SCHEMA_LOADED", False)
+    monkeypatch.setattr(room_manager, "_get_llm", lambda: None)
+    monkeypatch.setattr(room_manager, "_check_rate_limit", lambda _: True)
+    init_db()
+    with TestClient(create_app(llm_provider=None)) as local_client:
+        yield local_client
+
+
+def _start(client):
+    response = client.post("/api/single-player/start", json={"faction": "shu", "scenario": "three-kingdoms"})
+    assert response.status_code == 200
+    return response.json()["game_id"]
+
+
+def _settle(client, room_id):
+    response = client.post(f"/api/single-player/{room_id}/command", json={"decision": "固守新野"})
+    assert response.json()["ok"], response.json()
+
+
+def _battle_world():
+    ws = WorldState(year=200, turn_number=1)
+    ws.factions = {
+        "attacker": FactionState(
+            id="attacker",
+            name="Attacker",
+            ruler_id="a",
+            strength_actual=100000,
+            morale_actual=80,
+            territories=["home"],
+        ),
+        "defender": FactionState(
+            id="defender", name="Defender", ruler_id="d", strength_actual=1000, morale_actual=50, territories=["city"]
+        ),
+    }
+    ws.territories = {
+        "home": Territory(id="home", name="Home", owner_id="attacker", neighbors=["city"]),
+        "city": Territory(id="city", name="City", owner_id="defender", neighbors=["home"]),
+    }
+    return ws
+
+
+@pytest.mark.parametrize("strength,captured", [(100000, True), (100, False)])
+def test_receipt_uses_post_applier_ownership_and_excludes_prose(strength, captured):
+    ws = _battle_world()
+    ws.factions["attacker"].strength_actual = strength
+    # An owned territory does not need real adjacency for this fixture when force permits.
+    for territory in ws.territories.values():
+        territory.neighbors = ["city"]
+    before = {"home": "attacker", "city": "defender"}
+    delta = {
+        "battle_results": [
+            {
+                "location": "City",
+                "attacker": "Attacker",
+                "defender": "Defender",
+                "territory_captured": True,
+                "result": "capture",
+                "narrative": "The attacker conquered the city.",
+                "casualties": {},
+            }
+        ]
+    }
+    summary = StateApplier.apply_macro_delta(delta, ws)
+    receipt = build_settlement_receipt(ws, 1, before, delta, applied_summary=summary)
+
+    assert receipt["captures"] == (
+        [{"territory": "city", "attacker": "attacker", "defender": "defender"}] if captured else []
+    )
+    assert receipt["battles"][0]["captured"] is captured
+    assert receipt["final_owners"]["city"] == ("attacker" if captured else "defender")
+    assert receipt["casualties"]["troops_lost"] > 0
+    assert "narrative" not in str(receipt)
+    assert "narrative" not in str(receipt_narrative_facts(receipt, ws))
+
+
+@pytest.mark.parametrize("strength,expected", [(100000, "CAPTURE"), (100, "CAPTURE BLOCKED")])
+def test_receipt_projection_is_shared_by_stream_and_saved_narrative(strength, expected):
+    ws = _battle_world()
+    ws.factions["attacker"].strength_actual = strength
+    for territory in ws.territories.values():
+        territory.neighbors = ["city"]
+    delta = {
+        "battle_results": [
+            {"location": "city", "attacker": "attacker", "defender": "defender", "narrative": "captured city"}
+        ]
+    }
+    summary = StateApplier.apply_macro_delta(delta, ws)
+    receipt = build_settlement_receipt(ws, 1, {"home": "attacker", "city": "defender"}, delta, applied_summary=summary)
+    prompts = []
+
+    class FakeLLM:
+        is_available = True
+
+        def chat(self, messages, **_kwargs):
+            prompts.append(messages)
+            return "Court messengers reported good weather."
+
+        def chat_stream(self, messages, **_kwargs):
+            prompts.append(messages)
+            yield "Court messengers reported good weather."
+
+    engine = NarrativeEngine(llm_adapter=FakeLLM(), language="en")
+    saved = engine.generate_global_narrative(ws, {}, SimpleNamespace(battles=[]), delta, settlement_receipt=receipt)
+    streamed = "".join(
+        engine.generate_global_narrative_stream(
+            ws,
+            {},
+            SimpleNamespace(battles=[]),
+            delta,
+            settlement_receipt=receipt,
+        )
+    )
+    assert saved == streamed
+    assert expected in saved
+    assert "captured city" not in str(prompts)
+    assert "conquered" not in str(prompts)
+    assert "good weather" in saved
+    # Frozen state facts survive a later-quarter mutation.
+    frozen_strength = receipt["faction_states"]["attacker"]["strength"]
+    ws.factions["attacker"].strength_actual = 1
+    assert frozen_strength > 1
+    assert receipt_narrative_facts(receipt, ws)["faction_states"]["attacker"]["strength"] == frozen_strength
+
+
+def test_receipt_and_ownership_survive_restart_and_next_quarter(client, monkeypatch):
+    room_id = _start(client)
+    execute_baseline = QuarterlyResolver._execute_baseline
+
+    def capture(resolver, ws, commands, room):
+        baseline = execute_baseline(resolver, ws, commands, room)
+        ws.factions["cao"].morale_actual = 0
+        StateApplier.apply_macro_delta(
+            {
+                "battle_results": [
+                    {
+                        "location": "wancheng",
+                        "attacker": "shu",
+                        "defender": "cao",
+                        "territory_captured": True,
+                    }
+                ]
+            },
+            ws,
+        )
+        return baseline
+
+    monkeypatch.setattr(QuarterlyResolver, "_execute_baseline", capture)
+    _settle(client, room_id)
+    # Restart from the persisted room rather than retaining the in-memory instance.
+    world = models.load_room(room_id).world_state
+    assert world.territories["wancheng"].owner_id == "shu"
+    row = models.get_quarter_turns(room_id)[0]
+    macro_delta = row["macro_delta"]
+    if isinstance(macro_delta, str):
+        macro_delta = json.loads(macro_delta)
+    receipt = macro_delta[RECEIPT_KEY]
+    assert receipt["quarter_turn"] == 1
+    assert receipt["final_owners"]["wancheng"] == "shu"
+    status = client.get(f"/api/rooms/{room_id}/status").json()
+    assert status["territory_owners"]["wancheng"] == "shu"
+    snapshot_owners = {}
+    for faction in models.get_latest_game_states(room_id, 1):
+        territories = faction["territories"]
+        if isinstance(territories, str):
+            territories = json.loads(territories)
+        snapshot_owners.update({item["id"]: faction["faction_id"] for item in territories})
+    assert snapshot_owners == receipt["final_owners"]
+    _settle(client, room_id)
+    assert client.get(f"/api/rooms/{room_id}/status").json()["territory_owners"]["wancheng"] == "shu"
+
+
+@pytest.mark.parametrize("corruption", ["missing", "malformed"])
+def test_map_fails_closed_without_scenario_owner_fallback(client, corruption):
+    room_id = _start(client)
+    if corruption == "missing":
+        connection.execute_write("DELETE FROM game_state WHERE room_id = ? AND quarter_number = 0", (room_id,))
+    else:
+        connection.execute_write(
+            "UPDATE game_state SET territories = ? WHERE room_id = ? AND faction_id = 'shu'",
+            ("not-json", room_id),
+        )
+    status = client.get(f"/api/rooms/{room_id}/status").json()
+    assert status["territory_owners"] == {}
+    assert status["ownership_error"]
+
+
+def test_landless_settled_faction_still_has_current_quarter_row(client, monkeypatch):
+    execute_baseline = QuarterlyResolver._execute_baseline
+
+    def lose_all(resolver, ws, commands, room):
+        baseline = execute_baseline(resolver, ws, commands, room)
+        for tid in list(ws.factions["shu"].territories):
+            ws.territories[tid].owner_id = "cao"
+            ws.factions["cao"].territories.append(tid)
+        ws.factions["shu"].territories = []
+        return baseline
+
+    monkeypatch.setattr(QuarterlyResolver, "_execute_baseline", lose_all)
+    room_id = _start(client)
+    _settle(client, room_id)
+    snapshot = models.get_game_state(room_id, 1, "shu")
+    territories = snapshot["territories"]
+    assert snapshot is not None
+    assert (json.loads(territories) if isinstance(territories, str) else territories) == []
+    status = client.get(f"/api/rooms/{room_id}/status").json()
+    assert status["territory_owners"]
+    assert "shu" not in status["territory_owners"].values()
+
+
+@pytest.mark.parametrize("stat,expected", [(0, 0.5), (50, 1.0), (100, 1.5), (-20, 0.5), (120, 1.5)])
+def test_faction_factor_bounds(stat, expected):
+    assert tax_realization_factor(stat, stat) == expected
+    assert recruitment_factor(stat, stat) == expected
+    assert -3 <= morale_state_effect(stat, stat) <= 3
+    assert morale_state_effect(0, 0) == -3
+    assert morale_state_effect(100, 100) == 3
+
+
+def _recruit_controller():
+    controller = object.__new__(TurnController)
+    controller.military_engine = MilitaryEngine()
+    controller._territory_recruitment_budgets = {}
+    ws = WorldState()
+    ws.factions["f"] = FactionState(id="f", ruler_id="r", name="F", treasury=100000, food=100000, strength_actual=0)
+    ws.territories["t"] = Territory(id="t", name="T", owner_id="f", population=100000)
+    return controller, ws
+
+
+def test_recruitment_uses_bounded_factors_and_actual_returned_amount():
+    controller, ws = _recruit_controller()
+    ws.factions["f"].legitimacy = ws.factions["f"].economy_actual = 100
+    command = Command(faction_id="f", type="recruit", params={"territory": "t", "amount": 1000})
+    controller._execute_domestic(command, ws, {})
+    # The 5% population cap is 5,000; the 1.5x factor applies to the smaller request.
+    assert ws.factions["f"].strength_actual == 1500
+    assert ws.factions["f"].treasury == 95500
+    assert ws.factions["f"].food == 98500
+    assert ws.territories["t"].population == 98500
+
+
+def test_recruitment_population_cap_follows_bounded_factor():
+    controller, ws = _recruit_controller()
+    ws.factions["f"].legitimacy = ws.factions["f"].economy_actual = 100
+    command = Command(faction_id="f", type="recruit", params={"territory": "t", "amount": 10000})
+    controller._execute_domestic(command, ws, {})
+    assert ws.factions["f"].strength_actual == 5000
+    assert ws.factions["f"].treasury == 85000
+    assert ws.factions["f"].food == 95000
+    assert ws.territories["t"].population == 95000
+
+
+def test_factor_adjusted_recruits_share_one_quarter_budget():
+    controller, ws = _recruit_controller()
+    faction = ws.factions["f"]
+    faction.legitimacy = faction.economy_actual = 100
+    command = Command(faction_id="f", type="recruit", params={"territory": "t", "amount": 2000})
+    ledger = {}
+    for _ in range(3):
+        controller._execute_domestic(command, ws, ledger)
+    assert faction.strength_actual == 5000
+    assert faction.treasury == 85000
+    assert faction.food == 95000
+    assert ws.territories["t"].population == 95000
+    assert ledger["f"]["treasury_spent"] == 15000
+    assert ledger["f"]["food_spent"] == 5000
+
+
+def test_shared_conscription_never_exceeds_population_cap():
+    _, ws = _recruit_controller()
+    faction = ws.factions["f"]
+    faction.legitimacy = faction.economy_actual = 100
+    faction.population = 100000
+    assert conscript_with_resources(faction, 10000, 5000, 3) == 5000
+    assert faction.population == 100000
+    assert faction.treasury == 85000
+    assert faction.food == 95000
+
+
+@pytest.mark.parametrize("treasury,food,expected_strength", [(0, 10000, 0), (10000, 0, 0)])
+def test_insufficient_resources_prevent_recruitment_without_accounting_leak(treasury, food, expected_strength):
+    controller, ws = _recruit_controller()
+    faction = ws.factions["f"]
+    faction.treasury, faction.food = treasury, food
+    before = (faction.treasury, faction.food, faction.strength_actual, ws.territories["t"].population)
+    command = Command(faction_id="f", type="recruit", params={"territory": "t", "amount": 1000})
+    controller._execute_domestic(command, ws, {})
+    assert faction.strength_actual == expected_strength
+    assert (faction.treasury, faction.food, faction.strength_actual, ws.territories["t"].population) == before
+
+
+def test_standalone_quarterly_tax_and_morale_apply_factors_once():
+    ws = WorldState()
+    ws.player_faction_id = "f"
+    ws.factions["f"] = FactionState(
+        id="f",
+        ruler_id="r",
+        name="F",
+        legitimacy=100,
+        economy_actual=100,
+        population=100000,
+        territories=["t"],
+        morale_actual=50,
+    )
+    ws.territories["t"] = Territory(id="t", name="T", owner_id="f", population=100000)
+    engine = QuarterlyEngine()
+
+    def run(legitimacy, economy):
+        ws.factions["f"].legitimacy = legitimacy
+        ws.factions["f"].economy_actual = economy
+        ws.factions["f"].morale_actual = 50
+        population = ws.factions["f"].population
+        return engine.execute_quarter(ws, [], 200, 0), population
+
+    neutral, neutral_pop = run(50, 50)
+    strong, strong_pop = run(100, 100)
+    assert strong.tax_revenue["f"] == pytest.approx(strong_pop * engine.params.base_tax_revenue_per_pop * 0.3 * 1.5)
+    assert neutral.tax_revenue["f"] == pytest.approx(neutral_pop * engine.params.base_tax_revenue_per_pop * 0.3)
+    assert strong.morale_delta["f"] > neutral.morale_delta["f"]
+    assert strong.morale_delta["f"] - neutral.morale_delta["f"] <= 4
+
+
+def test_receipt_reports_actual_losses_after_troop_floor():
+    ws = _battle_world()
+    ws.factions["attacker"].strength_actual = 100
+    before = {"home": "attacker", "city": "defender"}
+    delta = {"battle_results": [{"location": "city", "attacker": "attacker", "defender": "defender"}]}
+    summary = StateApplier.apply_macro_delta(delta, ws)
+    receipt = build_settlement_receipt(ws, 1, before, delta, applied_summary=summary)
+
+    assert ws.factions["attacker"].strength_actual == 500
+    assert receipt["battles"][0]["attacker_losses"] == 0
+    assert receipt["battles"][0]["reason"] == "insufficient_power"
+    assert receipt["casualties"]["troops_lost"] == receipt["battles"][0]["defender_losses"]
+
+
+def test_v3_battle_override_receipt_uses_actual_army_losses():
+    ws = _battle_world()
+    army = Army(id="a", faction_id="attacker", location="city", units={UnitType.INFANTRY: 1000})
+    ws.armies = {"a": army}
+    before = {"home": "attacker", "city": "defender"}
+    delta = {
+        "battle_overrides": [
+            {"location": "city", "attacker_id": "attacker", "casualties": {"attacker": 200, "defender": 0}}
+        ]
+    }
+    summary = StateApplier.apply(delta, ws)
+    receipt = build_settlement_receipt(ws, 1, before, delta, applied_summary=summary)
+    assert summary["troops_lost"] == 200
+    assert receipt["battles"][0]["attacker_losses"] == 200
+    assert receipt["battles"][0]["captured"] is False
+
+
+def test_npc_recruitment_consumes_city_population_not_a_temporary_faction_counter():
+    ws = _battle_world()
+    ws.territories["home"].population = 100000
+    assert _available_recruitment_population(ws, "attacker") == 99900
+    assert _consume_owned_population(ws, "attacker", 1000, "home") == 1000
+    assert ws.territories["home"].population == 99000
+    assert _available_recruitment_population(ws, "attacker") == 98900
+
+
+def test_synchronous_resolver_narrative_receives_frozen_receipt():
+    ws = _battle_world()
+    receipt = {"quarter_turn": 1, "final_owners": {"city": "defender"}}
+    delta = {RECEIPT_KEY: receipt}
+    captured = {}
+
+    class FakeNarrativeEngine:
+        def generate_global_narrative(self, **kwargs):
+            captured.update(kwargs)
+            return "A quiet quarter."
+
+    resolver = object.__new__(QuarterlyResolver)
+    resolver.narrative_engine = FakeNarrativeEngine()
+    resolver._last_history_events = None
+    narratives = resolver._generate_narratives(
+        ws,
+        {},
+        {"attacker": "hold"},
+        SimpleNamespace(battles=[]),
+        delta,
+        SimpleNamespace(id="room", scenario="three-kingdoms"),
+    )
+    assert narratives["global"] == "A quiet quarter."
+    assert captured["settlement_receipt"] is receipt
+
+
+def test_load_room_backfills_missing_current_quarter_snapshot(client):
+    room_id = _start(client)
+    _settle(client, room_id)
+    connection.execute_write(
+        "DELETE FROM game_state WHERE room_id = ? AND quarter_number = 1 AND faction_id = 'shu'",
+        (room_id,),
+    )
+    assert models.get_game_state(room_id, 1, "shu") is None
+    room = models.load_room(room_id)
+    assert room is not None
+    assert models.get_game_state(room_id, 1, "shu") is not None
+    assert client.get(f"/api/rooms/{room_id}/status").json()["territory_owners"]

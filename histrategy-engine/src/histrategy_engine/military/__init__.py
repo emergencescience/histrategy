@@ -12,6 +12,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..settlement_factors import recruitment_factor, recruitment_food_per_unit
 from ..world import Army, BattleResult, CombatResult, Season, TerrainType, Territory, UnitType
 
 if TYPE_CHECKING:
@@ -59,6 +60,7 @@ class RecruitResult:
     cost: int
     success: bool
     reason: str = ""
+    food_cost: int = 0
 
 
 @dataclass
@@ -104,6 +106,8 @@ class MilitaryEngine:
         amount: int,
         treasury: int,
         population: int,
+        food: int | None = None,
+        recruitment_factor: float = 1.0,
         *, remaining: int | None = None,
     ) -> RecruitResult:
         if isinstance(amount, bool) or not isinstance(amount,int) or amount <= 0:
@@ -127,6 +131,9 @@ class MilitaryEngine:
         if amount > population:
             return RecruitResult(territory.id, unit_type, 0, 0, False, "人口不足")
 
+        if isinstance(recruitment_factor, bool) or not isinstance(recruitment_factor, (int, float)) or not math.isfinite(recruitment_factor):
+            return RecruitResult(territory.id, unit_type, 0, 0, False, "募兵系数无效")
+        amount = int(amount * max(0.5, min(1.5, recruitment_factor)))
         stats = UNIT_STATS[unit_type]
         cost_per_unit = stats["cost"]
         total_cost = cost_per_unit * amount
@@ -190,6 +197,17 @@ class MilitaryEngine:
                 reason=f"人口不足: 需要{amount}，当前{population}",
             )
 
+        food_cost = amount * recruitment_food_per_unit(unit_type.value)
+        if food is not None and food < food_cost:
+            return RecruitResult(
+                territory_id=territory.id,
+                unit_type=unit_type,
+                amount=amount,
+                cost=total_cost,
+                success=False,
+                reason=f"粮食不足: 需要{food_cost}，当前{food}",
+            )
+
         return RecruitResult(
             territory_id=territory.id,
             unit_type=unit_type,
@@ -197,6 +215,7 @@ class MilitaryEngine:
             cost=total_cost,
             success=True,
             reason="",
+            food_cost=food_cost,
         )
 
     def apply_territory_recruitment(self, world_state, faction_id, territory_id, unit_type, amount, *, budgets):
@@ -210,7 +229,12 @@ class MilitaryEngine:
             return RecruitResult(territory_id,unit_type,0,0,False,"兵力状态无效")
         key = (faction_id,territory_id)
         remaining = budgets.get(key,int(territory.population * self.territory_recruitment_rules.max_rate))
-        result = self.recruit(territory,unit_type,amount,faction.treasury,territory.population,remaining=remaining)
+        result = self.recruit(
+            territory, unit_type, amount, faction.treasury, territory.population,
+            food=faction.food,
+            recruitment_factor=recruitment_factor(faction.legitimacy, getattr(faction, "economy_actual", 50)),
+            remaining=remaining,
+        )
         if not result.success:
             return result
         candidates = [(str(aid),army) for aid,army in world_state.armies.items()
@@ -224,6 +248,7 @@ class MilitaryEngine:
             army = Army(id=army_id,faction_id=faction_id,location=territory_id)
         # Consume exactly the accepted amount, never the requested amount.
         faction.treasury -= result.cost
+        faction.food -= result.food_cost
         territory.population -= result.amount
         army.units[unit_type] = army.units.get(unit_type,0)+result.amount
         faction.strength_actual += result.amount

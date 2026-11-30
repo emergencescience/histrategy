@@ -1,0 +1,209 @@
+"""Deterministic quarterly receipts and read-only narrative projections."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from histrategy_engine.world import WorldState
+
+RECEIPT_KEY = "settlement_receipt"
+RECEIPT_SCHEMA = 1
+
+
+def ownership_snapshot(world_state: WorldState) -> dict[str, str]:
+    """Return the authoritative territory owner map without inferring missing owners."""
+    return {tid: str(getattr(territory, "owner_id", "") or "") for tid, territory in world_state.territories.items()}
+
+
+def _battle_value(battle, key, default=None):
+    return battle.get(key, default) if isinstance(battle, dict) else getattr(battle, key, default)
+
+
+def build_settlement_receipt(
+    world_state: WorldState,
+    quarter_turn: int,
+    before_owners: dict[str, str],
+    macro_delta: dict | None = None,
+    baseline=None,
+    applied_summary: dict | None = None,
+) -> dict:
+    """Build settlement facts from the post-applier world, never model outcome prose."""
+    after = ownership_snapshot(world_state)
+    before = {tid: str(before_owners.get(tid, "")) for tid in after}
+    battles = []
+    blocked = []
+    baseline_battles = getattr(baseline, "battles", None) or []
+    for index, combat in enumerate(baseline_battles):
+        location = str(getattr(combat, "location", "") or "")
+        attacker = str(getattr(combat, "attacker_id", "") or "")
+        defender = str(getattr(combat, "defender_id", "") or before.get(location, ""))
+        captured = bool(location and after.get(location) == attacker and before.get(location) != attacker)
+        attacker_losses = int(sum((getattr(combat, "attacker_casualties", {}) or {}).values()))
+        defender_losses = int(sum((getattr(combat, "defender_casualties", {}) or {}).values()))
+        entry = {
+            "index": index,
+            "location": location,
+            "attacker": attacker,
+            "defender": defender,
+            "captured": captured,
+            "status": "capture" if captured else "blocked",
+            "reason": "baseline_settlement",
+            "attacker_losses": max(0, attacker_losses),
+            "defender_losses": max(0, defender_losses),
+        }
+        battles.append(entry)
+        if not captured:
+            blocked.append(entry)
+    baseline_battle_count = len(battles)
+    macro_battles = (macro_delta or {}).get("battle_results")
+    if macro_battles is None:
+        # V3 exposes battle_overrides rather than battle_results. Project both
+        # schemas into the same receipt without mutating the model payload.
+        macro_battles = (macro_delta or {}).get("battle_overrides", [])
+    for index, battle in enumerate(macro_battles, start=len(battles)):
+        location = str(_battle_value(battle, "location", "") or "")
+        attacker = str(
+            _battle_value(battle, "attacker", "") or _battle_value(battle, "attacker_id", "") or after.get(location, "")
+        )
+        defender = str(
+            _battle_value(battle, "defender", "")
+            or _battle_value(battle, "defender_faction", "")
+            or _battle_value(battle, "defender_id", "")
+            or before.get(location, "")
+        )
+        settled = _battle_value(battle, "settled", {}) or {}
+        captured = bool(
+            location
+            and attacker
+            and attacker != before.get(location, "")
+            and after.get(location) == attacker
+            and attacker in world_state.factions
+        )
+        reason = str(settled.get("reason") or ("ownership_changed" if captured else "defense_held"))
+        entry = {
+            "index": index,
+            "location": location,
+            "attacker": attacker,
+            "defender": defender,
+            "captured": captured,
+            "status": "capture" if captured else "blocked",
+            "reason": reason,
+            "attacker_losses": max(0, int(settled.get("attacker_losses", 0) or 0)),
+            "defender_losses": max(0, int(settled.get("defender_losses", 0) or 0)),
+        }
+        battles.append(entry)
+        if not captured:
+            blocked.append(entry)
+
+    # Ownership differences also cover captures made by the deterministic baseline.
+    captures = [
+        {"territory": tid, "attacker": owner, "defender": before[tid]}
+        for tid, owner in after.items()
+        if owner and owner != before[tid]
+    ]
+    faction_owners = {
+        fid: sorted(tid for tid, owner in after.items() if owner == fid)
+        for fid, faction in world_state.factions.items()
+        if getattr(faction, "is_active", True)
+    }
+    faction_states = {
+        fid: {
+            "strength": getattr(faction, "strength_actual", 0),
+            "treasury": getattr(faction, "treasury", 0),
+            "food": getattr(faction, "food", 0),
+            "morale": getattr(faction, "morale_actual", 50),
+        }
+        for fid, faction in world_state.factions.items()
+        if getattr(faction, "is_active", True)
+    }
+    baseline_losses = sum(item["attacker_losses"] + item["defender_losses"] for item in battles[:baseline_battle_count])
+    return {
+        "schema": RECEIPT_SCHEMA,
+        "quarter_turn": quarter_turn,
+        "before_owners": dict(sorted(before.items())),
+        "captures": sorted(captures, key=lambda item: item["territory"]),
+        "failed_captures": blocked,
+        "battles": battles,
+        "casualties": {
+            "troops_lost": max(0, int((applied_summary or {}).get("troops_lost", 0) or 0)) + baseline_losses,
+        },
+        "final_owners": dict(sorted(after.items())),
+        "faction_owners": {fid: faction_owners[fid] for fid in sorted(faction_owners)},
+        "faction_states": faction_states,
+    }
+
+
+def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None, is_en: bool = False) -> dict:
+    """Project a receipt into bounded state facts, excluding all model narrative strings."""
+    facts = {
+        "quarter_turn": receipt.get("quarter_turn"),
+        "captures": list(receipt.get("captures", [])),
+        "failed_captures": list(receipt.get("failed_captures", [])),
+        "battles": list(receipt.get("battles", [])),
+        "casualties": dict(receipt.get("casualties", {})),
+        "final_owners": dict(receipt.get("final_owners", {})),
+        "faction_owners": {fid: list(owned) for fid, owned in receipt.get("faction_owners", {}).items()},
+        "faction_states": {fid: dict(state) for fid, state in receipt.get("faction_states", {}).items()},
+    }
+    if world_state is not None:
+        for fid, faction in world_state.factions.items():
+            if not getattr(faction, "is_active", True):
+                continue
+            facts["faction_states"].setdefault(
+                fid,
+                {
+                    "strength": getattr(faction, "strength_actual", 0),
+                    "treasury": getattr(faction, "treasury", 0),
+                    "food": getattr(faction, "food", 0),
+                    "morale": getattr(faction, "morale_actual", 50),
+                },
+            )
+    return facts
+
+
+def render_receipt_section(receipt: dict | None, world_state: WorldState | None = None, is_en: bool = False) -> str:
+    """Render a deterministic chronicle section shared by streamed and saved narratives."""
+    if not receipt:
+        return ""
+    from ..llm.narrative_names import faction_display_name, territory_display_name
+
+    def faction_name(fid):
+        return faction_display_name(fid, world_state, is_en)
+
+    def territory_name(tid):
+        return territory_display_name(tid, world_state, is_en)
+
+    lines = ["## Settlement receipt (authoritative)" if is_en else "## 本季结算实录（权威）"]
+    for capture in receipt.get("captures", []):
+        if is_en:
+            lines.append(
+                f"- CAPTURE: {faction_name(capture['attacker'])} took {territory_name(capture['territory'])} "
+                f"from {faction_name(capture['defender']) or 'unknown'}."
+            )
+        else:
+            lines.append(
+                f"- 攻城：{faction_name(capture['attacker'])} 攻克 {territory_name(capture['territory'])}，"
+                f"原属{faction_name(capture['defender']) or '未知'}。"
+            )
+    for battle in receipt.get("failed_captures", []):
+        if is_en:
+            final_owner = faction_name(receipt["final_owners"].get(battle["location"], "")) or "unknown"
+            lines.append(
+                f"- CAPTURE BLOCKED: {faction_name(battle['attacker'])} did not take "
+                f"{territory_name(battle['location'])}; it remains with {final_owner} "
+                f"({battle['reason']})."
+            )
+        else:
+            final_owner = faction_name(receipt["final_owners"].get(battle["location"], "")) or "未知"
+            lines.append(
+                f"- 攻城未果：{faction_name(battle['attacker'])} 未能攻克 {territory_name(battle['location'])}，"
+                f"此地仍属{final_owner}（{battle['reason']}）。"
+            )
+    for fid, owned in receipt.get("faction_owners", {}).items():
+        names = ", ".join(territory_name(tid) for tid in owned)
+        if is_en:
+            lines.append(f"- FINAL OWNERSHIP: {faction_name(fid)}: {names or 'no territories'}.")
+        else:
+            lines.append(f"- 最终归属：{faction_name(fid)}：{names or '无领地'}。")
+    return "\n".join(lines)

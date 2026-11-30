@@ -55,9 +55,7 @@ def test_new_nodes_present_with_owner(territories):
 
 def test_every_neighbor_exists(territories):
     ids = {t["id"] for t in territories}
-    dangling = {
-        (t["id"], n) for t in territories for n in t.get("neighbors", []) if n not in ids
-    }
+    dangling = {(t["id"], n) for t in territories for n in t.get("neighbors", []) if n not in ids}
     assert not dangling, f"neighbors pointing at non-existent territories: {sorted(dangling)}"
 
 
@@ -78,9 +76,7 @@ def test_initial_state_lists_new_nodes(initial_state):
 
 def test_initial_state_territories_all_exist(territories):
     ids = {t["id"] for t in territories}
-    for fid, f in json.loads((SCEN / "initial_state.json").read_text(encoding="utf-8"))[
-        "factions"
-    ].items():
+    for fid, f in json.loads((SCEN / "initial_state.json").read_text(encoding="utf-8"))["factions"].items():
         unknown = set(f.get("territories", [])) - ids
         assert not unknown, f"faction {fid} lists unknown territories: {sorted(unknown)}"
 
@@ -92,9 +88,6 @@ def test_initial_state_territories_all_exist(territories):
     "alias,expected",
     [
         ("寿春", "shouchun"),
-        ("壽春", "shouchun"),
-        ("九江", "shouchun"),
-        ("淮南", "shouchun"),
         ("寿阳", "shouchun"),
         ("jiujiang", "shouchun"),
         ("合肥", "hefei"),

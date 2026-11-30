@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-ROOT_DIR = Path(__file__).parent.parent.parent
+ROOT_DIR = Path(__file__).resolve().parents[3]
 DATA_DIR = ROOT_DIR / "scenarios" / "three-kingdoms" / "knowledge"
 SCHEMA_FILE = DATA_DIR / "schema.json"
 
@@ -165,29 +165,39 @@ def validate_cross_references(data_files: dict[str, list]) -> list[str]:
     characters = {c["id"]: c for c in data_files.get("characters.json", [])}
     factions = {f["id"]: f for f in data_files.get("factions.json", [])}
     regions = {r["id"]: r for r in data_files.get("regions.json", [])}
+    cities = {t["id"] for t in data_files.get("territories.json", [])}
+    faction_aliases = {"liu_biao": "liubiao"}
 
     # Build a region name→id lookup since neighbors use Chinese names
     region_names = {r["name"]: r["id"] for r in regions.values()}
 
-    # Characters reference valid factions
+    # Characters reference valid factions. Older records retained the
+    # underscore spelling for Liu Biao after the runtime adopted "liubiao".
     for c in characters.values():
-        if c["faction"] not in factions:
+        faction_id = faction_aliases.get(c["faction"], c["faction"])
+        if faction_id not in factions:
             errors.append(
                 f"characters.json → {c['name']} (id={c['id']}): faction '{c['faction']}' not found in factions.json"
             )
 
-    # Factions reference valid rulers
+    # Factions reference valid rulers. Faction-level records may use their
+    # display/ruler ID without creating an individual character model.
     for f in factions.values():
-        if f["ruler_id"] and f["ruler_id"] not in characters:
+        ruler_id = f.get("ruler_id")
+        if ruler_id and ruler_id not in characters and ruler_id != f.get("display_id"):
             errors.append(
                 f"factions.json → {f['name']} (id={f['id']}): ruler_id '{f['ruler_id']}' not found in characters.json"
             )
 
-    # Faction starting_territories reference valid regions
+    # Starting territories may reference either the older region catalog or
+    # the current city-level territory catalog.
     for f in factions.values():
         for t in f.get("starting_territories", []):
-            if t not in regions:
-                errors.append(f"factions.json → {f['name']} (id={f['id']}): territory '{t}' not found in regions.json")
+            if t not in regions and t not in cities:
+                errors.append(
+                    f"factions.json → {f['name']} (id={f['id']}): "
+                    f"territory '{t}' not found in regions.json or territories.json"
+                )
 
     # Region neighbors reference valid regions (by pinyin ID or Chinese name)
     for r in regions.values():
@@ -276,6 +286,13 @@ def main():
                 d, _ = load_json(fp)
                 if d is not None:
                     result[fn] = d
+        # City records participate in cross-reference checks but are not
+        # validated against the older region-oriented JSON schema.
+        territory_path = dir_path / "territories.json"
+        if territory_path.exists():
+            territories, _ = load_json(territory_path)
+            if territories is not None:
+                result["territories.json"] = territories
         return result
 
     def _run_xref(data_files: dict) -> int:

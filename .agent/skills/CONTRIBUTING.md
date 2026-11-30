@@ -52,7 +52,7 @@ histrategy --dev
 
 When adding to `histrategy/knowledge/data/`:
 
-1. Read `histrategy/knowledge/data/schema.json` first — it defines required fields, types, and allowed values
+1. Read `scenarios/three-kingdoms/knowledge/schema.json` first — it defines required fields, types, and allowed values
 2. Use snake_case IDs (e.g. `cao_cao`, `guan_yu`)
 3. Ensure cross-file references are consistent: `characters.faction` → `factions.id`, `factions.ruler_id` → `characters.id`, `regions.neighbors` → `regions.id`
 
