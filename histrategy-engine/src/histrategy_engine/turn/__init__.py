@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..settlement_factors import morale_state_effect, recruitment_factor, tax_realization_factor
 from ..world import (
     Army,
     BattleResult,
@@ -155,8 +156,15 @@ class TurnController:
                 territory_troops[army.location] += army.total_troops
 
         # Build tax_rates and tech_levels from factions
+        from ..world import is_settled
+
         tax_rates = {fid: f.tax_rate for fid, f in world_state.factions.items() if f.is_active}
         tech_levels = {fid: f.tech_levels for fid, f in world_state.factions.items() if f.is_active}
+        faction_tax_factors = {
+            fid: tax_realization_factor(f.legitimacy, getattr(f, "economy_actual", 50))
+            for fid, f in world_state.factions.items()
+            if f.is_active and is_settled(world_state, fid)
+        }
 
         territory_results = self.domestic_engine.process_season(
             world_state.territories,
@@ -167,6 +175,7 @@ class TurnController:
             tax_rates=tax_rates,
             tech_levels=tech_levels,
             territory_troops=territory_troops,
+            faction_tax_factors=faction_tax_factors,
         )
 
         # Apply season results: update faction treasuries and food
@@ -187,6 +196,16 @@ class TurnController:
                 resource_changes[fid] = {"food_delta": 0, "tax_revenue": 0}
             resource_changes[fid]["food_delta"] += tr.food_delta
             resource_changes[fid]["tax_revenue"] += tr.tax_revenue
+
+        # Apply faction-state morale drift once per faction, not once per territory.
+        for fid, faction in world_state.factions.items():
+            if not faction.is_active or not is_settled(world_state, fid):
+                continue
+            effect = morale_state_effect(faction.legitimacy, getattr(faction, "economy_actual", 50))
+            faction.morale_actual = max(0, min(100, faction.morale_actual + effect))
+            if fid not in resource_changes:
+                resource_changes[fid] = {"food_delta": 0, "tax_revenue": 0}
+            resource_changes[fid]["faction_state_morale"] = effect
 
         # ── Off-territory income (2026-10-04) ──
         # Family estates (patrimonium) + overseas trade. Declared per scenario,
@@ -220,8 +239,7 @@ class TurnController:
                 # Starvation attrition: troops desert or die when food runs out.
                 # Each quarter at food=0: lose 15% of deployed troops.
                 deployed = sum(
-                    a.total_troops for a in world_state.armies.values()
-                    if a.faction_id == fid
+                    a.total_troops for a in world_state.armies.values() if a.faction_id == fid
                 )
                 if deployed > 0:
                     starve_loss = max(200, int(deployed * 0.15))
@@ -291,11 +309,15 @@ class TurnController:
         # H36q: NPC recruit commands now flow through from LLM structured decisions.
         # The old block that filtered NPC recruit is removed — NPC recruitment
         # is handled by _apply_npc_structured_recruitment() in quarterly_resolver.
-        domestic_commands = [c for c in valid_commands if c.type in ("recruit", "develop", "tax", "trade", "negotiate")]
+        domestic_commands = [
+            c
+            for c in valid_commands
+            if c.type in ("recruit", "develop", "tax", "trade", "negotiate")
+        ]
 
         # ── Step 4.5: Alliance Processing ──
         # Negotiate commands form/break alliances; alliance state grants bonuses
-        alliance_events: list[dict] = self._process_alliances(valid_commands, world_state)
+        self._process_alliances(valid_commands, world_state)
 
         # ── Step 5: Move resolution ──
         move_results = []
@@ -349,7 +371,9 @@ class TurnController:
             # the next turn's narrative re-uses the "dead" character.
             # The nanming (山河鼎革) scenario assumes all named characters stay alive.
             _immortal = getattr(world_state, "scenario", "") in ("nanming",)
-            if not _immortal and self.char_engine.check_natural_death(char_id, year, world_state.player_deviation):
+            if not _immortal and self.char_engine.check_natural_death(
+                char_id, year, world_state.player_deviation
+            ):
                 impacts = self.char_engine.kill_character(char_id)
                 character_events.append(
                     {
@@ -420,23 +444,26 @@ class TurnController:
         # strength. H39: use max(deployed, reserve) so a faction with partially
         # deployed armies does NOT lose its reserve troops — matches the
         # pre-sync/post-sync semantics in quarterly_resolver (H37d).
-        _MIN_ACTIVE_TROOPS = 500
+        min_active_troops = 500
         for fid, faction in world_state.factions.items():
             if not faction.is_active:
                 continue
             deployed = sum(
-                a.total_troops for a in world_state.armies.values()
-                if a.faction_id == fid
+                a.total_troops for a in world_state.armies.values() if a.faction_id == fid
             )
             _n_armies = sum(1 for a in world_state.armies.values() if a.faction_id == fid)
             reserve = getattr(faction, "strength_actual", 0) or 0
             if deployed > 0:
-                new_total = max(deployed, reserve, _MIN_ACTIVE_TROOPS)
+                new_total = max(deployed, reserve, min_active_troops)
                 faction.strength_actual = new_total
             import logging as _h37d_logging
+
             _h37d_logging.getLogger("histrategy.trooptrace").warning(
                 "[TROOPTRACE][reconcile] %s strength_actual=%d deployed=%d armies=%d",
-                fid, getattr(faction, "strength_actual", 0), deployed, _n_armies,
+                fid,
+                getattr(faction, "strength_actual", 0),
+                deployed,
+                _n_armies,
             )
 
         # ── Step 10: Return TurnResult ──
@@ -501,12 +528,14 @@ class TurnController:
                 # Remove from mutual allies
                 if target_id in source.allies:
                     source.allies.remove(target_id)
-                    events.append({
-                        "type": "alliance_broken",
-                        "source": source_id,
-                        "target": target_id,
-                        "reason": proposal or "单方面断交",
-                    })
+                    events.append(
+                        {
+                            "type": "alliance_broken",
+                            "source": source_id,
+                            "target": target_id,
+                            "reason": proposal or "单方面断交",
+                        }
+                    )
                 if source_id in target.allies:
                     target.allies.remove(source_id)
                 # H38c: 断交必须击穿关系值 — 此前只移除 allies 列表、relations 保持 100，
@@ -519,10 +548,7 @@ class TurnController:
 
             # Alliance formation: check if target would accept
             rel = target.relations.get(source_id, 0)
-            will_accept = bool(
-                rel >= 0
-                or (rel > -30 and getattr(target, "diplomacy", 0.5) > 0.6)
-            )
+            will_accept = bool(rel >= 0 or (rel > -30 and getattr(target, "diplomacy", 0.5) > 0.6))
 
             if will_accept:
                 # Form mutual alliance
@@ -533,28 +559,38 @@ class TurnController:
                 # Boost relations
                 target.relations[source_id] = min(100, rel + 20)
                 source.relations[target_id] = min(100, source.relations.get(target_id, 0) + 20)
-                events.append({
-                    "type": "alliance_formed",
-                    "source": source_id,
-                    "target": target_id,
-                    "proposal": proposal,
-                })
+                events.append(
+                    {
+                        "type": "alliance_formed",
+                        "source": source_id,
+                        "target": target_id,
+                        "proposal": proposal,
+                    }
+                )
             else:
                 # Proposal heard but rejected — slight relations improvement
                 target.relations[source_id] = max(-100, rel + 5)
-                events.append({
-                    "type": "alliance_rejected",
-                    "source": source_id,
-                    "target": target_id,
-                    "proposal": proposal,
-                    "relations_after": target.relations[source_id],
-                })
+                events.append(
+                    {
+                        "type": "alliance_rejected",
+                        "source": source_id,
+                        "target": target_id,
+                        "proposal": proposal,
+                        "relations_after": target.relations[source_id],
+                    }
+                )
 
         # ── Apply alliance morale bonus ──
-        for fid, faction in world_state.factions.items():
+        for _fid, faction in world_state.factions.items():
             if not faction.is_active:
                 continue
-            ally_count = len([a for a in faction.allies if a in world_state.factions and world_state.factions[a].is_active])
+            ally_count = len(
+                [
+                    a
+                    for a in faction.allies
+                    if a in world_state.factions and world_state.factions[a].is_active
+                ]
+            )
             if ally_count > 0:
                 morale_bonus = min(6, ally_count * 2)  # cap at +6
                 faction.morale_actual = min(100, faction.morale_actual + morale_bonus)
@@ -625,12 +661,23 @@ class TurnController:
 
         # H38b: Accept policy/economic/diplomacy commands — these are handled
         # by MacroPolicyEngine, not the deterministic baseline.
-        if cmd_type in ("train", "fortify", "reward", "disarm", "reform", "relief",
-                        "patrol", "negotiate", "trade", "spy", "research",
-                        "appoint", "dismiss", "rest", "aid_request"):
-            return True
-
-        return False
+        return cmd_type in (
+            "train",
+            "fortify",
+            "reward",
+            "disarm",
+            "reform",
+            "relief",
+            "patrol",
+            "negotiate",
+            "trade",
+            "spy",
+            "research",
+            "appoint",
+            "dismiss",
+            "rest",
+            "aid_request",
+        )
 
     def _execute_move(self, cmd: Command, world_state: WorldState) -> dict | None:
         faction_id = cmd.faction_id
@@ -692,20 +739,32 @@ class TurnController:
                 return
 
             rec_result = self.military_engine.recruit(
-                territory, unit_type, amount, faction.treasury, territory.population
+                territory,
+                unit_type,
+                amount,
+                faction.treasury,
+                territory.population,
+                food=faction.food,
+                recruitment_factor=recruitment_factor(
+                    faction.legitimacy, getattr(faction, "economy_actual", 50)
+                ),
             )
 
             if rec_result.success:
                 faction.treasury -= rec_result.cost
-                territory.population -= amount
+                faction.food -= rec_result.food_cost
+                territory.population -= rec_result.amount
 
                 # Add to an army in this territory
                 army = self._find_or_create_army(faction_id, tid, world_state)
-                army.units[unit_type] = army.units.get(unit_type, 0) + amount
-                faction.strength_actual += amount
+                army.units[unit_type] = army.units.get(unit_type, 0) + rec_result.amount
+                faction.strength_actual += rec_result.amount
 
                 if faction_id not in resource_changes:
                     resource_changes[faction_id] = {"food_delta": 0, "tax_revenue": 0}
+                resource_changes[faction_id]["food_spent"] = (
+                    resource_changes[faction_id].get("food_spent", 0) + rec_result.food_cost
+                )
                 resource_changes[faction_id]["treasury_spent"] = (
                     resource_changes[faction_id].get("treasury_spent", 0) + rec_result.cost
                 )
@@ -732,7 +791,9 @@ class TurnController:
 
         elif cmd.type == "tax":
             # H38d: 统一键名 (rate | tax_rate | new_rate), 区间与校验器一致 [0.05, 0.6]
-            rate = cmd.params.get("rate", cmd.params.get("tax_rate", cmd.params.get("new_rate", 0.3)))
+            rate = cmd.params.get(
+                "rate", cmd.params.get("tax_rate", cmd.params.get("new_rate", 0.3))
+            )
             faction.tax_rate = max(0.05, min(0.6, rate))
 
         # H38b: New domestic command handlers — deterministic portion only.
@@ -826,8 +887,10 @@ class TurnController:
                     # ── Sync faction.strength_actual with actual army totals ──
                     # Previously strength_actual only increased (via recruit) but never
                     # decreased when troops died in battle — causing infinite phantom manpower.
-                    for _army, _casualties in [(attacker, combat.attacker_casualties),
-                                                (defender, combat.defender_casualties)]:
+                    for _army, _casualties in [
+                        (attacker, combat.attacker_casualties),
+                        (defender, combat.defender_casualties),
+                    ]:
                         fid = _army.faction_id
                         _f = world_state.factions.get(fid)
                         if _f:
@@ -857,6 +920,7 @@ class TurnController:
                                 if combat.result == BattleResult.DECISIVE_VICTORY:
                                     atk_aggression = getattr(atk_faction, "aggression", 0.5)
                                     import random as _random
+
                                     if atk_aggression > 0.6 and _random.random() < 0.25:
                                         # Find a neighboring territory owned by the defender
                                         # that is weakly defended
@@ -872,58 +936,84 @@ class TurnController:
                                                 if not has_garrison:
                                                     # Defection! Territory switches sides
                                                     nt.owner_id = attacker.faction_id
-                                                    def_faction = world_state.factions.get(old_owner) if old_owner else None
-                                                    if def_faction and neighbor_id in def_faction.territories:
+                                                    def_faction = (
+                                                        world_state.factions.get(old_owner)
+                                                        if old_owner
+                                                        else None
+                                                    )
+                                                    if (
+                                                        def_faction
+                                                        and neighbor_id in def_faction.territories
+                                                    ):
                                                         def_faction.territories.remove(neighbor_id)
                                                     if neighbor_id not in atk_faction.territories:
                                                         atk_faction.territories.append(neighbor_id)
                                                     if def_faction:
-                                                        def_faction.morale_actual = max(0, def_faction.morale_actual - 15)
-                                                    atk_faction.morale_actual = min(100, atk_faction.morale_actual + 5)
+                                                        def_faction.morale_actual = max(
+                                                            0, def_faction.morale_actual - 15
+                                                        )
+                                                    atk_faction.morale_actual = min(
+                                                        100, atk_faction.morale_actual + 5
+                                                    )
                                                     break  # One defection per decisive victory
 
                                 # ── Victory looting: capturing a territory yields food + morale ──
                                 # Historical: armies looted captured cities. But defenders
                                 # sometimes practiced "scorched earth" (坚壁清野).
-                                def_faction = world_state.factions.get(old_owner) if old_owner else None
+                                def_faction = (
+                                    world_state.factions.get(old_owner) if old_owner else None
+                                )
                                 import random as _rl
+
                                 if _rl.random() < 0.30:
                                     # Scorched earth: defender destroyed supplies before retreat
                                     loot_food = 0
                                 else:
-                                    loot_food = min(5000, int(def_faction.food * 0.15) + 2000) if def_faction else 2000
+                                    loot_food = (
+                                        min(5000, int(def_faction.food * 0.15) + 2000)
+                                        if def_faction
+                                        else 2000
+                                    )
                                 atk_faction.food += loot_food
                                 # Conquest momentum: consecutive victories build morale
-                                conquest_bonus = getattr(atk_faction, '_conquest_streak', 0)
+                                conquest_bonus = getattr(atk_faction, "_conquest_streak", 0)
                                 atk_faction._conquest_streak = conquest_bonus + 1
                                 morale_gain = min(3 + conquest_bonus, 10)
-                                atk_faction.morale_actual = min(100, atk_faction.morale_actual + morale_gain)
+                                atk_faction.morale_actual = min(
+                                    100, atk_faction.morale_actual + morale_gain
+                                )
                                 if def_faction:
-                                    def_faction.morale_actual = max(0, def_faction.morale_actual - 5)
+                                    def_faction.morale_actual = max(
+                                        0, def_faction.morale_actual - 5
+                                    )
                                     def_faction.food = max(0, def_faction.food - loot_food)
                                     def_faction._conquest_streak = 0  # Reset defender's streak
-                                    # ── Morale collapse: extended demoralization triggers defection ──
-                                    if def_faction.morale_actual <= 0:
-                                        # Each morale=0 turn, 15% chance a random territory defects
-                                        if _rl.random() < 0.15 and len(def_faction.territories) > 1:
-                                            # Find a border territory without garrison
-                                            for tid in list(def_faction.territories):
-                                                if tid == location:
-                                                    continue  # Not the one just captured
-                                                has_garr = any(
-                                                    a.faction_id == old_owner and a.total_troops > 0
-                                                    for a in world_state.armies.values()
-                                                    if a.location == tid
-                                                )
-                                                if not has_garr and _rl.random() < 0.5:
-                                                    # Territory defects to attacker
-                                                    t = world_state.territories.get(tid)
-                                                    if t:
-                                                        t.owner_id = attacker.faction_id
-                                                        def_faction.territories.remove(tid)
-                                                        atk_faction.territories.append(tid)
-                                                        atk_faction.morale_actual = min(100, atk_faction.morale_actual + 3)
-                                                    break
+                                    # Morale collapse can trigger defection after repeated demoralization.
+                                    if (
+                                        def_faction.morale_actual <= 0
+                                        and _rl.random() < 0.15
+                                        and len(def_faction.territories) > 1
+                                    ):
+                                        # Find a border territory without garrison
+                                        for tid in list(def_faction.territories):
+                                            if tid == location:
+                                                continue  # Not the one just captured
+                                            has_garr = any(
+                                                a.faction_id == old_owner and a.total_troops > 0
+                                                for a in world_state.armies.values()
+                                                if a.location == tid
+                                            )
+                                            if not has_garr and _rl.random() < 0.5:
+                                                # Territory defects to attacker
+                                                t = world_state.territories.get(tid)
+                                                if t:
+                                                    t.owner_id = attacker.faction_id
+                                                    def_faction.territories.remove(tid)
+                                                    atk_faction.territories.append(tid)
+                                                    atk_faction.morale_actual = min(
+                                                        100, atk_faction.morale_actual + 3
+                                                    )
+                                                break
 
         return battles
 

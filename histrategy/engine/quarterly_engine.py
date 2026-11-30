@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, ClassVar
 
+from histrategy_engine.settlement_factors import conscript_with_resources, morale_state_effect, tax_realization_factor
+
 if TYPE_CHECKING:
     from histrategy_engine.world import WorldState
 
@@ -244,13 +246,21 @@ class QuarterlyEngine:
             faction.population = max(0, int(faction_pop + population_delta))
 
             # ── Tax Revenue ──
-            revenue = total_pop * p.base_tax_revenue_per_pop * tax_rate
+            # Legitimacy and realized economic strength alter collection exactly once.
+            revenue = (
+                total_pop
+                * p.base_tax_revenue_per_pop
+                * tax_rate
+                * tax_realization_factor(faction.legitimacy, getattr(faction, "economy_actual", 50))
+            )
             result.tax_revenue[fid] = revenue
 
             # ── Food ──
             season_idx = quarter % 4
             # Progressive food consumption: large armies strain logistics
-            food_per_soldier = p.large_army_food_per_soldier if strength > p.large_army_threshold else p.base_food_per_soldier
+            food_per_soldier = (
+                p.large_army_food_per_soldier if strength > p.large_army_threshold else p.base_food_per_soldier
+            )
             food_consumed = strength * food_per_soldier + total_pop * p.base_food_per_civilian
             # Winter increases consumption (heating, transport losses)
             if season_idx == 3:  # winter
@@ -280,7 +290,7 @@ class QuarterlyEngine:
             result.food_delta[fid] = food_delta
 
             # ── Morale ──
-            morale_change = 0
+            morale_change = morale_state_effect(faction.legitimacy, getattr(faction, "economy_actual", 50))
             # Tax effect
             if tax_rate > 0.2:
                 morale_change -= int((tax_rate - 0.2) * 100 * p.morale_tax_penalty)
@@ -335,17 +345,19 @@ class QuarterlyEngine:
                 dyn_ratio = p.dynamic_conscript_ratio(total_pop)
                 max_draft = int(adjusted_pool * dyn_ratio)
                 actual_amount = min(conscript_amount, max_draft)
-                # Cap: can't spend more than available treasury
-                max_affordable = int(treasury / p.conscript_cost) if p.conscript_cost > 0 else actual_amount
-                actual_amount = min(actual_amount, max_affordable)
+                actual_amount = conscript_with_resources(
+                    faction,
+                    actual_amount,
+                    max_draft,
+                    p.conscript_cost,
+                )
                 if actual_amount > 0:
                     faction.strength_actual = getattr(faction, "strength_actual", 0) + actual_amount
-                    cost = actual_amount * p.conscript_cost
-                    faction.treasury = max(0, treasury - cost)
                     treasury = faction.treasury  # update local for subsequent cost calcs
+                    cost = actual_amount * p.conscript_cost
                     # Drafting reduces food output
                     result.food_delta[fid] -= actual_amount * p.conscript_food_penalty
-                    fatigue_note = f"（连续第{streak}季征兵，效率{int(fatigue_mult*100)}%）" if streak > 1 else ""
+                    fatigue_note = f"（连续第{streak}季征兵，效率{int(fatigue_mult * 100)}%）" if streak > 1 else ""
                     result.notable_events.append(f"{fid}征兵{actual_amount}人，花费{cost:.0f}金{fatigue_note}")
             else:
                 # Reset draft streak when no conscription
@@ -363,7 +375,7 @@ class QuarterlyEngine:
                 faction.treasury = treasury_after_maint
                 treasury = treasury_after_maint
                 if actual_cost > 0:
-                    scale_note = f"（大军{scale_bracket+1}级补给）" if scale_bracket > 0 else ""
+                    scale_note = f"（大军{scale_bracket + 1}级补给）" if scale_bracket > 0 else ""
                     result.notable_events.append(f"{fid}军费{actual_cost}金（兵力{strength}）{scale_note}")
 
             # ── Occupation / Governance Costs ──
@@ -449,11 +461,9 @@ class QuarterlyEngine:
                 faction.treasury = treasury - actual_maint
                 treasury = faction.treasury
                 if actual_maint > 500:
-                    bracket_note = f"（大军{scale_bracket+1}级补给）" if scale_bracket > 0 else ""
+                    bracket_note = f"（大军{scale_bracket + 1}级补给）" if scale_bracket > 0 else ""
                     if result:
-                        result.notable_events.append(
-                            f"{fid}自动军费{actual_maint}金（兵力{strength}）{bracket_note}"
-                        )
+                        result.notable_events.append(f"{fid}自动军费{actual_maint}金（兵力{strength}）{bracket_note}")
 
             base_rate = p.dynamic_conscript_ratio(total_pop)
 
@@ -508,12 +518,17 @@ class QuarterlyEngine:
 
             # Cost scales inversely with morale — volunteers cost less
             cost_per_soldier = p.conscript_cost * (2.0 - min(morale_factor, 1.2))
-            max_affordable = int(treasury / cost_per_soldier) if cost_per_soldier > 0 else raw_amount
-            actual = min(raw_amount, max_affordable)
+            # Resource-backed drafting uses the same bounded factors and atomic
+            # accounting as player and structured-NPC recruitment.
+            actual = conscript_with_resources(
+                faction,
+                raw_amount,
+                raw_amount,
+                cost_per_soldier,
+            )
 
             if actual > 50:
                 faction.strength_actual = getattr(faction, "strength_actual", 0) + actual
-                faction.treasury = max(0, treasury - actual * cost_per_soldier)
                 if result:
                     vol_note = "（义从踊跃）" if morale > 80 else ""
                     result.notable_events.append(
@@ -610,54 +625,40 @@ class QuarterlyEngine:
                     pop = getattr(faction, "population", 0) or 0
                     faction.population = pop + disbanded
                     if result and hasattr(result, "notable_events"):
-                        result.notable_events.append(
-                            f"{fid}无力养兵，裁军{disbanded}人转为屯田（兵力→人口）"
-                        )
+                        result.notable_events.append(f"{fid}无力养兵，裁军{disbanded}人转为屯田（兵力→人口）")
                     deserters += disbanded  # include in total loss reporting
 
                 if result and hasattr(result, "notable_events"):
-                    result.notable_events.append(
-                        f"{fid}{desc}：士气-{morale_penalty}，逃兵{deserters}人"
-                    )
+                    result.notable_events.append(f"{fid}{desc}：士气-{morale_penalty}，逃兵{deserters}人")
             elif gold_per_soldier > 2.0:
                 # Surplus: bonus morale
                 bonus = 3
                 faction.morale_actual = min(100, morale + bonus)
                 if result and hasattr(result, "notable_events"):
-                    result.notable_events.append(
-                        f"{fid}府库充盈，军心安定：士气+{bonus}"
-                    )
+                    result.notable_events.append(f"{fid}府库充盈，军心安定：士气+{bonus}")
             elif gold_per_soldier > 1.0:
                 bonus = 1
                 faction.morale_actual = min(100, morale + bonus)
                 if result and hasattr(result, "notable_events"):
-                    result.notable_events.append(
-                        f"{fid}粮饷充足：士气+{bonus}"
-                    )
+                    result.notable_events.append(f"{fid}粮饷充足：士气+{bonus}")
             elif gold_per_soldier > 0.5:
                 pass  # normal range — no effect
             elif gold_per_soldier > 0.2:
                 penalty = 2
                 faction.morale_actual = max(0, morale - penalty)
                 if result and hasattr(result, "notable_events"):
-                    result.notable_events.append(
-                        f"{fid}库银渐少，士卒微有不安：士气-{penalty}"
-                    )
+                    result.notable_events.append(f"{fid}库银渐少，士卒微有不安：士气-{penalty}")
             elif gold_per_soldier > 0.05:
                 penalty = 5
                 faction.morale_actual = max(0, morale - penalty)
                 if result and hasattr(result, "notable_events"):
-                    result.notable_events.append(
-                        f"{fid}军饷将断，营中流言四起：士气-{penalty}"
-                    )
+                    result.notable_events.append(f"{fid}军饷将断，营中流言四起：士气-{penalty}")
             else:
                 # 0 < gold_per_soldier <= 0.05: nearly empty
                 penalty = 8
                 faction.morale_actual = max(0, morale - penalty)
                 if result and hasattr(result, "notable_events"):
-                    result.notable_events.append(
-                        f"{fid}粮饷见底，军心思变：士气-{penalty}"
-                    )
+                    result.notable_events.append(f"{fid}粮饷见底，军心思变：士气-{penalty}")
 
             # ── Food starvation (separate from treasury) ──
             if food <= 0 and strength > 1000:
@@ -665,9 +666,7 @@ class QuarterlyEngine:
                 faction.strength_actual = max(500, strength - starve_loss)
                 faction.morale_actual = max(0, morale - 3)
                 if result and hasattr(result, "notable_events"):
-                    result.notable_events.append(
-                        f"{fid}粮草断绝，饿殍{starve_loss}人，民心-3"
-                    )
+                    result.notable_events.append(f"{fid}粮草断绝，饿殍{starve_loss}人，民心-3")
 
             # ── Morale collapse threshold ──
             # P0-3: threshold 10 → 5. At ≤10 morale the 10% rout stacked on top
@@ -679,6 +678,4 @@ class QuarterlyEngine:
                 rout = max(1000, int(strength * 0.10))
                 faction.strength_actual = max(500, strength - rout)
                 if result and hasattr(result, "notable_events"):
-                    result.notable_events.append(
-                        f"{fid}民心崩溃，大军溃散{rout}人"
-                    )
+                    result.notable_events.append(f"{fid}民心崩溃，大军溃散{rout}人")

@@ -69,7 +69,7 @@
         },
         "color": {
           "type": "string",
-          "enum": ["red", "blue", "yellow", "green", "cyan", "magenta", "white", "grey"],
+          "enum": ["red", "blue", "yellow", "green", "cyan", "magenta", "white", "grey", "#8B4513"],
           "description": "Display color for the faction"
         },
         "description": {

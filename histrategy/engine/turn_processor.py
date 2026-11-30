@@ -1,4 +1,5 @@
 """GameEngine turn processing mixin: process_turn and all variants."""
+
 from __future__ import annotations
 
 import contextlib
@@ -8,7 +9,9 @@ import os
 
 _ERA_INTRO_MAP = {
     "nanming": lambda year, season: f"崇祯十七年（公元{year}年）{season}，天下板荡，清军虎视江南。",
-    "rome-triumvirate": lambda year, season: f"罗马建城{year+753}年（公元前{year}年）{season}，三雄并立，地中海战云密布。",
+    "rome-triumvirate": lambda year, season: (
+        f"罗马建城{year + 753}年（公元前{year}年）{season}，三雄并立，地中海战云密布。"
+    ),
 }
 _DEFAULT_ERA_INTRO = lambda year, season: f"建安{year - 196}年{season}，天下纷争未休。"
 
@@ -18,11 +21,13 @@ def _era_intro_line(scenario: str, year: int, season: str) -> str:
     fn = _ERA_INTRO_MAP.get(scenario, _DEFAULT_ERA_INTRO)
     return fn(year, season)
 
+
 from .conditional_history import apply_event_effects
 from .debug_logger import _suppress_stderr
 from .suggestions import build_suggestions
 
 # ── Shared helpers (deduplicated from methods below) ──────────
+
 
 def _advance_season_and_year(ws) -> None:
     """Advance season and year in a WorldState.
@@ -54,10 +59,7 @@ def _check_player_game_over(ws, player) -> dict | None:
         }
 
     # Victory: player is the only active faction
-    active_factions = [
-        fid for fid, f in ws.factions.items()
-        if f.is_active and getattr(f, "strength_actual", 0) > 0
-    ]
+    active_factions = [fid for fid, f in ws.factions.items() if f.is_active and getattr(f, "strength_actual", 0) > 0]
     if len(active_factions) == 1 and active_factions[0] == ws.player_faction_id:
         return {
             "type": "victory",
@@ -322,6 +324,7 @@ class TurnProcessorMixin:
         self._log_simulation_history()
 
         return result
+
     def _process_turn_v3(self, player_decision: str) -> dict:
         """v3 turn processing pipeline — LLM-driven simulation with guardrails.
 
@@ -357,6 +360,9 @@ class TurnProcessorMixin:
         _auto_mobilize_for_attack(player_commands, ws)
 
         # Step 3: Execute deterministic baseline (same as v2 — TurnController)
+        from .settlement_receipt import RECEIPT_KEY, build_settlement_receipt, render_receipt_section
+
+        before_owners = {tid: (getattr(territory, "owner_id", "") or "") for tid, territory in ws.territories.items()}
         baseline_result = self.turn_controller.execute_turn(
             ws,
             player_commands=player_commands,
@@ -439,10 +445,21 @@ class TurnProcessorMixin:
         if guardrail_result["accepted"] and guardrail_result["sanitized_delta"]:
             state_summary = self.state_applier.apply(guardrail_result["sanitized_delta"], ws)
 
+        # Freeze the same authoritative receipt used by the symmetric path.
+        sanitized = guardrail_result["sanitized_delta"] or {}
+        receipt = build_settlement_receipt(
+            ws,
+            ws.turn_number,
+            before_owners,
+            sanitized,
+            baseline_result,
+            state_summary,
+        )
+        sanitized[RECEIPT_KEY] = receipt
+
         # Update baseline_result with LLM overrides for narrative generation
         baseline_result.player_decision = player_decision
         baseline_result.parsed_commands = list(player_commands)
-        sanitized = guardrail_result["sanitized_delta"]
         baseline_result._v3_delta = sanitized  # accessible by NarrativeEngine
 
         # Step 8: Record turn memory
@@ -605,6 +622,10 @@ class TurnProcessorMixin:
         elif not narrative_text:
             narrative_text = self._offline_v2_narrative(baseline_result)
 
+        receipt_section = render_receipt_section(receipt, ws, is_en=getattr(self, "_scenario_language", "zh") == "en")
+        if receipt_section:
+            narrative_text = "\n\n".join(part for part in (receipt_section, narrative_text) if part)
+
         # Build aftermath/summary
         aftermath_parts = []
         if player:
@@ -654,6 +675,7 @@ class TurnProcessorMixin:
                 {"department": "军机处", "official": "参军", "action": f"执行{len(player_commands)}项军令"}
             ],
             "state_changes": state_summary,
+            "settlement_receipt": receipt,
             "new_choices": new_choices,
             "events_occurred": [],
             "npc_actions": [na.get("reasoning", "") for na in npc_actions_list],
@@ -670,6 +692,7 @@ class TurnProcessorMixin:
                 "sim_tokens": _v3_tokens.get("total", 0),
             },
         }
+
     def _normalize_seeds(self, raw_seeds: list) -> list[dict]:
         """Normalize narrative_seeds from LLM — strings → {title: str} dicts."""
         result = []
@@ -679,6 +702,7 @@ class TurnProcessorMixin:
             elif isinstance(s, str):
                 result.append({"title": s, "trigger_after": "?", "description": ""})
         return result
+
     def _process_turn_macro(self, player_decision: str) -> dict:
         """Macro historical engine — quarterly policy simulation.
 
@@ -812,95 +836,20 @@ class TurnProcessorMixin:
                     latency_ms=0,
                 )
 
-        # Step 6: Apply LLM delta
-        if llm_delta:
-            for me in llm_delta.get("morale_events", []):
-                fid = me.get("faction", "")
-                ch = me.get("change", 0)
-                if fid in ws.factions and ch:
-                    cur = getattr(ws.factions[fid], "morale_actual", 50)
-                    ws.factions[fid].morale_actual = max(0, min(100, cur + ch))
-            # Normalize faction/territory IDs from LLM output
-            faction_id_map = _build_faction_id_map(ws)
-            territory_id_map = _build_territory_id_map(ws)
-            # H38c: 幻影战场过滤 — battle location 必须在地图上，否则从 delta 剔除。
-            # 此前只守卫 owner 变更（loc in ws.territories），叙事仍会播报地图外战斗。
-            _raw_battles = llm_delta.get("battle_results", [])
-            _valid_battles = []
-            import logging  # 局部导入，与文件内既有用法一致
-            for _br in _raw_battles:
-                _loc = territory_id_map.get(_br.get("location", ""), _br.get("location", ""))
-                if _loc in ws.territories:
-                    _valid_battles.append(_br)
-                else:
-                    logging.getLogger("histrategy").warning(
-                        "[phantom-battle][room=%s] location=%s 不在地图，已从 delta 剔除",
-                        getattr(self, "_room_id", "?"), _br.get("location", ""),
-                    )
-            if _valid_battles != _raw_battles:
-                llm_delta["battle_results"] = _valid_battles
-            for br in llm_delta.get("battle_results", []):
-                if br.get("territory_captured"):
-                    loc_raw = br.get("location", "")
-                    att_raw = br.get("attacker", "")
-                    loc = territory_id_map.get(loc_raw, loc_raw)
-                    att = faction_id_map.get(att_raw, att_raw)
-                    if loc in ws.territories and att in ws.factions:
-                        old = ws.territories[loc].owner_id
-                        ws.territories[loc].owner_id = att
-                        if old in ws.factions and loc in ws.factions[old].territories:
-                            ws.factions[old].territories.remove(loc)
-                        if loc not in ws.factions[att].territories:
-                            ws.factions[att].territories.append(loc)
-                        # Absorb ~20% of defender's troops stationed in captured city
-                        if old and old in ws.factions:
-                            old_faction = ws.factions[old]
-                            absorbed = int(old_faction.strength_actual * 0.2 / max(len(old_faction.territories), 1))
-                            if absorbed > 0:
-                                old_faction.strength_actual -= absorbed
-                                ws.factions[att].strength_actual = (
-                                    getattr(ws.factions[att], "strength_actual", 0) + absorbed
-                                )
+        # Step 6: All model-proposed state changes use the same deterministic applier
+        # as the symmetric path. In particular, ownership is never written directly
+        # from territory_captured and NPC conscription cannot double-recruit.
+        before_owners = {tid: t.owner_id for tid, t in ws.territories.items()}
+        state_summary = {}
+        if llm_delta and self.state_applier:
+            state_summary = self.state_applier.apply_macro_delta(llm_delta, ws, baseline)
+        from .settlement_receipt import RECEIPT_KEY, build_settlement_receipt
 
-        # Step 6.5: Apply NPC faction independent actions
-        if llm_delta:
-            npc_faction_actions = llm_delta.get("npc_faction_actions", [])
-            for nfa in npc_faction_actions:
-                fid = nfa.get("faction", "")
-                fid = faction_id_map.get(fid, fid)
-                if fid not in ws.factions or fid == ws.player_faction_id:
-                    continue
-                faction = ws.factions[fid]
-                action_type = nfa.get("action_type", "none")
-                params = nfa.get("params", {})
+        llm_delta[RECEIPT_KEY] = build_settlement_receipt(
+            ws, ws.turn_number, before_owners, llm_delta, baseline, state_summary
+        )
 
-                if action_type == "conscript":
-                    amount = params.get("amount", 5000)
-                    cost = int(amount * 0.5)
-                    if faction.treasury >= cost:
-                        faction.strength_actual = getattr(faction, "strength_actual", 0) + amount
-                        faction.treasury -= cost
-                elif action_type == "develop":
-                    # Boost economy in a random territory
-                    if faction.territories:
-                        faction.treasury -= params.get("cost", 300)
-                        faction.economy_actual = min(100, getattr(faction, "economy_actual", 50) + 5)
-                elif action_type == "diplomacy":
-                    target = nfa.get("target", "")
-                    target = faction_id_map.get(target, target)
-                    if target in ws.factions:
-                        rel_delta = params.get("relation_delta", 10)
-                        # Update relations if the faction has a relations dict
-                        if hasattr(faction, "relations"):
-                            cur = faction.relations.get(target, 0)
-                            faction.relations[target] = max(-100, min(100, cur + rel_delta))
-                elif action_type == "tax":
-                    # NPC adjusts tax rate
-                    new_rate = params.get("rate", 0.3)
-                    if hasattr(faction, "tax_rate"):
-                        faction.tax_rate = max(0.05, min(0.6, new_rate))
-
-        # Step 7: Generate narrative (from LLM seeds + faction state)
+        # Step 7: Generate narrative from the receipt plus non-state model context.
         narrative_text = ""
         new_choices = []
 
@@ -911,11 +860,13 @@ class TurnProcessorMixin:
             for s in seeds:
                 narrative_parts.append(f"### {s}")
 
-            battles = llm_delta.get("battle_results", [])
-            for b in battles:
-                n = b.get("narrative", "")
-                if n:
-                    narrative_parts.append(f"> {n}")
+            receipt = llm_delta.get(RECEIPT_KEY, {})
+            if receipt:
+                from .settlement_receipt import render_receipt_section
+
+                narrative_parts.append(
+                    render_receipt_section(receipt, ws, is_en=getattr(self, "_scenario_language", "zh") == "en")
+                )
 
             diplo = llm_delta.get("diplomatic_reactions", [])
             for d in diplo:
@@ -1040,6 +991,7 @@ class TurnProcessorMixin:
                 "treasury": baseline.resource_changes.get(ws.player_faction_id, {}).get("tax_revenue", 0),
                 "morale": baseline.morale_delta.get(ws.player_faction_id, 0),
             },
+            "settlement_receipt": llm_delta.get(RECEIPT_KEY),
             "_usage": {"command_tokens": _sim_tokens, "plan_tokens": 0, "npc_tokens": 0, "sim_tokens": _sim_tokens},
             "seeds": self._normalize_seeds(llm_delta.get("narrative_seeds", []) if llm_delta else []),
             "npc_reactions": npc_reacts,
@@ -1171,7 +1123,11 @@ class TurnProcessorMixin:
                 self._turn_summaries = []
             # Augment turn summary with per-faction decisions so NPC
             # decision engine can retrieve last quarter's strategy.
-            summary = dict(quarterly.turn_summary) if isinstance(quarterly.turn_summary, dict) else {"outcome_summary": str(quarterly.turn_summary)}
+            summary = (
+                dict(quarterly.turn_summary)
+                if isinstance(quarterly.turn_summary, dict)
+                else {"outcome_summary": str(quarterly.turn_summary)}
+            )
             for fid, dr in decisions.items():
                 if dr.decision_text:
                     summary[f"decision_{fid}"] = dr.decision_text[:300]
@@ -1186,8 +1142,8 @@ class TurnProcessorMixin:
             if fid != faction_id:
                 faction = ws.factions.get(fid)
                 if faction:
-                    en_name = getattr(faction, 'name_en', '') or ''
-                    name = en_name if is_en and en_name else getattr(faction, 'name', fid)
+                    en_name = getattr(faction, "name_en", "") or ""
+                    name = en_name if is_en and en_name else getattr(faction, "name", fid)
                 else:
                     name = fid
                 npc_actions.append(f"{name}: {dr.decision_text[:80]}")
@@ -1198,7 +1154,7 @@ class TurnProcessorMixin:
                     existing = getattr(faction, "policies", None) if faction else None
                     if not isinstance(existing, dict):
                         existing = {}
-                    for cmd in (dr.commands or []):
+                    for cmd in dr.commands or []:
                         ctype = cmd.get("type", "")
                         params = cmd.get("params", {})
                         pname = None
@@ -1255,12 +1211,14 @@ class TurnProcessorMixin:
         raw_commands = getattr(quarterly, "all_commands", {}).get(faction_id, [])
         for cmd in raw_commands:
             if hasattr(cmd, "type"):
-                player_commands.append({
-                    "type": cmd.type,
-                    "params": getattr(cmd, "params", {}),
-                    "notes": getattr(cmd, "notes", ""),
-                    "source_text": getattr(cmd, "source_text", ""),
-                })
+                player_commands.append(
+                    {
+                        "type": cmd.type,
+                        "params": getattr(cmd, "params", {}),
+                        "notes": getattr(cmd, "notes", ""),
+                        "source_text": getattr(cmd, "source_text", ""),
+                    }
+                )
 
         result = {
             "narrative": narrative,
@@ -1274,6 +1232,7 @@ class TurnProcessorMixin:
                 }
             ],
             "state_changes": quarterly.state_changes.get(faction_id, {}),
+            "settlement_receipt": quarterly.settlement_receipt,
             "_usage": {"command_tokens": 0, "plan_tokens": 0, "npc_tokens": 0, "sim_tokens": 0},
             "seeds": [],
             "npc_reactions": [],

@@ -124,17 +124,13 @@ TERRITORY_NAME_MAP: dict[str, str] = {
     "pingyuan": "pingyuan",
     # 孙权领地
     "建业": "jianye",
-    "建業": "jianye",
     "jianye": "jianye",
     "吴郡": "wu",
-    "吳郡": "wu",
     "会稽": "kuaiji",
-    "會稽": "kuaiji",
     "kuaiji": "kuaiji",
     "柴桑": "chaisang",
     "chaisang": "chaisang",
     "庐江": "lujiang",
-    "廬江": "lujiang",
     "lujiang": "lujiang",
     "豫章": "yuzhang",
     "yuzhang": "yuzhang",
@@ -142,18 +138,15 @@ TERRITORY_NAME_MAP: dict[str, str] = {
     "danyang": "danyang",
     # 刘表领地
     "襄阳": "xiangyang",
-    "襄陽": "xiangyang",
     "xiangyang": "xiangyang",
     "江陵": "jiangling",
     "jiangling": "jiangling",
     "长沙": "changsha",
-    "長沙": "changsha",
     "changsha": "changsha",
     "江口": "jiangkou",
     "jiangkou": "jiangkou",
     # 荆南三郡（207 年属刘表）
     "桂阳": "guiyang",
-    "桂陽": "guiyang",
     "郴州": "guiyang",
     "guiyang": "guiyang",
     "零陵": "lingling",
@@ -165,26 +158,21 @@ TERRITORY_NAME_MAP: dict[str, str] = {
     # 襄阳北岸樊城（曹仁屯樊）
     "樊城": "fancheng",
     "fancheng": "fancheng",
-    # 淮南：寿春 = 九江郡治 = 淮南，一个地方三个名字
+    # 寿春是九江郡治；淮南是地区名，不按城市别名解析。
     "寿春": "shouchun",
-    "壽春": "shouchun",
     "寿阳": "shouchun",
-    "壽陽": "shouchun",
     "寿县": "shouchun",
     "九江": "shouchun",
-    "淮南": "shouchun",
     "shouchun": "shouchun",
     "jiujiang": "shouchun",
     # 合肥（曹操东线支点）
     "合肥": "hefei",
     "合淝": "hefei",
     "庐州": "hefei",
-    "廬州": "hefei",
     "hefei": "hefei",
     # 刘璋领地
     "成都": "chengdu",
     "chengdu": "chengdu",
-
     # 南明（山河鼎革）历史城池别名 → 抽象领土 ID
     # 扬州在游戏中被抽象进南京（史可法督师扬州=守卫南明核心区），
     # 但玩家常按历史城池名下令，需映射到实际领土。

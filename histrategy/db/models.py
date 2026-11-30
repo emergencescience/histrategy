@@ -28,6 +28,7 @@ def _engine_version() -> str:
     except Exception:
         return ""
 
+
 if TYPE_CHECKING:
     from histrategy.engine.game_room import GameRoom
 
@@ -91,14 +92,12 @@ def _serialize_world_state(ws) -> dict | None:
                 "owner_id will be lost on round-trip (H35k/H35l suspected)"
             )
         else:
-            _empty = sum(
-                1 for _td in _terrs.values()
-                if isinstance(_td, dict) and not _td.get("owner_id")
-            )
+            _empty = sum(1 for _td in _terrs.values() if isinstance(_td, dict) and not _td.get("owner_id"))
             if _empty:
                 _log.warning(
                     "[owner_id-diag] _serialize: %d/%d territories have empty owner_id",
-                    _empty, len(_terrs),
+                    _empty,
+                    len(_terrs),
                 )
     except Exception:
         pass
@@ -206,10 +205,6 @@ def save_room(room: GameRoom, world_state_dict: dict | None = None):
             )
 
 
-
-
-
-
 def deserialize_world_state(ws_data: dict) -> WorldState:
     """Rebuild a full engine WorldState from a DB-persisted dict.
 
@@ -233,7 +228,6 @@ def deserialize_world_state(ws_data: dict) -> WorldState:
     from histrategy_engine.world import (
         WorldState as WS,
     )
-
 
     # Map season string → season_index (to_dict uses "spring", from_dict expects int)
     _SEASON_MAP = {"spring": 0, "summer": 1, "autumn": 2, "winter": 3}
@@ -313,9 +307,7 @@ def deserialize_world_state(ws_data: dict) -> WorldState:
             td2 = dict(td)
             td2["terrain_type"] = _enum(TerrainType, td.get("terrain_type"))
             sps = td.get("strategic_points") or []
-            td2["strategic_points"] = [
-                StrategicPoint(**sp) if isinstance(sp, dict) else sp for sp in sps
-            ]
+            td2["strategic_points"] = [StrategicPoint(**sp) if isinstance(sp, dict) else sp for sp in sps]
             ws.territories[tid] = Territory(**{k: v for k, v in td2.items() if k in Territory.__dataclass_fields__})
         except Exception:
             pass  # skip corrupt territory
@@ -346,19 +338,56 @@ def deserialize_world_state(ws_data: dict) -> WorldState:
     try:
         _terrs = getattr(ws, "territories", {}) or {}
         if _terrs:
-            _empty = sum(
-                1 for _t in _terrs.values()
-                if not (getattr(_t, "owner_id", "") or "")
-            )
+            _empty = sum(1 for _t in _terrs.values() if not (getattr(_t, "owner_id", "") or ""))
             if _empty:
                 _log.warning(
                     "[owner_id-diag] _deserialize: %d/%d territories have empty owner_id after rebuild",
-                    _empty, len(_terrs),
+                    _empty,
+                    len(_terrs),
                 )
     except Exception:
         pass
 
     return ws
+
+
+def _backfill_current_quarter_snapshots(room) -> None:
+    """Upgrade rooms saved before complete current-quarter snapshots were required."""
+    ws = getattr(room, "world_state", None)
+    if ws is None or room.quarter_number <= 0:
+        return
+    try:
+        from histrategy_engine.world import is_settled
+
+        required = {fid for fid in ws.factions if is_settled(ws, fid)}
+    except ImportError:
+        required = set(ws.factions)
+    required.update(
+        (getattr(territory, "owner_id", "") or "")
+        for territory in ws.territories.values()
+        if (getattr(territory, "owner_id", "") or "") in ws.factions
+    )
+    existing = {row.get("faction_id") for row in get_latest_game_states(room.id, room.quarter_number)}
+    for fid in sorted(required - existing):
+        faction = ws.factions[fid]
+        territories = [
+            {"id": tid, "name": getattr(territory, "name", tid), "population": getattr(territory, "population", 0)}
+            for tid, territory in ws.territories.items()
+            if (getattr(territory, "owner_id", "") or "") == fid
+        ]
+        save_game_state(
+            room.id,
+            room.quarter_number,
+            fid,
+            population=int(getattr(faction, "population", 0) or 0),
+            troops=int(getattr(faction, "strength_actual", 0) or 0),
+            food=getattr(faction, "food", 0),
+            treasury=getattr(faction, "treasury", 0),
+            morale=int(getattr(faction, "morale_actual", 50) or 0),
+            territories=territories,
+            policies=getattr(faction, "policies", {}) or {},
+            is_active=bool(getattr(faction, "is_active", True)),
+        )
 
 
 def load_room(room_id: str) -> GameRoom | None:
@@ -414,6 +443,9 @@ def load_room(room_id: str) -> GameRoom | None:
         # wrong for e.g. rome-triumvirate). Callers can decide how to handle.
         room.world_state = deserialize_world_state(ws_data)
 
+    # Existing rooms may predate complete snapshots. Backfill only missing rows
+    # from the DB-restored world; never overwrite an existing authoritative row.
+    _backfill_current_quarter_snapshots(room)
     return room
 
 

@@ -405,6 +405,7 @@ class DomesticEngine:
         tax_rates: dict[str, float] | None = None,
         tech_levels: dict[str, dict[str, int]] | None = None,
         territory_troops: dict[str, int] | None = None,
+        faction_tax_factors: dict[str, float] | None = None,
     ) -> list[TerritoryResult]:
         """
         Full seasonal processing for all territories.
@@ -451,6 +452,8 @@ class DomesticEngine:
                 morale=50,  # default, caller can override
             )
             tax_rev = self.calculate_tax_revenue(territory, tax_rate, gov_pol)
+            if faction_tax_factors and owner_id in faction_tax_factors:
+                tax_rev = int(tax_rev * max(0.5, min(1.5, faction_tax_factors[owner_id])))
             morale_change = self.calculate_tax_morale_impact(tax_rate)
 
             # ── Positive morale sources (previously missing) ──

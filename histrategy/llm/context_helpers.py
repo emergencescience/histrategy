@@ -5,7 +5,6 @@ Shared formatting and grounding helpers for LLM narrative contexts.
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -27,19 +26,13 @@ def collect_dead_characters(world_state: WorldState) -> list[str]:
     # Hard-coded characters known to be dead at scenario start
     _known_dead = {
         "dongzhuo": "\u8463\u5353",  # Dong Zhuo
-        "liubiao": "\u5218\u8868",    # Liu Biao
+        "liubiao": "\u5218\u8868",  # Liu Biao
     }
 
     for char_id, char_name in _known_dead.items():
         if (
-            char_id not in world_state.characters
-            or not world_state.characters[char_id].alive
+            char_id not in world_state.characters or not world_state.characters[char_id].alive
         ) and char_name not in dead:
             dead.append(char_name)
 
     return dead
-
-
-# Shared knowledge data directory — V1 legacy engine data
-# (schema differs from scenarios/three-kingdoms/knowledge/ — keep separate)
-KNOWLEDGE_DATA_DIR = Path(__file__).parent.parent / "knowledge" / "data"

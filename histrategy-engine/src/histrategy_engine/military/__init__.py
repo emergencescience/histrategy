@@ -11,6 +11,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from ..settlement_factors import recruitment_food_per_unit
 from ..world import Army, BattleResult, CombatResult, Season, TerrainType, Territory, UnitType
 
 if TYPE_CHECKING:
@@ -58,6 +59,7 @@ class RecruitResult:
     cost: int
     success: bool
     reason: str = ""
+    food_cost: int = 0
 
 
 @dataclass
@@ -95,7 +97,14 @@ class MilitaryEngine:
         amount: int,
         treasury: int,
         population: int,
+        food: int | None = None,
+        recruitment_factor: float = 1.0,
     ) -> RecruitResult:
+        """Validate and cost recruitment, including optional faction-state modifiers.
+
+        The returned amount is authoritative: callers must recruit exactly that many
+        soldiers and deduct exactly the returned gold and food costs.
+        """
         if amount <= 0:
             return RecruitResult(
                 territory_id=territory.id,
@@ -106,6 +115,7 @@ class MilitaryEngine:
                 reason="招募数量必须大于0",
             )
 
+        amount = int(amount * max(0.5, min(1.5, float(recruitment_factor))))
         stats = UNIT_STATS[unit_type]
         cost_per_unit = stats["cost"]
         total_cost = cost_per_unit * amount
@@ -168,6 +178,17 @@ class MilitaryEngine:
                 reason=f"人口不足: 需要{amount}，当前{population}",
             )
 
+        food_cost = amount * recruitment_food_per_unit(unit_type.value)
+        if food is not None and food < food_cost:
+            return RecruitResult(
+                territory_id=territory.id,
+                unit_type=unit_type,
+                amount=amount,
+                cost=total_cost,
+                success=False,
+                reason=f"粮食不足: 需要{food_cost}，当前{food}",
+            )
+
         return RecruitResult(
             territory_id=territory.id,
             unit_type=unit_type,
@@ -175,6 +196,7 @@ class MilitaryEngine:
             cost=total_cost,
             success=True,
             reason="",
+            food_cost=food_cost,
         )
 
     # ── Movement ──

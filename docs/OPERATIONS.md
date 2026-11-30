@@ -176,7 +176,7 @@ See `CONTRIBUTING.md` → "How to Contribute Data".
 Quick reference:
 ```bash
 # Edit knowledge files
-vim histrategy/knowledge/data/events.json
+vim scenarios/three-kingdoms/knowledge/events.json
 
 # Validate schema
 python histrategy/knowledge/scripts/validate_data.py

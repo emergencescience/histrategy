@@ -41,7 +41,7 @@ The game's knowledge base lives in `histrategy/knowledge/data/`. You can contrib
 
 ### Schema Reference
 
-All data files follow the schemas defined in [`histrategy/knowledge/data/schema.json`](histrategy/knowledge/data/schema.json). Read that file before making changes. Key requirements:
+All data files follow the schemas defined in [`scenarios/three-kingdoms/knowledge/schema.json`](scenarios/three-kingdoms/knowledge/schema.json). Read that file before making changes. Key requirements:
 
 | Data File | Required Fields |
 |---|---|

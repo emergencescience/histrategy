@@ -101,7 +101,7 @@ class KnowledgePlugin(HistrategyPlugin):
     The knowledge base is a set of characters, factions, regions, and events
     for a specific historical setting (Three Kingdoms, Rome, WWII, etc.).
 
-    The plugin replaces or extends the default knowledge/data/ JSON files.
+    The plugin replaces or extends the active scenario's knowledge JSON files.
 
     Example (pyproject.toml):
         [project.entry-points."histrategy.plugins"]

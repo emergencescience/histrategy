@@ -94,6 +94,7 @@ def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline)
     # returns, causing ALL NPC recruitment to be silently skipped.
     try:
         from histrategy_engine.world import WorldState as _EngineWS
+
         _has_engine_ws = isinstance(world_state, _EngineWS)
     except ImportError:
         _has_engine_ws = False
@@ -108,14 +109,20 @@ def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline)
 
     # H36r: quick debug — use logger to ensure visibility
     import logging
+
     _log = logging.getLogger("histrategy.recruit")
     npc_fids = [fid for fid in all_commands if fid != player_fid]
     total = sum(len(v) for k, v in all_commands.items() if k != player_fid)
-    _log.warning("H36R_ENTER player=%s npcs=%s cmds=%d has_factions=%s",
-                 player_fid, npc_fids, total, hasattr(world_state, 'factions'))
+    _log.warning(
+        "H36R_ENTER player=%s npcs=%s cmds=%d has_factions=%s",
+        player_fid,
+        npc_fids,
+        total,
+        hasattr(world_state, "factions"),
+    )
     for fid in npc_fids:
         cmds = all_commands.get(fid, [])
-        types = [c.get('type','?') if isinstance(c,dict) else type(c).__name__ for c in cmds[:3]]
+        types = [c.get("type", "?") if isinstance(c, dict) else type(c).__name__ for c in cmds[:3]]
         _log.warning("H36R_CMDS %s: %s", fid, types)
 
     for fid, commands in all_commands.items():
@@ -138,52 +145,48 @@ def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline)
             params = cmd.get("params", {}) if isinstance(cmd.get("params"), dict) else {}
 
             if cmd_type == "recruit":
+                from histrategy_engine.settlement_factors import conscript_with_resources
+
                 amount = int(params.get("amount", 0))
                 if amount <= 0:
                     continue
-                # Clamp to 3% of population
-                max_recruit = int(population * 0.03)
-                # H38c: 常备军上限 — 总兵力不得超过人口的 15%（防 NPC 逐季堆兵通胀）
-                _ceiling_headroom = max(0, int(population * 0.15) - strength)
-                amount = min(amount, max_recruit, _ceiling_headroom)
-                # Clamp to treasury (0.5 gold per soldier)
-                cost = amount * 0.5
-                if cost > treasury:
-                    amount = int(treasury / 0.5)
-                    cost = amount * 0.5
-                if amount < 50:  # too small, skip
-                    continue
-                strength += amount
-                treasury -= cost
-                faction.strength_actual = strength
-                faction.treasury = treasury
-                if events is not None:
-                    events.append(f"{fid}从LLM决策征兵{amount}人（花费{cost:.0f}金）")
-                recruited_count += 1
+                actual = conscript_with_resources(
+                    faction,
+                    amount,
+                    min(int(population * 0.03), int(population * 0.15) - strength),
+                    0.5,
+                )
+                if actual >= 50:
+                    strength += actual
+                    treasury = faction.treasury
+                    population = faction.population
+                    faction.strength_actual = strength
+                    if events is not None:
+                        events.append(f"{fid}从LLM决策征兵{actual}人（花费{actual * 0.5:.0f}金）")
+                    recruited_count += 1
 
             elif cmd_type == "conscript":
+                from histrategy_engine.settlement_factors import conscript_with_resources
+
                 amount = int(params.get("amount", 0))
                 if amount <= 0:
                     continue
-                max_conscript = int(population * 0.02)
-                # H38c: 常备军上限 — 同 recruit，总兵力不得超过人口的 15%
-                _ceiling_headroom = max(0, int(population * 0.15) - strength)
-                amount = min(amount, max_conscript, _ceiling_headroom)
-                cost = amount * 0.3  # cheaper but morale hit
-                if cost > treasury:
-                    amount = int(treasury / 0.3)
-                    cost = amount * 0.3
-                if amount < 50:
-                    continue
-                strength += amount
-                treasury -= cost
-                morale = max(0, morale - 2)
-                faction.strength_actual = strength
-                faction.treasury = treasury
-                faction.morale_actual = morale
-                if events is not None:
-                    events.append(f"{fid}从LLM决策紧急征召{amount}人（花费{cost:.0f}金，士气-2）")
-                recruited_count += 1
+                actual = conscript_with_resources(
+                    faction,
+                    amount,
+                    min(int(population * 0.02), int(population * 0.15) - strength),
+                    0.3,
+                )
+                if actual >= 50:
+                    strength += actual
+                    treasury = faction.treasury
+                    population = faction.population
+                    morale = max(0, morale - 2)
+                    faction.strength_actual = strength
+                    faction.morale_actual = morale
+                    if events is not None:
+                        events.append(f"{fid}从LLM决策紧急征召{actual}人（花费{actual * 0.3:.0f}金，士气-2）")
+                    recruited_count += 1
 
             elif cmd_type == "disband":
                 amount = int(params.get("amount", 0))
@@ -205,7 +208,7 @@ def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline)
                 faction.treasury = treasury
                 faction.population = population
                 if events is not None:
-                    events.append(f"{fid}从LLM决策裁军{amount}人（回金{amount*0.2:.0f}，人口+{amount}）")
+                    events.append(f"{fid}从LLM决策裁军{amount}人（回金{amount * 0.2:.0f}，人口+{amount}）")
                 recruited_count += 1
 
     return recruited_count
@@ -214,6 +217,7 @@ def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline)
 def _log_faction_troops(ws, label: str, room_id: str = "") -> None:
     """H37d: Log all faction troops at a resolve() step to trace the troop crash."""
     import logging
+
     log = logging.getLogger("histrategy.trooptrace")
     if not hasattr(ws, "factions"):
         log.warning("[TROOPTRACE][room=%s] %s: (no factions)", room_id, label)
@@ -298,8 +302,12 @@ class QuarterlyResolver:
         _season_at_start = getattr(world_state, "season", "winter")
         _year_at_start = getattr(world_state, "year", 1644)
 
-        # H38a: Capture BEFORE snapshots so narrative can reference actual deltas
+        # Capture authoritative ownership before every settlement path. The receipt
+        # compares this map with post-StateApplier ownership, not model claims.
+        from .settlement_receipt import RECEIPT_KEY, build_settlement_receipt, ownership_snapshot
+
         previous_territories = dict(world_state.territories)
+        _before_owners = ownership_snapshot(world_state)
         _before_snapshots = _snapshot_factions(world_state)
 
         # ── Step 1: 解析所有势力决策 ──
@@ -349,7 +357,9 @@ class QuarterlyResolver:
                             )
                             logger.info(
                                 "[room=%s] Intent cache HIT: sid=%s cmds=%d",
-                                room.id, sid, len(parsed),
+                                room.id,
+                                sid,
+                                len(parsed),
                             )
                 except Exception:
                     pass
@@ -374,6 +384,7 @@ class QuarterlyResolver:
         # ── Step 1.5: 从 DB 加载已有政策到 faction.policies ──
         try:
             from histrategy.db.models import get_active_policies
+
             for fid in world_state.factions:
                 db_policies = get_active_policies(room.id, fid)
                 if db_policies:
@@ -417,6 +428,8 @@ class QuarterlyResolver:
         player_fid = getattr(world_state, "player_faction_id", None)
         _npc_recruited = 0
         try:
+            from histrategy_engine.settlement_factors import conscript_with_resources
+
             for fid, commands in all_commands.items():
                 if fid == player_fid:
                     continue
@@ -425,43 +438,60 @@ class QuarterlyResolver:
                     continue
                 treasury = getattr(faction, "treasury", 0) or 0
                 strength = getattr(faction, "strength_actual", 0) or 0
-                population = getattr(faction, "population", 0) or 0
+                population = _settled_population(faction, world_state)
+                available_population = _available_recruitment_population(world_state, fid)
                 morale = getattr(faction, "morale_actual", 50) or 50
                 faction_had_recruit = False
-                for cmd in (commands or []):
+                for cmd in commands or []:
                     if not isinstance(cmd, dict):
                         continue
                     ct = cmd.get("type", "")
                     params = cmd.get("params", {}) or {}
                     amt = int(params.get("amount", 0))
                     if ct == "recruit" and amt > 0:
-                        amt = min(amt, int(population * 0.03))
-                        cost = amt * 0.5
-                        if cost > treasury:
-                            amt = int(treasury / 0.5)
-                            cost = amt * 0.5
-                        if amt >= 50:
-                            strength += amt
-                            treasury -= cost
+                        actual = conscript_with_resources(
+                            faction,
+                            amt,
+                            min(
+                                int(population * 0.03),
+                                int(population * 0.15) - strength,
+                                available_population,
+                            ),
+                            0.5,
+                        )
+                        if actual >= 50:
+                            _consume_owned_population(world_state, fid, actual, str(params.get("territory", "")))
+                            strength += actual
+                            treasury = faction.treasury
+                            population = _settled_population(faction, world_state)
+                            available_population = _available_recruitment_population(world_state, fid)
+                            faction.population = population
                             faction.strength_actual = strength
-                            faction.treasury = treasury
                             faction_had_recruit = True
-                            logger.info("H36R_INLINE %s recruit %d (cost %.0f)", fid, amt, cost)
+                            logger.info("H36R_INLINE %s recruit %d (cost %.0f)", fid, actual, actual * 0.5)
                     elif ct == "conscript" and amt > 0:
-                        amt = min(amt, int(population * 0.02))
-                        cost = amt * 0.3
-                        if cost > treasury:
-                            amt = int(treasury / 0.3)
-                            cost = amt * 0.3
-                        if amt >= 50:
-                            strength += amt
-                            treasury -= cost
+                        actual = conscript_with_resources(
+                            faction,
+                            amt,
+                            min(
+                                int(population * 0.02),
+                                int(population * 0.15) - strength,
+                                available_population,
+                            ),
+                            0.3,
+                        )
+                        if actual >= 50:
+                            _consume_owned_population(world_state, fid, actual, str(params.get("territory", "")))
+                            strength += actual
+                            treasury = faction.treasury
+                            population = _settled_population(faction, world_state)
+                            available_population = _available_recruitment_population(world_state, fid)
                             morale = max(0, morale - 2)
+                            faction.population = population
                             faction.strength_actual = strength
-                            faction.treasury = treasury
                             faction.morale_actual = morale
                             faction_had_recruit = True
-                            logger.info("H36R_INLINE %s conscript %d (cost %.0f)", fid, amt, cost)
+                            logger.info("H36R_INLINE %s conscript %d (cost %.0f)", fid, actual, actual * 0.3)
                     elif ct == "disband" and amt > 0:
                         # H37c: guardrail — cap disband at 15% of current strength per quarter
                         # (same rationale as _apply_npc_structured_recruitment).
@@ -469,9 +499,11 @@ class QuarterlyResolver:
                         if amt >= 50:
                             strength -= amt
                             treasury += amt * 0.2
-                            population += amt
                             faction.strength_actual = strength
                             faction.treasury = treasury
+                            _return_population_to_territories(world_state, fid, amt)
+                            population = _settled_population(faction, world_state)
+                            available_population = _available_recruitment_population(world_state, fid)
                             faction.population = population
                             faction_had_recruit = True
                             # H39b: disband must ALSO reduce the deployed armies.
@@ -481,6 +513,7 @@ class QuarterlyResolver:
                             # (observed: 9,000 commanded → only ~1.4k net loss).
                             try:
                                 from .state_applier import _reduce_army
+
                                 _deployed = sum(
                                     a.total_troops
                                     for a in world_state.armies.values()
@@ -499,7 +532,9 @@ class QuarterlyResolver:
                             except Exception as _re:
                                 logger.warning(
                                     "[room=%s] disband army sync failed for %s: %s",
-                                    getattr(room, "id", "?"), fid, _re,
+                                    getattr(room, "id", "?"),
+                                    fid,
+                                    _re,
                                 )
                             logger.info("H36R_INLINE %s disband %d (+army sync H39b)", fid, amt)
                 if faction_had_recruit:
@@ -518,6 +553,7 @@ class QuarterlyResolver:
         # desertion, and eventual collapse. Also handles food=0 starvation.
         try:
             from histrategy.engine.quarterly_engine import QuarterlyEngine as QE2
+
             _qe2 = QE2(scenario=getattr(room, "scenario", None))
             _qe2.execute_treasury_penalties(world_state, baseline, apply_to_player=True)
         except Exception as e:
@@ -557,15 +593,15 @@ class QuarterlyResolver:
         # the same troops twice (→ the observed +28,977 inflation). Use
         # max(deployed, reserve) so NPC recruit (which adds to strength_actual but
         # not armies) is preserved without double-counting.
-        if hasattr(world_state, 'armies') and world_state.armies:
+        if hasattr(world_state, "armies") and world_state.armies:
             from .state_applier import _MIN_ACTIVE_TROOPS
+
             for fid in world_state.factions:
                 faction = world_state.factions[fid]
                 deployed = sum(
-                    a.total_troops for a in world_state.armies.values()
-                    if getattr(a, 'faction_id', '') == fid
+                    a.total_troops for a in world_state.armies.values() if getattr(a, "faction_id", "") == fid
                 )
-                reserve = getattr(faction, 'strength_actual', 0) or 0
+                reserve = getattr(faction, "strength_actual", 0) or 0
                 new_total = max(deployed, reserve, _MIN_ACTIVE_TROOPS)
                 if new_total and new_total != reserve:
                     faction.strength_actual = new_total
@@ -611,14 +647,13 @@ class QuarterlyResolver:
         if macro_delta:
             results.macro_delta = macro_delta
 
+        applied_summary: dict = {}
         if macro_delta and self.state_applier:
             try:
-                # apply_macro_delta reads the MacroPolicyEngine schema
-                # (battle_results / morale_events / npc_faction_actions) and
-                # mutates scalar strength_actual + faction.territories with
-                # deterministic force-ratio grounding (P1/P2/P3/P4).
-                applied = self.state_applier.apply_macro_delta(macro_delta, world_state, baseline)
-                logger.info("[room=%s] StateApplier settled: %s", room.id, applied)
+                # This is the only writer of macro battle, morale, and NPC action
+                # outcomes. No legacy path may apply these effects a second time.
+                applied_summary = self.state_applier.apply_macro_delta(macro_delta, world_state, baseline)
+                logger.info("[room=%s] StateApplier settled: %s", room.id, applied_summary)
             except Exception as e:
                 logger.error("[room=%s] StateApplier failed: %s", room.id, e)
 
@@ -644,15 +679,15 @@ class QuarterlyResolver:
         # H37d-fix: same double-count fix as the Pre-sync above — use
         # max(deployed, reserve), NOT reserve + deployed (which summed the same
         # troops twice and inflated strength_actual).
-        if hasattr(world_state, 'armies') and world_state.armies:
+        if hasattr(world_state, "armies") and world_state.armies:
             from .state_applier import _MIN_ACTIVE_TROOPS
+
             for fid in world_state.factions:
                 faction = world_state.factions[fid]
                 deployed = sum(
-                    a.total_troops for a in world_state.armies.values()
-                    if getattr(a, 'faction_id', '') == fid
+                    a.total_troops for a in world_state.armies.values() if getattr(a, "faction_id", "") == fid
                 )
-                reserve = getattr(faction, 'strength_actual', 0) or 0
+                reserve = getattr(faction, "strength_actual", 0) or 0
                 new_total = max(deployed, reserve, _MIN_ACTIVE_TROOPS)
                 if new_total and new_total != reserve:
                     faction.strength_actual = new_total
@@ -675,6 +710,7 @@ class QuarterlyResolver:
         if guardrail_pre_state is not None:
             try:
                 from histrategy.server.room_manager import _clamp_extreme_changes
+
                 _clamp_extreme_changes(world_state, guardrail_pre_state)
                 logger.info(
                     "[room=%s] Guardrail clamp applied pre-narrative (H39b)",
@@ -687,6 +723,21 @@ class QuarterlyResolver:
                     e,
                 )
 
+        # Freeze the authoritative post-settlement receipt before any narrative or
+        # later quarter can mutate the live world. Reuse macro_delta JSON storage.
+        settlement_receipt = build_settlement_receipt(
+            world_state,
+            room.quarter_number + 1,
+            _before_owners,
+            macro_delta,
+            baseline,
+            applied_summary,
+        )
+        macro_delta = dict(macro_delta or {})
+        macro_delta[RECEIPT_KEY] = settlement_receipt
+        results.macro_delta = macro_delta
+        results.settlement_receipt = settlement_receipt
+
         # ── Step 6: Per-faction 叙事生成 ──
         # Streaming mode: skip the ~22s narrative LLM call here and stash the
         # context so narrative-live-stream can generate + stream it afterward.
@@ -695,6 +746,7 @@ class QuarterlyResolver:
                 "all_decisions": all_decisions,
                 "baseline": baseline,
                 "macro_delta": macro_delta,
+                "settlement_receipt": settlement_receipt,
                 "history_events": getattr(self, "_last_history_events", None),
                 # H39c: the turn's PROCESSED season/year (pre-advance), so the
                 # SSE narrative-live-stream regenerates with the correct era.
@@ -743,7 +795,9 @@ class QuarterlyResolver:
             results.game_over = _build_conclusion(room, world_state)
             logger.info(
                 "[room=%s] max_quarters=%d reached (quarter_number=%d) — game over",
-                room.id, _max_q, room.quarter_number,
+                room.id,
+                _max_q,
+                room.quarter_number,
             )
 
         # ── Step 8: 回合摘要 ──
@@ -842,31 +896,32 @@ class QuarterlyResolver:
         epoch_memory = []
         try:
             from histrategy.db.models import get_active_policies
+
             for fid in all_decisions:
                 policies = get_active_policies(room.id, fid)
                 for p in policies:
                     pname = p.get("policy_name", "")
                     ptype = p.get("policy_type", "law")
-                    epoch_memory.append({
-                        "note": f"[{fid}] [{ptype}] {pname}: level={p.get('policy_level',1)}, "
-                                f"status={p.get('status','active')}, params={p.get('params',{})}"
-                    })
+                    epoch_memory.append(
+                        {
+                            "note": f"[{fid}] [{ptype}] {pname}: level={p.get('policy_level', 1)}, "
+                            f"status={p.get('status', 'active')}, params={p.get('params', {})}"
+                        }
+                    )
         except Exception:
             pass
 
         return self.macro_policy_engine.simulate(
-                ws,
-                policy_commands=player_commands,
-                player_decision=player_decision,
-                baseline=baseline or _empty_baseline(ws),
-                history_events=[{"event_id": p.event_id, "title": p.title} for p in bs_proposals]
-                if bs_proposals
-                else [],
-                turn_memory=room.turn_summaries[-8:] if room.turn_summaries else [],
-                epoch_memory=epoch_memory,
-                room_id=room.id,
-                quarter_number=room.quarter_number + 1,
-            )
+            ws,
+            policy_commands=player_commands,
+            player_decision=player_decision,
+            baseline=baseline or _empty_baseline(ws),
+            history_events=[{"event_id": p.event_id, "title": p.title} for p in bs_proposals] if bs_proposals else [],
+            turn_memory=room.turn_summaries[-8:] if room.turn_summaries else [],
+            epoch_memory=epoch_memory,
+            room_id=room.id,
+            quarter_number=room.quarter_number + 1,
+        )
 
     def _generate_narratives(
         self,
@@ -901,6 +956,7 @@ class QuarterlyResolver:
             state_deltas=state_deltas,
             year=processed_year,
             season=processed_season,
+            settlement_receipt=(macro_delta or {}).get("settlement_receipt"),
         )
 
         if not global_narrative or not global_narrative.strip():
@@ -931,6 +987,7 @@ class QuarterlyResult:
         "all_commands",
         "baseline",
         "macro_delta",
+        "settlement_receipt",
         "processed_year",
         "processed_season",
     )
@@ -946,7 +1003,8 @@ class QuarterlyResult:
         # deferred narrative generation by narrative-live-stream.
         self.narrative_context: dict | None = None
         self.baseline = None  # TurnResult from deterministic simulation
-        self.macro_delta: dict = {}  # LLM macro simulation delta
+        self.macro_delta: dict = {}  # Sanitized model delta plus authoritative receipt
+        self.settlement_receipt: dict | None = None
         self.processed_year: int | None = None  # H39c: pre-advance year
         self.processed_season: str | None = None  # H39c: pre-advance season
 
@@ -1190,6 +1248,7 @@ def _is_settled(ws, faction_id: str) -> bool:
     """是否对该势力做每回合结算（见 WorldState.settled_faction_ids）。"""
     try:
         from histrategy_engine.world import is_settled
+
         return is_settled(ws, faction_id)
     except ImportError:  # pragma: no cover — 引擎不可用时退化为"全部结算"
         return True
@@ -1199,9 +1258,54 @@ def _settled_population(faction, ws, owned: list[str] | None = None) -> int:
     """人口唯一来源：max(声明的家丁下限, 所控城池人口之和)。"""
     try:
         from histrategy_engine.world import settled_population
+
         return settled_population(faction, ws, owned)
     except ImportError:  # pragma: no cover
         return int(getattr(faction, "population", 0) or 0)
+
+
+def _available_recruitment_population(ws, faction_id: str) -> int:
+    """Return manpower above the per-territory survival floor."""
+    return sum(
+        max(0, int(getattr(territory, "population", 0) or 0) - 100)
+        for territory in ws.territories.values()
+        if (getattr(territory, "owner_id", "") or "") == faction_id
+    )
+
+
+def _consume_owned_population(ws, faction_id: str, amount: int, territory_id: str = "") -> int:
+    """Move recruits out of owned city populations, which are the manpower source."""
+    remaining = max(0, int(amount))
+    owned = [
+        (tid, territory)
+        for tid, territory in ws.territories.items()
+        if (getattr(territory, "owner_id", "") or "") == faction_id
+    ]
+    owned.sort(key=lambda item: (item[0] != territory_id, -int(getattr(item[1], "population", 0) or 0), item[0]))
+    for _tid, territory in owned:
+        if remaining <= 0:
+            break
+        available = max(0, int(getattr(territory, "population", 0) or 0) - 100)
+        consumed = min(available, remaining)
+        territory.population -= consumed
+        remaining -= consumed
+    return max(0, int(amount)) - remaining
+
+
+def _return_population_to_territories(ws, faction_id: str, amount: int, territory_id: str = "") -> None:
+    """Return discharged soldiers to owned city populations."""
+    remaining = max(0, int(amount))
+    owned = [
+        (tid, territory)
+        for tid, territory in ws.territories.items()
+        if (getattr(territory, "owner_id", "") or "") == faction_id
+    ]
+    owned.sort(key=lambda item: (item[0] != territory_id, -int(getattr(item[1], "population", 0) or 0), item[0]))
+    if not owned:
+        return
+    per_territory, remainder = divmod(remaining, len(owned))
+    for index, (_tid, territory) in enumerate(owned):
+        territory.population += per_territory + (1 if index < remainder else 0)
 
 
 def _extract_state_changes(
@@ -1333,6 +1437,7 @@ def _build_turn_summary(
 
 # ── H38a: Before/after state delta helpers ──
 
+
 def _snapshot_factions(ws: WorldState) -> dict[str, dict]:
     """Capture pre-turn snapshot of all active factions."""
     snap: dict[str, dict] = {}
@@ -1390,19 +1495,43 @@ def _compute_state_deltas(
         lost = [tid for tid in prev_terrs if tid not in curr_terrs]
 
         changes = []
-        for key, label in [("troops", "troops"), ("food", "food"), ("treasury", "treasury"), ("morale", "morale"), ("population", "population")]:
+        for key, label in [
+            ("troops", "troops"),
+            ("food", "food"),
+            ("treasury", "treasury"),
+            ("morale", "morale"),
+            ("population", "population"),
+        ]:
             old_v = prev.get(key, 0) or 0
             new_v = curr.get(key, 0) or 0
             delta = new_v - old_v
-            changes.append({
-                "delta_type": label,
-                "old_value": old_v,
-                "new_value": new_v,
-                "delta": delta,
-            })
+            changes.append(
+                {
+                    "delta_type": label,
+                    "old_value": old_v,
+                    "new_value": new_v,
+                    "delta": delta,
+                }
+            )
         if gained:
-            changes.append({"delta_type": "territory_gained", "old_value": 0, "new_value": len(gained), "delta": len(gained), "detail": gained})
+            changes.append(
+                {
+                    "delta_type": "territory_gained",
+                    "old_value": 0,
+                    "new_value": len(gained),
+                    "delta": len(gained),
+                    "detail": gained,
+                }
+            )
         if lost:
-            changes.append({"delta_type": "territory_lost", "old_value": 0, "new_value": len(lost), "delta": -len(lost), "detail": lost})
+            changes.append(
+                {
+                    "delta_type": "territory_lost",
+                    "old_value": 0,
+                    "new_value": len(lost),
+                    "delta": -len(lost),
+                    "detail": lost,
+                }
+            )
         deltas[fid] = changes
     return deltas
