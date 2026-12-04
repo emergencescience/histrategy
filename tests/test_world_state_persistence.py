@@ -11,6 +11,7 @@ Covers:
 import json
 
 import pytest
+from histrategy_engine.world import WorldStateSnapshot
 
 from histrategy.db import init_db
 from histrategy.db.models import deserialize_world_state, get_game_state, load_room, save_room
@@ -35,6 +36,28 @@ def _build_rome_ws():
     """Build a full Rome engine WorldState via ScenarioLoader."""
     loader = ScenarioLoader("rome-triumvirate")
     return loader.build_world_state("senate")
+
+
+def test_snapshot_is_versioned_json_friendly_and_owner_canonical():
+    ws = _build_rome_ws()
+    ws.territories["campania"].owner_id = "senate"
+    ws.factions["senate"].territories = ["stale-territory"]
+
+    encoded = WorldStateSnapshot.from_world_state(ws).to_dict()
+
+    assert encoded["schema_version"] == 1
+    assert "campania" in encoded["factions"]["senate"]["territories"]
+    assert "stale-territory" not in encoded["factions"]["senate"]["territories"]
+    json.dumps(encoded)
+
+    restored = WorldStateSnapshot.from_dict(json.loads(json.dumps(encoded)))
+    assert restored.data["territories"]["campania"]["owner_id"] == "senate"
+
+
+def test_snapshot_accepts_unversioned_legacy_payload():
+    snapshot = WorldStateSnapshot.from_dict({"year": -44, "scenario": "rome-triumvirate"})
+    assert snapshot.schema_version == 1
+    assert snapshot.data["year"] == -44
 
 
 class TestSerializeWorldState:

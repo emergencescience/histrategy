@@ -840,16 +840,11 @@ class TurnController:
                         if territory:
                             old_owner = territory.owner_id
                             territory.owner_id = attacker.faction_id
+                            from ..world import sync_faction_territories
 
-                            # Update faction territories
-                            if old_owner and old_owner in world_state.factions:
-                                old_faction = world_state.factions[old_owner]
-                                if location in old_faction.territories:
-                                    old_faction.territories.remove(location)
+                            sync_faction_territories(world_state)
                             if attacker.faction_id in world_state.factions:
                                 atk_faction = world_state.factions[attacker.faction_id]
-                                if location not in atk_faction.territories:
-                                    atk_faction.territories.append(location)
 
                                 # ── Defection mechanic: decisive victories can trigger
                                 # nearby territories to surrender (historical: Qing bribery
@@ -872,11 +867,8 @@ class TurnController:
                                                 if not has_garrison:
                                                     # Defection! Territory switches sides
                                                     nt.owner_id = attacker.faction_id
+                                                    sync_faction_territories(world_state)
                                                     def_faction = world_state.factions.get(old_owner) if old_owner else None
-                                                    if def_faction and neighbor_id in def_faction.territories:
-                                                        def_faction.territories.remove(neighbor_id)
-                                                    if neighbor_id not in atk_faction.territories:
-                                                        atk_faction.territories.append(neighbor_id)
                                                     if def_faction:
                                                         def_faction.morale_actual = max(0, def_faction.morale_actual - 15)
                                                     atk_faction.morale_actual = min(100, atk_faction.morale_actual + 5)
@@ -920,8 +912,7 @@ class TurnController:
                                                     t = world_state.territories.get(tid)
                                                     if t:
                                                         t.owner_id = attacker.faction_id
-                                                        def_faction.territories.remove(tid)
-                                                        atk_faction.territories.append(tid)
+                                                        sync_faction_territories(world_state)
                                                         atk_faction.morale_actual = min(100, atk_faction.morale_actual + 3)
                                                     break
 

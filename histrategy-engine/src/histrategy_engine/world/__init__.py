@@ -7,8 +7,9 @@ No game logic here — just types and serialization.
 
 from __future__ import annotations
 
-from dataclasses import InitVar, dataclass, field
+from dataclasses import InitVar, asdict, dataclass, field, is_dataclass
 from enum import Enum
+from typing import Any
 
 # ─── Enums ────────────────────────────────────────────────────
 
@@ -474,6 +475,70 @@ class WorldState:
     event_history: list[dict] = field(default_factory=list)
     completed_events: list[str] = field(default_factory=list)
     averted_events: list[str] = field(default_factory=list)
+
+
+WORLD_STATE_SNAPSHOT_SCHEMA_VERSION = 1
+
+
+def _snapshot_json_safe(value: Any) -> Any:
+    """Convert engine dataclasses and enums into JSON-compatible values."""
+    if isinstance(value, Enum):
+        return value.value
+    if is_dataclass(value):
+        return {key: _snapshot_json_safe(item) for key, item in asdict(value).items()}
+    if isinstance(value, dict):
+        return {_snapshot_json_safe(key): _snapshot_json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_snapshot_json_safe(item) for item in value]
+    return value
+
+
+def territory_ids_by_owner(world_state: WorldState) -> dict[str, list[str]]:
+    """Return territory IDs grouped by the authoritative ``owner_id`` field."""
+    result: dict[str, list[str]] = {}
+    for territory_id, territory in world_state.territories.items():
+        owner_id = getattr(territory, "owner_id", "") or ""
+        if owner_id:
+            result.setdefault(owner_id, []).append(territory_id)
+    return result
+
+
+def sync_faction_territories(world_state: WorldState) -> None:
+    """Refresh faction territory caches from ``Territory.owner_id``."""
+    owner_map = territory_ids_by_owner(world_state)
+    for faction_id, faction in world_state.factions.items():
+        faction.territories = list(owner_map.get(faction_id, []))
+
+
+@dataclass(frozen=True)
+class WorldStateSnapshot:
+    """Versioned, JSON-friendly persistence DTO for the canonical WorldState."""
+
+    schema_version: int
+    data: dict[str, Any]
+
+    @classmethod
+    def from_world_state(cls, world_state: WorldState) -> "WorldStateSnapshot":
+        data = _snapshot_json_safe(asdict(world_state))
+        owner_map = territory_ids_by_owner(world_state)
+        for faction_id, faction_data in data.get("factions", {}).items():
+            faction_data["territories"] = list(owner_map.get(faction_id, []))
+        return cls(WORLD_STATE_SNAPSHOT_SCHEMA_VERSION, data)
+
+    @classmethod
+    def from_dict(cls, payload: dict[str, Any]) -> "WorldStateSnapshot":
+        if not isinstance(payload, dict):
+            raise ValueError("world_state snapshot must be an object")
+        version = payload.get("schema_version", 0)
+        if not isinstance(version, int) or version < 0:
+            raise ValueError("world_state snapshot has invalid schema_version")
+        if version > WORLD_STATE_SNAPSHOT_SCHEMA_VERSION:
+            raise ValueError(f"unsupported world_state snapshot schema_version: {version}")
+        data = {key: value for key, value in payload.items() if key != "schema_version"}
+        return cls(WORLD_STATE_SNAPSHOT_SCHEMA_VERSION, data)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"schema_version": self.schema_version, **self.data}
 
 
 def is_settled(world_state, faction_id: str) -> bool:

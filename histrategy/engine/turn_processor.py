@@ -836,10 +836,9 @@ class TurnProcessorMixin:
                     if loc in ws.territories and att in ws.factions:
                         old = ws.territories[loc].owner_id
                         ws.territories[loc].owner_id = att
-                        if old in ws.factions and loc in ws.factions[old].territories:
-                            ws.factions[old].territories.remove(loc)
-                        if loc not in ws.factions[att].territories:
-                            ws.factions[att].territories.append(loc)
+                        from histrategy_engine.world import sync_faction_territories
+
+                        sync_faction_territories(ws)
                         # Absorb ~20% of defender's troops stationed in captured city
                         if old and old in ws.factions:
                             old_faction = ws.factions[old]

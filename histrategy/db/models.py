@@ -63,20 +63,19 @@ def _serialize_world_state(ws) -> dict | None:
     """Serialize a WorldState to a JSON-safe dict for DB persistence.
 
     WorldState 是 dataclass，含 enum 字段（Season, TerrainType, UnitType,
-    HistoricalMode），json.dumps 不能直接处理 —— 本函数把它们递归转成 `.value`。
+    HistoricalMode），json.dumps 不能直接处理 —— WorldStateSnapshot 把它们递归转成 `.value`。
 
-    IMPORTANT（不变式，勿改成调 to_dict）：WorldState.to_dict() 会丢掉
+    IMPORTANT（不变式，勿改成调 to_dict）：旧的 WorldState.to_dict() 会丢掉
     territories / armies / characters（Bug H35l），所以我们**一律**用
-    dataclasses.asdict() 保留全部字段。回归测试
+    WorldStateSnapshot 保留全部字段。回归测试
     `test_serialization_never_calls_to_dict` 用"给 to_dict 装地雷"的方式锁死
     这条不变式 —— 一旦有人改回 to_dict，测试立刻炸。
     """
     if ws is None:
         return None
-    # Always use asdict — local WorldState.to_dict() drops territories (Bug H35l)
-    from dataclasses import asdict
+    from histrategy_engine.world import WorldStateSnapshot
 
-    result = _json_safe_deep_convert(asdict(ws))
+    result = WorldStateSnapshot.from_world_state(ws).to_dict()
     # H18d: 诊断日志 — 序列化时 territories 的 owner_id 状态。
     # 用于查清「owner_id 反序列化后经常为空」是序列化时丢（territories 已被
     # H35k 清空 / H35l 历史遗留）还是反序列化时丢（字段名不匹配）。
@@ -229,13 +228,16 @@ def deserialize_world_state(ws_data: dict) -> WorldState:
         Season,
         StrategicPoint,
         Territory,
+        WorldStateSnapshot,
     )
     from histrategy_engine.world import (
         WorldState as WS,
     )
 
 
-    # Map season string → season_index (to_dict uses "spring", from_dict expects int)
+    ws_data = WorldStateSnapshot.from_dict(ws_data).data
+
+    # Map season string → season_index (snapshot uses "spring", WorldState expects int)
     _SEASON_MAP = {"spring": 0, "summer": 1, "autumn": 2, "winter": 3}
     _SEASON_NAMES = ["spring", "summer", "autumn", "winter"]
     if "season" in ws_data and "season_index" not in ws_data:
@@ -338,6 +340,11 @@ def deserialize_world_state(ws_data: dict) -> WorldState:
             ws.armies[aid] = Army(**{k: v for k, v in ad2.items() if k in Army.__dataclass_fields__})
         except Exception:
             pass
+
+    # Territory ownership is authoritative; faction.territories is only a cache.
+    from histrategy_engine.world import sync_faction_territories
+
+    sync_faction_territories(ws)
 
     # H18d: 诊断日志 — 反序列化后 territories 的 owner_id 状态
     import logging as _logging

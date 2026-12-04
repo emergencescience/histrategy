@@ -738,25 +738,6 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
 # ── Internal ─────────────────────────────────────────
 
 
-def _load_repo_npc_decisions(scenario: str, quarter: int = 0) -> dict | None:
-    """Load pre-baked NPC decisions from repo for a specific quarter.
-
-    Looks for scenarios/{scenario}/npc_decisions_q{quarter}.json.
-    Returns the parsed dict or None if not found.
-    """
-    path = os.path.join(
-        os.path.dirname(__file__), "..", "..", "scenarios", scenario,
-        f"npc_decisions_q{quarter}.json"
-    )
-    if not os.path.isfile(path):
-        return None
-    try:
-        return _json.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception:
-        logger.warning(f"Failed to load repo NPC decisions for {scenario} Q{quarter}")
-        return None
-
-
 def _trigger_npc_decisions(room: GameRoom):
     """在回合开始时立即为所有 AI NPC 生成决策。
 
@@ -805,48 +786,6 @@ def _trigger_npc_decisions(room: GameRoom):
         lang = "zh"
     elif lang and lang.startswith("en"):
         lang = "en"
-
-    # ── Quarter 0-1: check for pre-baked repo decisions ──
-    # Q2+ skipped: state divergence from Q1 simulation makes pre-baking unreliable
-    if room.quarter_number in (0, 1):
-        repo_decisions = _load_repo_npc_decisions(room.scenario, quarter=room.quarter_number)
-        if repo_decisions:
-            # Q0/Q1 format: {"decisions": {faction_id: {lang: {decision_text, commands}}}}
-            if "player_paths" in repo_decisions:
-                # Q1/Q2: lookup by player's last suggestion choice
-                last_sid = getattr(room, "_last_player_suggestion_id", "")
-                path_data = repo_decisions["player_paths"].get(last_sid)
-                if not path_data:
-                    # Try fuzzy match: check if any path_key starts with the suggestion_id
-                    for pk in repo_decisions["player_paths"]:
-                        if last_sid and (pk.startswith(last_sid) or last_sid.startswith(pk)):
-                            path_data = repo_decisions["player_paths"][pk]
-                            break
-                if path_data:
-                    decisions_data = path_data.get("decisions", {})
-                else:
-                    decisions_data = {}
-            else:
-                decisions_data = repo_decisions.get("decisions", {})
-
-            all_cached = True
-            for fid in ai_only:
-                faction_decisions = decisions_data.get(fid, {})
-                lang_data = faction_decisions.get(lang)
-                if lang_data and lang_data.get("decision_text"):
-                    room.slots[fid].submit_decision(
-                        lang_data["decision_text"], lang_data.get("commands", [])
-                    )
-                else:
-                    all_cached = False
-
-            if all_cached:
-                logger.info(
-                    f"Room {room.id}: NPC Q{room.quarter_number} decisions "
-                    f"loaded from repo — {list(ai_only.keys())}"
-                )
-                _persist_npc_decisions(room, ai_only)
-                return
 
     # ── Acquire lock before LLM generation ──
     _NPC_DECISION_LOCK.add(room.id)
@@ -970,11 +909,13 @@ def _save_initial_state_to_db(room: GameRoom):
                 )
                 continue
             territories = []
-            for tid in getattr(faction, "territories", []) or []:
-                # faction.territories is list[str] (territory IDs)
-                # Look up actual territory object from ws.territories
-                tid_str = getattr(tid, "id", None) or str(tid)
-                t_obj = ws.territories.get(tid_str) if hasattr(ws, "territories") else None
+            owned_ids = [
+                tid
+                for tid, territory in getattr(ws, "territories", {}).items()
+                if getattr(territory, "owner_id", "") == fid
+            ]
+            for tid_str in owned_ids:
+                t_obj = ws.territories.get(tid_str)
                 territories.append(
                     {
                         "id": tid_str,
@@ -1416,23 +1357,9 @@ def _safe_float(val, default=0.0):
 
 def _sync_faction_territories(ws):
     """Rebuild faction territory lists from the authoritative owner of each city."""
-    owner_map: dict[str, list[str]] = {}
-    for tid, territory in ws.territories.items():
-        owner = getattr(territory, "owner_id", "") or ""
-        if owner and owner in ws.factions:
-            owner_map.setdefault(owner, []).append(tid)
-        elif owner:
-            logger.warning(
-                "[owner_id-invalid] _sync: territory %s owner_id=%r not a faction",
-                tid, owner,
-            )
-        else:
-            logger.warning(
-                "[owner_id-empty] _sync: territory %s has empty owner_id",
-                tid,
-            )
-    for fid, faction in ws.factions.items():
-        faction.territories = list(owner_map.get(fid, []))
+    from histrategy_engine.world import sync_faction_territories
+
+    sync_faction_territories(ws)
 
 
 def _territories_from_owner(ws, faction_id: str) -> list[dict]:

@@ -208,16 +208,13 @@ def _apply_battle_override(bo: dict, ws) -> None:
 
     # Handle territory capture
     if bo.get("territory_captured") and territory:
-        old_owner = territory.owner_id
         # Find attacker ID from context
         for army in ws.armies.values():
             if army.location == location and army.total_troops > 0:
                 territory.owner_id = army.faction_id
-                # Update faction territories
-                if old_owner and old_owner in ws.factions and location in ws.factions[old_owner].territories:
-                    ws.factions[old_owner].territories.remove(location)
-                if territory.owner_id in ws.factions and location not in ws.factions[territory.owner_id].territories:
-                    ws.factions[territory.owner_id].territories.append(location)
+                from histrategy_engine.world import sync_faction_territories
+
+                sync_faction_territories(ws)
                 break
 
     # Handle captured characters
@@ -461,10 +458,9 @@ def _transfer_territory(loc: str, new_owner: str, old_owner: str, ws, summary: d
             )
         old = old_owner if old_owner in ws.factions else ""
     territory.owner_id = new_owner
-    if old in ws.factions and loc in ws.factions[old].territories:
-        ws.factions[old].territories.remove(loc)
-    if loc not in ws.factions[new_owner].territories:
-        ws.factions[new_owner].territories.append(loc)
+    from histrategy_engine.world import sync_faction_territories
+
+    sync_faction_territories(ws)
     summary["territories_captured"] += 1
 
     # Absorb a fraction of the loser's per-city troops into the victor.

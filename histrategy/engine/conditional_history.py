@@ -185,22 +185,12 @@ class ConditionalHistoryEngine:
 
 def apply_event_effects(world_state: WorldState, effects: dict) -> None:
     """Apply the outcomes/effects of a triggered historical event directly to WorldState."""
-    from histrategy_engine.world import FactionState
+    from histrategy_engine.world import FactionState, sync_faction_territories
 
     def transfer_territory(tid: str, fid: str):
         if tid in world_state.territories:
-            old_owner_id = world_state.territories[tid].owner_id
             world_state.territories[tid].owner_id = fid
-            # Remove from old owner's territories list
-            if old_owner_id and old_owner_id in world_state.factions:
-                old_faction = world_state.factions[old_owner_id]
-                if tid in old_faction.territories:
-                    old_faction.territories.remove(tid)
-            # Add to new owner's territories list
-            if fid and fid in world_state.factions:
-                new_faction = world_state.factions[fid]
-                if tid not in new_faction.territories:
-                    new_faction.territories.append(tid)
+            sync_faction_territories(world_state)
 
     for key, value in effects.items():
         # 1. Advisor joining

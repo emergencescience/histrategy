@@ -9,7 +9,6 @@ from .ai import DecisionEngine
 from .character import CharacterEngine
 from .domestic import ClimateSystem, DomesticEngine, TerritoryResult
 from .history import HistoryEngine
-from .history.rag import HistoricalRAG
 from .map import MapEngine, PathResult
 from .military import MilitaryEngine, MoveResult, RecruitResult, SupplyStatus
 from .turn import TurnController
@@ -30,15 +29,21 @@ from .world import (
     TurnResult,
     UnitType,
     WorldState,
+    WorldStateSnapshot,
     is_settled,
     settled_population,
+    sync_faction_territories,
+    territory_ids_by_owner,
 )
 
 __all__ = [
     # World
     "WorldState",
+    "WorldStateSnapshot",
     "is_settled",
     "settled_population",
+    "sync_faction_territories",
+    "territory_ids_by_owner",
     "Territory",
     "Character",
     "FactionState",
@@ -64,7 +69,6 @@ __all__ = [
     "DecisionEngine",
     "TurnController",
     "HistoryEngine",
-    "HistoricalRAG",
     # Results
     "PathResult",
     "TerritoryResult",
