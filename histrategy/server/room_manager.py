@@ -16,7 +16,6 @@ import json as _json
 import logging
 import os
 import time
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 logger = logging.getLogger("histrategy.room_manager")
@@ -738,6 +737,22 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
 # ── Internal ─────────────────────────────────────────
 
 
+def _load_repo_npc_decisions(scenario: str) -> dict | None:
+    """Load pre-baked Q0 NPC decisions from the repository."""
+    path = os.path.join(
+        os.path.dirname(__file__), "..", "..", "scenarios",
+        scenario, "npc_decisions_q0.json",
+    )
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as decision_file:
+            return _json.load(decision_file)
+    except (OSError, ValueError):
+        logger.warning("Failed to load repo NPC decisions for %s", scenario)
+        return None
+
+
 def _trigger_npc_decisions(room: GameRoom):
     """在回合开始时立即为所有 AI NPC 生成决策。
 
@@ -786,6 +801,31 @@ def _trigger_npc_decisions(room: GameRoom):
         lang = "zh"
     elif lang and lang.startswith("en"):
         lang = "en"
+
+    # Q0 starts from a deterministic scenario state, so use the checked-in
+    # decisions when every active major NPC has a matching language entry.
+    # Later quarters always use the live decision path.
+    if room.quarter_number == 0:
+        repo_decisions = _load_repo_npc_decisions(room.scenario)
+        decisions_data = repo_decisions.get("decisions", {}) if repo_decisions else {}
+        cached_decisions = {}
+        for fid in ai_only:
+            lang_data = decisions_data.get(fid, {}).get(lang)
+            if not lang_data or not lang_data.get("decision_text"):
+                break
+            cached_decisions[fid] = lang_data
+        else:
+            for fid, lang_data in cached_decisions.items():
+                room.slots[fid].submit_decision(
+                    lang_data["decision_text"], lang_data.get("commands", [])
+                )
+            logger.info(
+                "Room %s: NPC Q0 decisions loaded from repo — %s",
+                room.id,
+                list(ai_only),
+            )
+            _persist_npc_decisions(room, ai_only)
+            return
 
     # ── Acquire lock before LLM generation ──
     _NPC_DECISION_LOCK.add(room.id)
