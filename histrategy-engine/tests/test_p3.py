@@ -14,7 +14,6 @@ from histrategy_engine import (
     Character,
     EventProposal,
     FactionState,
-    HistoricalRAG,
     HistoryEngine,
     Season,
     TerrainType,
@@ -265,10 +264,6 @@ def hist_engine(knowledge_dir):
     return HistoryEngine(knowledge_dir)
 
 
-@pytest.fixture
-def rag(knowledge_dir):
-    """RAG retriever with test knowledge."""
-    return HistoricalRAG(knowledge_dir)
 
 
 @pytest.fixture
@@ -802,52 +797,6 @@ class TestLLMContext:
 
 
 # ═══════════════════════════════════════════════════════════════
-# Integration: History Engine + RAG
-# ═══════════════════════════════════════════════════════════════
-
-
-class TestHistoryRAGIntegration:
-    def test_rag_context_feeds_history_engine(self, rag, hist_engine, world_state):
-        """RAG events can inform the history engine's context building."""
-        # Retrieve relevant events
-        events = rag.retrieve(208, deviation=0.0)
-        assert len(events) > 0
-
-        # Check that history engine events from same year match RAG
-        hist_engine.reset()
-        hist_engine.check_events(208, Season.SPRING, world_state, deviation=0.0)
-
-        # RAG should have events in the same year window
-        rag_years = {e["year"] for e in events}
-        assert 207 in rag_years or 208 in rag_years
-
-    def test_full_event_flow(self, rag, hist_engine, world_state):
-        """Simulate a multi-year sequence with both engines."""
-        hist_engine.reset()
-        log = []
-
-        for year in range(207, 224):
-            season = Season.WINTER
-            proposals = hist_engine.check_events(year, season, world_state, deviation=0.0)
-            rag.retrieve(year, deviation=0.0, max_events=3)
-
-            for p in proposals:
-                log.append(f"{year}: {p.title}")
-        assert isinstance(log, list)
-
-    def test_deviation_affects_both_systems(self, rag, hist_engine, world_state):
-        """High deviation narrows RAG window + reduces event probability."""
-        # RAG: high deviation → narrower window
-        events_low = rag.retrieve(210, deviation=0.0)
-        events_high = rag.retrieve(210, deviation=0.8)
-        assert len(events_high) <= len(events_low)  # narrower window = fewer events
-
-        # History Engine: high deviation → lower effective probability
-        hist_engine.reset()
-        hist_engine.check_events(210, Season.WINTER, world_state, deviation=0.9)
-
-
-# ═══════════════════════════════════════════════════════════════
 # Edge Cases
 # ═══════════════════════════════════════════════════════════════
 
@@ -883,12 +832,6 @@ class TestEdgeCases:
             with pytest.raises(json.JSONDecodeError):
                 HistoryEngine(tmpdir)
 
-    def test_rag_empty_knowledge(self):
-        with tempfile.TemporaryDirectory() as tmpdir:
-            rag = HistoricalRAG(tmpdir)
-            assert rag.event_count == 0
-            assert rag.year_coverage == (0, 0)
-            assert rag.retrieve(208, deviation=0.0) == []
 
     def test_event_proposal_fields_exist(self):
         from histrategy_engine.world import EventProposal

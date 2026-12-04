@@ -366,7 +366,7 @@ Tasks:
 1. **`histrategy-engine/` package** — standalone pure-Python engine, has its own tests. Touch only for prompt migration.
 2. **`histrategy-sdk/`** — SDK for third-party clients. No changes this sprint.
 3. **`scenarios/*/knowledge/` and `scenarios/*/scenario.toml`** — data files, not code.
-4. **`histrategy-knowledge/` directory** — community data layer.
+4. **`scenarios/{scenario}/knowledge/` directory** — community data layer.
 5. **`histrategy/engine/guardrail.py`, `world_sim_interface.py`, `narrative_director.py`** — v3 pre-built infrastructure, even if currently unused.
 6. **`cli/record.py`** — video recording pipeline, roadmap Phase 3.
 7. **`histrategy-agent/skills/`** — agent skill definitions, separate concern.

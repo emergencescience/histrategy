@@ -442,7 +442,7 @@ P2: Military + AI (1.5周)
   Issue #9: Turn Controller — 回合编排
 
 P3: History + Knowledge (1.5周)
-  Issue #10: 创建 histrategy-knowledge 仓库 + CI
+  Issue #10: 创建 scenario knowledge data 仓库 + CI
   Issue #11: 预爬取 207-223 历史事件 → JSON
   Issue #12: History Engine — 事件触发/蝴蝶效应
   Issue #13: RAG 检索器 + Context Builder
@@ -478,7 +478,7 @@ hermes kanban create --board histrategy-v2 --title "V2-06: Decision Engine imple
 hermes kanban create --board histrategy-v2 --title "V2-07: Turn Controller implementation"
 
 # P3 任务
-hermes kanban create --board histrategy-v2 --title "V2-08: Create histrategy-knowledge repo"
+hermes kanban create --board histrategy-v2 --title "V2-08: Create scenario knowledge data repo"
 hermes kanban create --board histrategy-v2 --title "V2-09: 207-223 timeline data entry"
 hermes kanban create --board histrategy-v2 --title "V2-10: History Engine + Butterfly effects"
 hermes kanban create --board histrategy-v2 --title "V2-11: RAG retriever + Context builder"

@@ -68,7 +68,7 @@ histrategy-engine/.../world/           (pip包) ← 正确实现，唯一应该�
 >     ...
 > ```
 >
-> **问题 B：`FACTION_CONFIGS` 和 `NPC_FACTION_CONFIGS` 完全相同**（约 40 行），且与 `histrategy-knowledge/` 的 JSON 数据重复。重构后这些应该完全删除，由 ScenarioLoader 读取 JSON。
+> **问题 B：`FACTION_CONFIGS` 和 `NPC_FACTION_CONFIGS` 完全相同**（约 40 行），且与 `scenarios/{scenario}/knowledge/` 的 JSON 数据重复。重构后这些应该完全删除，由 ScenarioLoader 读取 JSON。
 
 ### 1.4 可消除的冗余统计（更新）
 
@@ -124,7 +124,7 @@ histrategy（主仓库）
 │   ├── caesar-44bc/         ← 4 势力版本
 │   └── shanhe-dingge/
 │
-└── histrategy-knowledge/   ← 历史知识库（只读 JSON，逐步迁移到 scenarios/）
+└── scenarios/{scenario}/knowledge/   ← 历史知识库（只读 JSON，逐步迁移到 scenarios/）
 ```
 
 ### 2.2 删除清单（调整后的顺序）

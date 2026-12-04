@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir --upgrade pip setuptools
 COPY pyproject.toml .
 COPY histrategy/ histrategy/
 COPY histrategy-engine/ histrategy-engine/
-COPY histrategy-knowledge/ histrategy-knowledge/
+COPY scenarios/ scenarios/
 COPY scenarios/ scenarios/
 
 # Install dependencies

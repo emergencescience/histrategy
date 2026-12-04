@@ -15,7 +15,7 @@
 | 模块 | 包 | LOC | 复用率 | 实际状态 |
 |------|-----|-----|--------|---------|
 | **确定性仿真引擎** | `histrategy-engine` | 4,705 | **90%** | ✅ 独立 pip 包，`WorldState`/引擎已解耦 |
-| **知识库** | `histrategy-knowledge/` | JSON | **95%** | ✅ 同三国时代，历史人物有重叠 |
+| **知识库** | `scenarios/{scenario}/knowledge/` | JSON | **95%** | ✅ 同三国时代，历史人物有重叠 |
 | **LLM 适配器** | `histrategy/llm/adapter.py` | 684 | **95%** | ✅ 多 provider，场景无关 |
 | **WorldState** | `histrategy_engine.world` | ~400 | **85%** | ✅ 已统一到 engine，`loader.py` 作为场景适配层 |
 | **ScenarioLoader** | `histrategy/engine/loader.py` | 784 | **100%** | ✅ `build_world_state()` 已参数化，新场景只需换 JSON |
@@ -95,7 +95,7 @@ histrategy/                         ← 主仓库（不变）
 │   ├── engine/loader.py            ScenarioLoader（按 scenario_id 加载数据）
 │   └── server/api.py               REST API（scenario 作为参数）
 │
-└── histrategy-knowledge/           ← 共享历史知识库（只读 JSON）
+└── scenarios/{scenario}/knowledge/           ← 共享历史知识库（只读 JSON）
 ```
 
 ---

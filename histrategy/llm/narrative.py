@@ -4,13 +4,11 @@ Narrative Engine — read-only LLM narrative generation for 三國志略 v2.
 Consumes physics engine output (TurnResult) and produces 文白相间
 (classical/vernacular hybrid) historical chronicle text. Never modifies game state.
 
-Integrates with histrategy-engine's HistoricalRAG for time-windowed event context.
 Offline fallback returns deterministic text when no LLM key is available.
 """
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,28 +20,6 @@ if TYPE_CHECKING:
 from .narrative_names import normalize_macro_delta_for_narrative
 from .prompt_loader import NARRATIVE_SYSTEM, NARRATIVE_SYSTEM_EN, PLAN_SUGGESTIONS_SYSTEM
 
-# ─── Knowledge path resolution ──────────────────────────────────
-
-
-def _resolve_knowledge_path() -> str:
-    """Find the scenario knowledge directory (three-kingdoms)."""
-    narrative_dir = os.path.dirname(__file__)
-    candidates = [
-        os.path.join(narrative_dir, "..", "..", "scenarios", "three-kingdoms", "knowledge"),
-        os.path.join(narrative_dir, "..", "..", "..", "scenarios", "three-kingdoms", "knowledge"),
-        os.path.join(narrative_dir, "..", "..", "histrategy-knowledge"),   # legacy symlink
-        os.path.join(narrative_dir, "..", "..", "..", "histrategy-knowledge"),
-    ]
-    for p in candidates:
-        if os.path.isdir(os.path.join(p, "timeline")):
-            return os.path.abspath(p)
-    # Fallback: return the first candidate that exists
-    for p in candidates:
-        if os.path.isdir(p):
-            return os.path.abspath(p)
-    return os.path.abspath(os.path.join(narrative_dir, "..", "..", "scenarios", "three-kingdoms", "knowledge"))
-
-
 # ─── Narrative generation prompt (read-only, no state mutation) ──
 
 # Prompts are now loaded from external files via .prompt_loader
@@ -53,7 +29,7 @@ class NarrativeEngine:
     """Read-only narrative generator for the histrategy v2 physics engine.
 
     Produces historical chronicle text and strategic suggestions from engine output
-    without modifying game state. Uses HistoricalRAG for time-windowed event context.
+    without modifying game state.
 
     Offline fallback generates deterministic text when no LLM key is available.
     """
@@ -63,17 +39,6 @@ class NarrativeEngine:
         self.llm_available = llm_adapter is not None and llm_adapter.is_available
         self._language = language  # "zh" or "en"
         self._scenario = scenario  # e.g. "three-kingdoms", "nanming", "rome-triumvirate"
-
-        # Initialize RAG
-        self._knowledge_path = _resolve_knowledge_path()
-        self._rag = None
-        if os.path.isdir(self._knowledge_path):
-            try:
-                from histrategy_engine.history.rag import HistoricalRAG
-
-                self._rag = HistoricalRAG(self._knowledge_path)
-            except Exception:
-                pass
 
     @property
     def is_available(self) -> bool:
@@ -144,10 +109,6 @@ class NarrativeEngine:
         if is_en:
             return GLOBAL_NARRATIVE_SYSTEM_EN if GLOBAL_NARRATIVE_SYSTEM_EN else GLOBAL_NARRATIVE_SYSTEM
         return GLOBAL_NARRATIVE_SYSTEM
-
-    @property
-    def rag_available(self) -> bool:
-        return self._rag is not None
 
     # ── Turn Narrative ────────────────────────────────────────
 
@@ -813,10 +774,6 @@ class NarrativeEngine:
 
         lines.append("请将以上数据撰写为史书纪事。")
 
-        # Inject RAG context if available
-        rag_ctx = self._get_rag_context(tr.year, deviation=deviation, averted_events=averted_events)
-        if rag_ctx:
-            lines.insert(2, rag_ctx)
 
         return "\n".join(lines)
 
@@ -1065,10 +1022,6 @@ class NarrativeEngine:
                     ]
                     lines.append(f"  邻接: {', '.join(neighbor_names)}")
 
-        # RAG context
-        rag_ctx = self._get_rag_context(world_state.year)
-        if rag_ctx:
-            lines.insert(2, rag_ctx)
 
         lines.append("\n请基于以上物理状态，为该势力生成3-4条具体可执行的战略建议。")
 
@@ -1156,21 +1109,3 @@ class NarrativeEngine:
             suggestions.append("【厉兵秣马】招募兵勇，操练新军，等待时机。")
 
         return suggestions[:4]
-
-    # ── RAG Integration ────────────────────────────────────────
-
-    def _get_rag_context(self, year: int, deviation: float = 0.0, averted_events: list[str] | None = None) -> str:
-        """Retrieve and format RAG context for the given year."""
-        if not self._rag:
-            return ""
-        try:
-            events = self._rag.retrieve(year, deviation=deviation, max_events=5, averted_events=averted_events)
-            if events:
-                return self._rag.build_llm_context(events)
-        except Exception:
-            pass
-        return ""
-
-    def get_rag_instance(self):
-        """Expose the RAG instance for external use."""
-        return self._rag

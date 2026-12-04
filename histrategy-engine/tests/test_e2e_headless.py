@@ -22,7 +22,6 @@ from histrategy_engine import (
     DecisionEngine,
     DomesticEngine,
     FactionState,
-    HistoricalRAG,
     HistoryEngine,
     MapEngine,
     MilitaryEngine,
@@ -69,7 +68,6 @@ def scenario_1_liubei_historical():
     dec_eng = DecisionEngine()
     tc = TurnController(map_eng, char_eng, dom_eng, mil_eng, dec_eng)
     hist_eng = HistoryEngine(KNOWLEDGE_PATH)
-    rag = HistoricalRAG(KNOWLEDGE_PATH)
 
     # Build initial world state
     territories = {
@@ -590,7 +588,6 @@ def scenario_2_liubei_alt_jingzhou():
     dec_eng = DecisionEngine()
     tc = TurnController(map_eng, char_eng, dom_eng, mil_eng, dec_eng)
     hist_eng = HistoryEngine(KNOWLEDGE_PATH)
-    rag = HistoricalRAG(KNOWLEDGE_PATH)
 
     territories = {
         "xinye": Territory(
@@ -944,7 +941,6 @@ def scenario_3_caocao_unification():
     dec_eng = DecisionEngine()
     tc = TurnController(map_eng, char_eng, dom_eng, mil_eng, dec_eng)
     hist_eng = HistoryEngine(KNOWLEDGE_PATH)
-    HistoricalRAG(KNOWLEDGE_PATH)
 
     territories = {
         "xuchang": Territory(
@@ -1307,7 +1303,6 @@ def scenario_4_sunquan_redcliffs():
     dec_eng = DecisionEngine()
     tc = TurnController(map_eng, char_eng, dom_eng, mil_eng, dec_eng)
     hist_eng = HistoryEngine(KNOWLEDGE_PATH)
-    rag = HistoricalRAG(KNOWLEDGE_PATH)
 
     territories = {
         "jianye": Territory(
@@ -1766,7 +1761,6 @@ def test_liubei_historical_207_223():
     dec_eng = DecisionEngine()
     tc = TurnController(map_eng, char_eng, dom_eng, mil_eng, dec_eng)
     hist_eng = HistoryEngine(KNOWLEDGE_PATH)
-    rag = HistoricalRAG(KNOWLEDGE_PATH)
 
     # Enhanced territory set for full campaign
     territories = {
@@ -2342,7 +2336,6 @@ def test_liubei_averted_red_cliffs():
     dec_eng = DecisionEngine()
     TurnController(map_eng, char_eng, dom_eng, mil_eng, dec_eng)
     hist_eng = HistoryEngine(KNOWLEDGE_PATH)
-    rag = HistoricalRAG(KNOWLEDGE_PATH)
 
     territories = {
         "xinye": Territory(
@@ -2775,7 +2768,6 @@ def test_caocao_conquest():
     dec_eng = DecisionEngine()
     tc = TurnController(map_eng, char_eng, dom_eng, mil_eng, dec_eng)
     hist_eng = HistoryEngine(KNOWLEDGE_PATH)
-    HistoricalRAG(KNOWLEDGE_PATH)
 
     territories = {
         "xuchang": Territory(
@@ -3150,7 +3142,6 @@ def test_sunquan_defense():
     dec_eng = DecisionEngine()
     tc = TurnController(map_eng, char_eng, dom_eng, mil_eng, dec_eng)
     hist_eng = HistoryEngine(KNOWLEDGE_PATH)
-    rag = HistoricalRAG(KNOWLEDGE_PATH)
 
     territories = {
         "jianye": Territory(

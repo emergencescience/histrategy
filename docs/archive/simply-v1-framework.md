@@ -171,7 +171,7 @@ histrategy-engine = SimPly 的一个实例（三国皮肤）
 
 | 组件 | 三国实例 | 崇祯实例（假设） |
 |------|---------|----------------|
-| **Knowledge Base** | `histrategy-knowledge/` JSON | `ming-knowledge/` JSON |
+| **Knowledge Base** | `scenarios/{scenario}/knowledge/` JSON | `ming-knowledge/` JSON |
 | **LLM System Prompt** | 三国世界观 | 明末世界观 |
 | **UI 渲染** | 汉风 Feishu 卡片 | 明风 Feishu 卡片 |
 

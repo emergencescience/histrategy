@@ -47,7 +47,7 @@ v0.3 (2026-06)  "Engine First, LLM as Narrator"
 v2.0 (2026-06)  "Seven-Engine Architecture"
   └── Modular engines: Map, Character, Domestic, Military, Decision, History, Narrative
   └── Rules-as-Data: YAML configuration replaces hardcoded Python logic
-  └── histrategy-engine (pure Python, zero LLM) + histrategy-knowledge (pure data)
+  └── histrategy-engine (pure Python, zero LLM) + scenario knowledge data (pure data)
   └── SimPly v2 pluggable framework: add a governance system = write 2 YAML files
   └── Current status: playable at emergence.science, 459 tests, 9 real users
   └── NPC fog-of-war + LLM advisor integrated (PR #36)
@@ -127,7 +127,7 @@ v2.0 (2026-06)  "Seven-Engine Architecture"
 
 | Priority | Task | Status |
 |----------|------|--------|
-| P0 | histrategy-knowledge YAML migration (社区可编辑) | 🔴 Not started |
+| P0 | scenario knowledge data YAML migration (社区可编辑) | 🔴 Not started |
 | P1 | YAML rules marketplace (SimPly v2) | 🔴 Not started |
 | P1 | Community contribution pipeline (角色数据、历史事件、规则) | 🔴 Not started |
 | P2 | Alternative scenario support (战国七雄、罗马帝国) | 🔴 Not started |
@@ -157,7 +157,7 @@ Level 1: Game Replays & Videos (所有玩家)
   = 存档分享 + 视频上传
 ```
 
-### Knowledge Base Format (histrategy-knowledge)
+### Knowledge Base Format (scenario knowledge data)
 
 All data in YAML with source attribution:
 

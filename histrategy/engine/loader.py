@@ -48,15 +48,11 @@ def resolve_knowledge_path(scenario_id: str = "three-kingdoms") -> str:
     """Find the knowledge directory for a given scenario.
 
     Resolves to scenarios/{scenario_id}/knowledge/ (canonical).
-    The histrategy-knowledge/ symlink at repo root points here for
-    backward compatibility.
     """
     loader_dir = Path(__file__).resolve().parent
     candidates = [
         loader_dir / ".." / ".." / "scenarios" / scenario_id / "knowledge",
         loader_dir / ".." / ".." / ".." / "scenarios" / scenario_id / "knowledge",
-        loader_dir / ".." / ".." / "histrategy-knowledge",   # legacy symlink
-        loader_dir / ".." / ".." / ".." / "histrategy-knowledge",
     ]
     for p in candidates:
         norm = os.path.abspath(str(p))
@@ -186,12 +182,7 @@ def load_characters(knowledge_path: str | None = None, scenario_id: str = "three
         # Try characters subdirectory (old format)
         char_path = os.path.join(knowledge_path, "characters", "207_roster.json")
         if not os.path.isfile(char_path):
-            # Also try legacy path from old histrategy-knowledge/
-            legacy = os.path.join(knowledge_path, "..", "..", "histrategy-knowledge", "characters", "207_roster.json")
-            if os.path.isfile(legacy):
-                char_path = os.path.abspath(legacy)
-            else:
-                return _default_characters()
+            return _default_characters()
 
     with open(char_path) as f:
         data = json.load(f)

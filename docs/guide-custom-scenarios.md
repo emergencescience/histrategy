@@ -22,7 +22,7 @@ Histrategy (三國志略) 采用了 **SimPly v2 架构**（Physics Engine + LLM 
 
 ## Step 1: 初始化世界数据 (World Data)
 
-世界数据位于 `histrategy-knowledge/data/` 目录中。你需要创建新时代的对应数据文件。
+世界数据位于 `scenarios/{scenario}/knowledge/` 目录中。你需要创建新时代的对应数据文件。
 
 ### 1.1 地图与地域 (`territories.yaml`)
 定义战国时代的诸侯国领土：
@@ -80,7 +80,7 @@ characters:
 
 ## Step 2: 定制物理与社会规律 (Rules as Data)
 
-不仅是初始数据，游戏内的**经济公式、科技树、兵种克制**也是可配置的。在 `histrategy-knowledge/rules/` 目录下进行修改。
+不仅是初始数据，游戏内的**经济公式、科技树、兵种克制**也是可配置的。在 `scenarios/{scenario}/rules/` 目录下进行修改。
 
 ### 2.1 兵种克制 (`military_rules.yaml`)
 
@@ -140,7 +140,7 @@ legitimacy:
 ## Step 4: 定义历史引力事件 (History Engine)
 
 Historical Gravity（历史引力）是引擎的灵魂，它决定了游戏不会沦为毫无约束的架空奇幻。
-修改 `histrategy-knowledge/data/events.yaml`：
+修改 `scenarios/{scenario}/knowledge/events.yaml`：
 
 ```yaml
 # events.yaml
@@ -172,7 +172,7 @@ events:
 
 ```bash
 # 启动游戏，指定自定义的战国知识库路径
-histrategy --knowledge-dir ./histrategy-knowledge-warringstates/
+histrategy --knowledge-dir ./scenarios/warring-states/
 ```
 
 ### 5.2 提交到开源社区

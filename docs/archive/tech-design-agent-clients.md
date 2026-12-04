@@ -61,7 +61,7 @@
                            │ reads
                            ▼
 ┌──────────────────────────────────────────────────────────────┐
-│              histrategy-knowledge (JSON data)                │
+│              scenario knowledge data (JSON data)                │
 │  timeline/ │ characters/ │ geography/ │ scenarios/ │ schema/ │
 └──────────────────────────────────────────────────────────────┘
 ```

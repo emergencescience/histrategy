@@ -39,7 +39,7 @@ This document outlines the technical design and steps required to optimize the g
 #### Modified Files:
 *   [scenarios/rome-triumvirate/knowledge/factions.json](file:///Users/julian/gitbubble/histrategy/scenarios/rome-triumvirate/knowledge/factions.json)
 *   [scenarios/rome-triumvirate/knowledge/initial_state.json](file:///Users/julian/gitbubble/histrategy/scenarios/rome-triumvirate/knowledge/initial_state.json)
-*   [scenarios/rome-triumvirate/npc_decisions_q0.json](file:///Users/julian/gitbubble/histrategy/scenarios/rome-triumvirate/npc_decisions_q0.json)
+*   NPC decisions are generated at runtime from the current world state.
 
 #### Changes to Apply:
 1.  **Faction Consolidation**:
@@ -59,7 +59,7 @@ This document outlines the technical design and steps required to optimize the g
     *   Remove references to `lepidus`, `decimus_brutus`, and `cassius_brutus` from relations dictionaries.
     *   Keep/adjust relations between the 4 remaining major players (`octavian`, `antony`, `cleopatra`, `senate`) and `sextus_pompey` (retaining Pompey as a minor naval threat).
 4.  **NPC Decisions**:
-    *   In `npc_decisions_q0.json`, delete the command/decision sections for `lepidus`, `decimus_brutus`, and `cassius_brutus`. Ensure `antony` and `senate` have appropriate Turn 0 decisions to manage their newly acquired armies.
+    *   Validate runtime NPC decision generation for `antony` and `senate` against their initial armies.
 
 ---
 

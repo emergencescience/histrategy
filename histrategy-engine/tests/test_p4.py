@@ -18,7 +18,6 @@ from histrategy_engine import (
     DecisionEngine,
     DomesticEngine,
     FactionState,
-    HistoricalRAG,
     MapEngine,
     MilitaryEngine,
     Season,
@@ -726,44 +725,3 @@ class TestKnowledgeLoader:
         assert "wu" in ws.factions
         assert len(ws.territories) > 0
         assert len(ws.characters) > 0
-
-
-# ═══════════════════════════════════════════════════════════════
-# HistoricalRAG Tests
-# ═══════════════════════════════════════════════════════════════
-
-
-class TestHistoricalRAG:
-    """Test the RAG retriever for historical event context."""
-
-    def setup_method(self):
-        self.rag = HistoricalRAG(KNOWLEDGE_PATH)
-
-    def test_rag_loads_events(self):
-        assert self.rag.event_count > 0
-
-    def test_retrieve_207(self):
-        events = self.rag.retrieve(207, deviation=0.0)
-        assert len(events) > 0
-        # Should include 三顾茅庐
-        titles = [e["title"] for e in events]
-        assert any("三顾" in t or "茅庐" in t for t in titles)
-
-    def test_retrieve_with_deviation(self):
-        """High deviation should narrow the window."""
-        low_dev = self.rag.retrieve(207, deviation=0.0)
-        high_dev = self.rag.retrieve(207, deviation=0.8)
-        # High deviation should return same or fewer events
-        assert len(high_dev) <= len(low_dev)
-
-    def test_build_llm_context(self):
-        events = self.rag.retrieve(207, deviation=0.0, max_events=3)
-        context = self.rag.build_llm_context(events)
-        assert isinstance(context, str)
-        assert len(context) > 50
-        # Should contain historical reference markers
-        assert "历史参考" in context
-
-    def test_year_coverage(self):
-        min_year, max_year = self.rag.year_coverage
-        assert min_year <= 207 <= max_year

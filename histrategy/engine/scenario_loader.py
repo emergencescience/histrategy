@@ -307,16 +307,6 @@ class ScenarioLoader:
                 territory_path = fallback
 
         if not territory_path.is_file():
-            # Last resort: try old knowledge_path
-            try:
-                kp = resolve_knowledge_path()
-                old_path = Path(kp) / "territories.json"
-                if old_path.is_file():
-                    territory_path = old_path
-            except Exception:
-                pass
-
-        if not territory_path.is_file():
             raise FileNotFoundError(f"Cannot find territories.json for scenario '{self.scenario_id}'")
 
         with open(territory_path, encoding="utf-8") as f:

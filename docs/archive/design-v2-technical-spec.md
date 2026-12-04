@@ -767,7 +767,7 @@ Narrative Engine  → 依赖以上所有（读取结果讲故事，但不修改�
 ```
 emergencescience/
 ├── histrategy-engine/        ← Repo #1: 物理引擎 (纯Python, 零LLM)
-├── histrategy-knowledge/     ← Repo #2: 历史知识库 (纯数据, 社区贡献)
+├── scenarios/{scenario}/knowledge/     ← Repo #2: 历史知识库 (纯数据, 社区贡献)
 └── histrategy/               ← Repo #3: 主游戏 (依赖上面两个)
 ```
 
@@ -834,10 +834,10 @@ histrategy-engine/
 
 **发布**: `pip install histrategy-engine` (内部 PyPI 或公开 PyPI)
 
-### 4.3 Repo #2: `histrategy-knowledge`
+### 4.3 Repo #2: `scenario knowledge data`
 
 ```
-histrategy-knowledge/
+scenarios/{scenario}/knowledge/
 ├── README.md
 ├── CONTRIBUTING.md              # 社区贡献指南
 ├── LICENSE                      # CC-BY-SA 4.0 (开放数据许可证)
@@ -881,7 +881,7 @@ histrategy-knowledge/
 
 ```
 histrategy/
-├── pyproject.toml                # 依赖 histrategy-engine + histrategy-knowledge
+├── pyproject.toml                # 依赖 histrategy-engine + scenario knowledge data
 ├── src/histrategy/
 │   ├── parser/
 │   │   ├── intent.py             # Intent Parser
@@ -920,7 +920,7 @@ Phase 1: 基线构建 (一次性)
   1. 从 Wikipedia 时间线页面爬取 184-280 年所有条目
   2. 从《后汉书》、《三国志》、《资治通鉴》白话语译版提取事件
   3. 人工审查 + LLM 辅助结构化
-  4. 存储为 JSON → histrategy-knowledge repo
+  4. 存储为 JSON → scenario knowledge data repo
   
 Phase 2: 增量补充 (持续)
   1. 社区通过 PR 提交新事件或修订
@@ -928,7 +928,7 @@ Phase 2: 增量补充 (持续)
   3. 维护者审查合并
   
 Phase 3: 运行时使用
-  1. histrategy-engine 从 histrategy-knowledge 包加载 JSON
+  1. histrategy-engine 从 scenario knowledge data 包加载 JSON
   2. RAG 检索器按年份索引快速查询
   3. 无需网络请求
 ```
@@ -955,7 +955,7 @@ Phase 3: 运行时使用
 ### 5.3 知识库数据流
 
 ```
-histrategy-knowledge (Git仓库)
+scenario knowledge data (Git仓库)
     │
     ├─ CI 校验 (validate.py)
     │   └─ 所有 JSON 必须通过 Schema 验证
@@ -965,7 +965,7 @@ histrategy-knowledge (Git仓库)
     │
     └─ 被 histrategy-engine 引用
         │
-        ├─ pip install histrategy-knowledge (未来)
+        ├─ pip install scenario knowledge data (未来)
         └─ 或 git submodule (开发阶段)
             │
             ▼
@@ -1065,7 +1065,7 @@ LLM System Prompt
 ### 7.1 贡献方式
 
 ```
-histrategy-knowledge 仓库:
+scenario knowledge data 仓库:
 
 1. Fork → 编辑 JSON → PR → CI 校验 → 人工 Review → Merge
 2. 也可以直接提 Issue（不懂 JSON 的玩家可以写中文描述，由 maintainer 录入）
@@ -1168,7 +1168,7 @@ Week 3-4:
 
 ```
 Week 4-5:
-  □ 创建 histrategy-knowledge 仓库
+  □ 创建 scenario knowledge data 仓库
   □ 预爬取 Wikipedia 时间线 → JSON
   □ 补充三国志史料 → JSON
   □ History Engine: 事件触发/蝴蝶效应

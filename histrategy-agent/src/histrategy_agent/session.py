@@ -196,7 +196,7 @@ class GameSessionManager:
         """Build the initial WorldState for a new game session.
 
         Uses the engine's knowledge loader (build_world_state) when available,
-        which reads from histrategy-knowledge/ JSON data. Falls back to the
+        which reads from scenarios/{scenario}/knowledge/ JSON data. Falls back to the
         hardcoded defaults only when the engine package is not installed.
         """
         # Try the engine's canonical loader first
@@ -213,7 +213,7 @@ class GameSessionManager:
     def _build_initial_world_fallback(self, faction_id: str, scenario: str) -> WorldState:
         """Hardcoded fallback world state (used when histrategy-engine is not installed).
 
-        This data is a subset of what histrategy-knowledge/ provides.
+        This data is a subset of what scenarios/{scenario}/knowledge/ provides.
         When the main histrategy package is available, prefer build_world_state().
         """
         territories = {

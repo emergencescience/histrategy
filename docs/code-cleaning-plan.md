@@ -37,7 +37,7 @@ Run regression tests before every merge.
 | `histrategy-engine/` | Standalone pure-Python engine package |
 | `histrategy-sdk/` | SDK for third-party clients |
 | `histrategy-agent/skills/` | Agent skill definitions |
-| `histrategy-knowledge/` | Community data layer |
+| `scenarios/{scenario}/knowledge/` | Community data layer |
 | `scenarios/*/knowledge/` | Scenario knowledge data |
 | `scenarios/*/scenario.toml` | Scenario configuration data |
 | `docs/` | All design history — preserve entirely |

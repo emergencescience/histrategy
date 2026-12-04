@@ -263,7 +263,7 @@ BEFORE:                              AFTER:
 histrategy/knowledge/data/           scenarios/three-kingdoms/knowledge/
   factions.json                        factions.json
   characters.json                      characters.json
-histrategy-knowledge/                scenarios/three-kingdoms/knowledge/
+scenarios/{scenario}/knowledge/                scenarios/three-kingdoms/knowledge/
   characters/207_roster.json            roster.json (unified)
   geography/territories.json            territories.json (not hardcoded)
   scenarios/207_liubei.json             initial_state.json
