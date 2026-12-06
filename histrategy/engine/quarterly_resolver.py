@@ -89,7 +89,6 @@ def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline)
     """
     # H36r: Accept both WorldState classes (histrategy_engine.world and
     # histrategy.state.world_state). The isinstance check was rejecting
-    # the histrategy.state.world_state.WorldState that create_initial_world()
     # returns, causing ALL NPC recruitment to be silently skipped.
     try:
         from histrategy_engine.world import WorldState as _EngineWS

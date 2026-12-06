@@ -7,7 +7,9 @@ def load_prompt(filename: str, default: str | None = None) -> str | None:
     If the file doesn't exist and a default is provided, returns the default.
     Otherwise, raises FileNotFoundError.
     """
-    path = Path(__file__).parent / "prompts" / filename
+    repo_root = Path(__file__).resolve().parents[2]
+    scenario_path = repo_root / "scenarios" / "three-kingdoms" / "prompts" / filename
+    path = scenario_path if scenario_path.exists() else Path(__file__).parent / "prompts" / filename
     if not path.exists() and default is not None:
         return default
     with open(path, encoding="utf-8") as f:

@@ -31,7 +31,7 @@ from histrategy.llm.advisor_strategies import (  # noqa: E402
     parse_advisor_strategies,
 )
 
-PROMPTS = REPO / "histrategy" / "llm" / "prompts"
+PROMPTS = REPO / "scenarios" / "three-kingdoms" / "prompts"
 TS_SRC = Path("/opt/data/repos/surprisal-portal/src/lib/histrategy-play-view.ts")
 
 CN = """当前形势：我据新野一城，兵不满万，曹军已得荆襄之势。宜先固本，再图进取。

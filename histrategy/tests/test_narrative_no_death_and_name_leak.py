@@ -35,7 +35,7 @@ from histrategy.llm.narrative_names import (
 
 REPO = Path(__file__).resolve().parents[2]
 SCENARIOS = REPO / "scenarios"
-PROMPTS = REPO / "histrategy" / "llm" / "prompts"
+PROMPTS = REPO / "scenarios" / "three-kingdoms" / "prompts"
 
 _CJK = re.compile(r"[\u4e00-\u9fff]")
 # 叙事正文里绝不允许出现的死讯措辞

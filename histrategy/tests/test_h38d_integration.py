@@ -25,8 +25,6 @@ from histrategy_engine import (  # noqa: E402
 )
 from histrategy_engine.world import Command  # noqa: E402
 
-from histrategy.state.world_state import create_initial_world  # noqa: E402
-
 
 @pytest.fixture(scope="module")
 def tc():
@@ -38,6 +36,10 @@ def tc():
         decision_engine=DecisionEngine(),
     )
 
+
+def _world(faction_id, scenario):
+    from histrategy.engine.scenario_loader import ScenarioLoader
+    return ScenarioLoader(scenario).build_world_state(faction_id)
 
 def _tax(params, fid="nanming"):
     return Command(type="tax", params=params, faction_id=fid)
@@ -58,13 +60,13 @@ def _tax(params, fid="nanming"):
     ],
 )
 def test_tax_validator_accepts_all_keys(tc, params, expected):
-    ws = create_initial_world("zheng", "nanming")
+    ws = _world("zheng", "nanming")
     assert tc._is_valid_command(_tax(params), ws) == expected
 
 
 # ── 2. 执行器应用三种键名 + clamp 到 [0.05, 0.6] ──
 def test_tax_executor_applies_keys(tc):
-    ws = create_initial_world("zheng", "nanming")
+    ws = _world("zheng", "nanming")
     nanming = ws.factions["nanming"]
     rc = {}
 
@@ -118,9 +120,8 @@ def test_macro_sim_prompts_contain_rules():
 def test_player_validator_accepts_three_keys_and_new_range():
     """玩家命令校验器必须与执行器同键名同区间，否则会被静默丢弃。"""
     from histrategy.parser.validator import CommandValidator
-    from histrategy.state.world_state import create_initial_world
 
-    ws = create_initial_world("cao", "three-kingdoms")
+    ws = _world("cao", "three-kingdoms")
     v = CommandValidator(ws.map if hasattr(ws, "map") else None)
 
     def ok(params):

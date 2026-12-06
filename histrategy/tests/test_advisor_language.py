@@ -25,7 +25,7 @@ sys.path.insert(0, str(REPO))
 
 from histrategy.server.api import _resolve_advisor_lang  # noqa: E402
 
-PROMPTS = REPO / "histrategy" / "llm" / "prompts"
+PROMPTS = REPO / "scenarios" / "three-kingdoms" / "prompts"
 API = REPO / "histrategy" / "server" / "api.py"
 HAN = re.compile(r"[\u4e00-\u9fff]")
 

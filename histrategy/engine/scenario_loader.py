@@ -13,7 +13,7 @@ standardised scenarios/ directory structure:
             events.json        — scripted/historical events
             initial_state.json — full initial WorldState snapshot
         prompts/
-            system.md          — system prompt template
+            *.md              — scenario-specific system prompts
             ...
         rules/
             *.yaml             — rule configuration files

@@ -27,8 +27,6 @@ from pathlib import Path
 # Phase 1: Re-export WorldState/FactionState from unified engine
 from histrategy_engine.world import FactionState, WorldState  # noqa: F401
 
-from .npc_state import NPCState, load_npc_states, save_npc_states
-
 
 class HistoricalMode(Enum):
     HISTORICAL = "historical"
@@ -208,7 +206,6 @@ class WorldState:  # noqa: F811 — shadowed by re-export at L28
     factions: dict[str, FactionState] = field(default_factory=dict)
     characters: dict[str, CharacterState] = field(default_factory=dict)
     territories: dict[str, TerritoryState] = field(default_factory=dict)
-    npc_states: dict[str, NPCState] = field(default_factory=dict)
 
     # Events & history
     event_log: list = field(default_factory=list)
@@ -276,7 +273,6 @@ class WorldState:  # noqa: F811 — shadowed by re-export at L28
             "factions": {fid: asdict(fs) for fid, fs in self.factions.items() if fs.is_active},
             "player_faction_id": self.player_faction_id,
             "completed_events": self.completed_events,
-            "npc_states": {cid: ns.to_dict() for cid, ns in self.npc_states.items()},
         }
 
     def from_dict(self, data: dict) -> WorldState:
@@ -303,60 +299,11 @@ class WorldState:  # noqa: F811 — shadowed by re-export at L28
         if "completed_events" in data:
             self.completed_events = data["completed_events"]
 
-        if "npc_states" in data:
-            self.npc_states = {cid: NPCState.from_dict(nsd) for cid, nsd in data["npc_states"].items()}
 
         return self
 
 
 # ─── Historical knowledge for LLM context ──────────────────
-
-HISTORICAL_TIMELINE_207 = [
-    # ── 207: 三顾茅庐 ──
-    "207年 冬季：刘备三顾茅庐，诸葛亮出山，献《隆中对》",
-    # ── 208: 赤壁之战 ──
-    "208年 春季：曹操南征，刘表病逝，刘琮降曹",
-    "208年 夏季：刘备携民渡江，赵云长坂坡救阿斗",
-    "208年 秋季：诸葛亮使吴，孙刘联军抗曹",
-    "208年 冬季：赤壁之战大捷，曹操败走华容道",
-    # ── 209-210: 取荆州 ──
-    "209年 春季：刘备取荆南四郡（零陵、武陵、长沙、桂阳）",
-    "209年 夏季：孙刘联姻，刘备娶孙尚香",
-    "210年 冬季：周瑜病逝，刘备借荆州",
-    # ── 211-214: 入蜀 ──
-    "211年 冬季：刘备入蜀，留诸葛亮关羽守荆州",
-    "212年 夏季：刘备与刘璋决裂，庞统中箭身亡",
-    "214年 夏季：刘备攻克成都，领益州牧",
-    # ── 215-219: 汉中之战 ──
-    "215年 夏季：孙刘湘水划界，平分荆州",
-    "217年 冬季：刘备发动汉中战役",
-    "219年 春季：黄忠斩夏侯渊，刘备取汉中",
-    "219年 夏季：刘备自立为汉中王",
-    "219年 秋季：关羽北伐，水淹七军擒于禁斩庞德",
-    # ── 219-220: 荆州陷落 ──
-    "219年 冬季：吕蒙白衣渡江，关羽失荆州败走麦城被杀",
-    "220年 春季：曹操病逝于洛阳",
-    "220年 冬季：曹丕篡汉，东汉灭亡",
-    # ── 221-223: 夷陵之战与托孤 ──
-    "221年 夏季：刘备称帝，国号汉（蜀汉）",
-    "221年 秋季：刘备发动夷陵之战伐吴",
-    "222年 夏季：陆逊火烧连营七百里，刘备大败",
-    "223年 春季：刘备白帝城托孤诸葛亮，驾崩",
-]
-
-
-def get_historical_context(year: int) -> str:
-    """Get the historical timeline for a given year and around it."""
-    relevant = []
-    for entry in HISTORICAL_TIMELINE_207:
-        year_str = entry.split("年")[0]
-        try:
-            entry_year = int(year_str)
-            if abs(entry_year - year) <= 3:
-                relevant.append(entry)
-        except ValueError:
-            continue
-    return "\n".join(relevant) if relevant else "暂无已知历史记录"
 
 
 # ─── Save/Load ─────────────────────────────────────────────
@@ -375,8 +322,6 @@ def save_world(state: WorldState):
     data["saved_at"] = datetime.now().isoformat()
     with open(_world_state_file(), "w") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
-    if state.npc_states:
-        save_npc_states(state.npc_states)
 
 
 def load_world() -> WorldState | None:
@@ -389,9 +334,6 @@ def load_world() -> WorldState | None:
             data = json.load(f)
         state = WorldState()
         state.from_dict(data)
-        npc_data = load_npc_states()
-        if npc_data:
-            state.npc_states.update(npc_data)
         return state
     except (json.JSONDecodeError, OSError):
         return None
@@ -446,49 +388,3 @@ def get_recent_history(n: int = 5) -> list[dict]:
 def has_existing_game() -> bool:
     """Check if there's a saved game to resume."""
     return _world_state_file().exists()
-
-
-def create_initial_world(player_faction_id: str, scenario: str = "three-kingdoms") -> WorldState:
-    """Create a fresh world state for a new game (v1).
-
-    Faction data is loaded from the scenario JSON (e.g. 207_liubei.json)
-    rather than hardcoded Python dicts.
-
-    This function is only designed for the Three Kingdoms scenario. Other
-    scenarios are handled by ScenarioLoader in room_manager.py.
-    """
-    from histrategy.engine.loader import load_scenario, load_territories
-    from histrategy.engine.log_exporter import clear_session_log
-
-    clear_session_log()
-
-    state = WorldState()
-    state.scenario = scenario
-    state.player_faction_id = player_faction_id
-
-    scenario_data = load_scenario(scenario)
-    factions_data = scenario_data.get("factions", {}) if scenario_data else {}
-
-    for fid, fd in factions_data.items():
-        state.factions[fid] = FactionState(
-            id=fid,
-            name=fd["name"],
-            ruler_id=fd.get("ruler", ""),
-            capital=fd.get("capital", ""),
-            strength=fd.get("strength", 5000),
-            economy=fd.get("economy", 50),
-            morale=fd.get("morale_actual", 50),
-            loyalty=fd.get("loyalty", 50),
-            treasury=fd.get("treasury", 5000),
-            food=fd.get("food", 3000),
-            territories=list(fd.get("territories", [])),
-        )
-
-    # Load territories so build_faction_status_for_api can compute population
-    import contextlib
-
-    with contextlib.suppress(Exception):
-        state.territories = load_territories(scenario)
-
-    save_world(state)
-    return state

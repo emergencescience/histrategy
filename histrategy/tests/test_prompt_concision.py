@@ -12,7 +12,7 @@ import pathlib
 import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-P = REPO / "histrategy" / "llm" / "prompts"
+P = REPO / "scenarios" / "three-kingdoms" / "prompts"
 S = REPO / "scenarios"
 
 
