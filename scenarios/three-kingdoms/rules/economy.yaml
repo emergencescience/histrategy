@@ -2,6 +2,12 @@
 # Economy Rules — Three Kingdoms v2 Deterministic Engine
 #
 # All values in abstracted units (折算数值).
+# Canonical source for DomesticEngine formulas and faction recruitment.
+# Runtime formula keys: food_production, food_consumption, population_growth,
+# tax.revenue_formula/constants/moral_thresholds, development.cost_formula/constants.
+# Older food/population parameter groups are retained for scenario compatibility;
+# they are not aliases for the formula constants above. QuarterlyEngine still
+# has a separate EconomyParams model pending the next migration phase.
 # ============================================================
 
 food:
@@ -43,6 +49,29 @@ tax:
   corruption_base: 0.05    # 5% base corruption
   corruption_per_dev_below_50: 0.01  # +1% per development point below 50
 
+  revenue_formula: "population * tax_rate * tax_base_multiplier * gov_mod"
+  era_modifiers:
+    ming-qing:
+      # Silver economy: trade-based tax boost for coastal territories
+      coastal_tax_multiplier: 1.4
+      # Gunpowder maintenance cost
+      gunpowder_tax_overhead: 0.02  # additional 2% tax overhead per turn
+  moral_thresholds:
+    - threshold: 0.2
+      penalty: 0
+    - threshold: 0.3
+      penalty: -1
+    - threshold: 0.4
+      penalty: -2
+    - threshold: 999.0
+      penalty: -3
+  constants:
+    tax_base_multiplier: 0.05
+
+# ── Maritime Trade Income ──
+# Coastal territories with development > 30 generate trade income.
+# Critical for Zheng faction identity.
+
 population:
   # Population growth per quarter
   growth_rate: 0.005        # 0.5% base growth
@@ -63,6 +92,10 @@ development:
   food_bonus_per_point: 10  # +10 food per dev point per quarter
   tax_bonus_per_point: 5     # +5 gold per dev point per quarter
 
+  cost_formula: "150 * delta * sqrt(population/1000)"
+  constants:
+    minimum_cost: 300
+
 morale:
   base: 50
   max: 100
@@ -80,3 +113,81 @@ treasury:
   # Base gold income per territory per quarter (from commerce, not tax)
   commerce_per_territory: 200
   commerce_dev_mult: 0.01    # +1% per development point
+
+food_production:
+  formula: "population * yield_per_capita * (fertility/5) * (1 + development/100) * season_mod * climate_mod * gov_mod * tech_mod"
+  era_modifiers:
+    ming-qing:
+      multiplier: 1.15  # New World crops (sweet potato, maize) boost yield
+  constants:
+    yield_per_capita: 0.010   # per-pop per-quarter base yield (matches civilian_per_capita scale)
+    fertility_divisor: 5      # fertility 5 = neutral (1.0x)
+    dev_divisor: 100
+
+food_consumption:
+  civilian_formula: "population * civilian_per_capita"
+  troop_formula: "troops * troop_per_capita * supply_multiplier"
+  # Gunpowder units consume extra supplies (ammunition, powder)
+  gunpowder_supply_multiplier: 1.3
+  constants:
+    civilian_per_capita: 0.01     # 1% of population consumed per quarter (halved)
+    troop_per_capita: 0.05         # 0.05 per troop (10x reduction — was 0.5)
+
+population_growth:
+  surplus_threshold_high: 1.2
+  surplus_threshold_low: 1.0
+  rate_healthy: 0.015
+  rate_slow: 0.005
+  rate_shortage: -0.01
+  rate_famine: -0.03
+  # Refugee/war migration
+  war_refugee_rate: 0.02  # % of population fleeing per turn when territory is contested
+  siege_attrition_rate: 0.03  # % population loss per turn under siege
+  formula: "population * rate * (1 + morale/100) * (1 + development/200)"
+
+maritime_trade:
+  formula: "has_coast * development * trade_base * trade_multiplier * (1 + port_level * 0.15)"
+  era_modifiers:
+    ming-qing:
+      trade_multiplier: 1.5  # 17th century global trade boom
+  constants:
+    trade_base: 50  # gold per development point
+    port_level_default: 1
+
+unrest:
+  formula: "base_unrest_change + tax_unrest_factor * tax_rate + food_unrest_factor * (1.0 - food_ratio)"
+  # Siege-specific unrest
+  siege_unrest_penalty: 5  # +5 unrest per turn under siege
+  constants:
+    base_unrest_change: -1
+    tax_unrest_factor: 15
+    food_unrest_factor: 10
+
+fortification:
+  formula: "base_decay + maintenance"
+  # Gunpowder-era fortification: walls are less effective against cannon
+  era_modifiers:
+    ming-qing:
+      fort_effectiveness: 0.7  # 30% reduction vs cannons
+  constants:
+    base_decay: -1
+    maintenance: 1
+
+modifiers:
+  governor_politics: "1 + politics/200"
+  tech_agriculture: "1 + agriculture_level * 0.1"
+  # Gunpowder tech affects combat power
+  tech_gunpowder: "1 + gunpowder_level * 0.15"
+
+# Faction-level structured recruitment. Population includes enlisted residents.
+recruitment:
+  recruit_rate: 0.03
+  conscript_rate: 0.02
+  standing_army_rate: 0.15
+  recruit_cost: 0.5
+  conscript_cost: 0.3
+  disband_refund: 0.2
+  disband_rate: 0.15
+  minimum_action: 50
+  minimum_garrison: 500
+  conscript_morale_penalty: 2

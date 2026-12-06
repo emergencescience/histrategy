@@ -1,17 +1,19 @@
 from pathlib import Path
 
 
-def load_prompt(filename: str) -> str:
-    """Load a system prompt from the prompts directory.
+def load_prompt(filename: str, scenario: str = "three-kingdoms") -> str:
+    """Load a required scenario-owned prompt without cross-era fallback."""
+    import os
 
-    Load a required prompt from the Three Kingdoms scenario directory.
-
-    System prompts are scenario-owned; there is intentionally no global fallback.
-    """
-    repo_root = Path(__file__).resolve().parents[2]
-    path = repo_root / "scenarios" / "three-kingdoms" / "prompts" / filename
-    with open(path, encoding="utf-8") as f:
-        return f.read().strip()
+    if Path(scenario).name != scenario or scenario in {"", ".", ".."}:
+        raise ValueError("Invalid scenario ID")
+    if Path(filename).name != filename:
+        raise ValueError("Invalid prompt filename")
+    root = Path(os.environ.get("HISTRATEGY_SCENARIOS_DIR", Path(__file__).resolve().parents[2] / "scenarios"))
+    if not root.is_dir():
+        root = Path(__file__).resolve().parents[1] / "scenarios"
+    path = root / scenario / "prompts" / filename
+    return path.read_text(encoding="utf-8").strip()
 
 
 ADVISOR_SYSTEM = load_prompt("advisor.md")

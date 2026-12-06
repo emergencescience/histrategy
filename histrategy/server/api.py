@@ -726,7 +726,7 @@ def create_app(llm_provider: str | None = None) -> Any:
         if not llm or not llm.is_available:
             from histrategy.llm.advisor import StrategicAdvisor
             lang_meta = _resolve_advisor_lang(lang, room)
-            advisor = StrategicAdvisor(llm, language=lang_meta)
+            advisor = StrategicAdvisor(llm, language=lang_meta, scenario=room.scenario)
             result = advisor._offline_structured(local_state, personality)
             result["ok"] = True
             return result
@@ -734,7 +734,7 @@ def create_app(llm_provider: str | None = None) -> Any:
         from histrategy.llm.advisor import StrategicAdvisor
 
         lang_meta = getattr(room, "metadata", {}).get("lang", "zh")
-        advisor = StrategicAdvisor(llm, language=lang_meta)
+        advisor = StrategicAdvisor(llm, language=lang_meta, scenario=room.scenario)
         result = advisor.advise_player_structured(local_state, personality=personality, goal=goal)
         result["ok"] = True
 
@@ -870,7 +870,7 @@ def create_app(llm_provider: str | None = None) -> Any:
         # 就没有任何纠正手段。
         lang_meta = _resolve_advisor_lang(lang, room)
 
-        advisor = StrategicAdvisor(llm, language=lang_meta)
+        advisor = StrategicAdvisor(llm, language=lang_meta, scenario=room.scenario)
 
         # Sync generator (runs in FastAPI's threadpool — does NOT block the event
         # loop like an async def wrapping a blocking LLM stream would). This mirrors
@@ -973,7 +973,7 @@ def create_app(llm_provider: str | None = None) -> Any:
                 try:
                     from histrategy.llm.advisor_strategies import parse_option_commands
 
-                    parsed = parse_option_commands(frame_dict, fid, llm)
+                    parsed = parse_option_commands(frame_dict, fid, llm, scenario=room.scenario)
                     if not parsed:
                         return None
                     return f"data: {_json_adv.dumps(parsed, ensure_ascii=False)}\n\n"
@@ -1412,6 +1412,7 @@ def create_app(llm_provider: str | None = None) -> Any:
             room_id=room_id,
             quarter_number=quarter,
             llm_adapter=llm,
+            scenario=room.scenario if room else "three-kingdoms",
         )
 
         return {

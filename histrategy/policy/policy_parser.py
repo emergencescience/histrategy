@@ -171,7 +171,8 @@ CHARACTER_TO_ID: dict[str, str] = {
 class PolicyParser:
     """Parses player natural language into structured PolicyCommand objects."""
 
-    def __init__(self, llm_adapter: LLMAdapter | None = None):
+    def __init__(self, llm_adapter: LLMAdapter | None = None, scenario: str = "three-kingdoms"):
+        self.scenario = scenario
         self.llm = llm_adapter
         self.llm_available = llm_adapter is not None and llm_adapter.is_available
 
@@ -189,16 +190,19 @@ class PolicyParser:
         if not text:
             return []
 
-        resolved = self._resolve_names(text)
+        resolved = self._resolve_names(text) if self.scenario == "three-kingdoms" else text
 
         commands = []
         if self.llm_available and self.llm:
             try:
-                commands = self._llm_parse(resolved, faction_id)
+                commands = self._llm_parse(resolved, faction_id, ws)
             except Exception:
-                pass
-
-        if not commands:
+                import logging
+                logging.getLogger("histrategy.policy").warning(
+                    "Policy model failed; no commands accepted", exc_info=True
+                )
+        else:
+            # Keyword parsing is an explicit offline facility, never an online override.
             commands = self._keyword_parse(resolved)
 
         # ── Post-parse: redirect commands targeting non-owned territories ──
@@ -289,25 +293,34 @@ class PolicyParser:
 
     # ── LLM parsing ────────────────────────────────────────
 
-    def _llm_parse(self, text: str, faction_id: str = "") -> list[PolicyCommand]:
-        messages = [
-            {"role": "system", "content": POLICY_PARSE_SYSTEM},
-            {"role": "user", "content": f"## 玩家指令\n{text}\n\n请解析为结构化策令。"},
-        ]
+    def _llm_parse(self, text: str, faction_id: str = "", ws=None) -> list[PolicyCommand]:
+        import json
 
-        # Use plain chat (not chat_structured) because the prompt requests
-        # newline-delimited JSON objects (one per line), not a single JSON object.
-        response = self.llm.chat(
-            messages,
-            temperature=0.2,
-            max_tokens=2048,
-            metadata={
-                "category": "policy_parse",
-                "reason": "parse_policy",
-                "faction_id": faction_id,
-            },
+        # Use one JSON object, not NDJSON repaired into executable guesses.
+        system = POLICY_PARSE_SYSTEM.split("## 输出格式")[0]
+        system += (
+            '\n## 输出格式\n只返回 {"commands": [{"type": "...", "params": {}, "notes": "..."}]}。'
+            '\n否定、引用、假设、未来承诺和提问不等于立即执行；没有明确行动时返回 {"commands": []}。'
+            '\n不得补造用户未确认的动作。以下当前场景状态中的 ID 优先于前文示例，禁止跨时代引用。'
         )
-
+        state = {"scenario": self.scenario, "player_faction_id": faction_id}
+        if ws is not None:
+            state["factions"] = {fid: getattr(f, "name", fid) for fid, f in ws.factions.items()}
+            state["territories"] = {tid: {"name": getattr(t, "name", tid), "owner": getattr(t, "owner_id", "")}
+                                    for tid, t in ws.territories.items()}
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": json.dumps({"state": state, "instruction": text}, ensure_ascii=False)},
+        ]
+        kwargs = {"temperature": 0.1, "max_tokens": 2048, "metadata": {
+            "category": "policy_parse", "reason": "parse_policy", "faction_id": faction_id}}
+        structured = getattr(self.llm, "chat_structured", None)
+        if callable(structured):
+            response = structured(messages, response_format={"type": "json_object"}, **kwargs)
+            if not isinstance(response, dict) or not isinstance(response.get("commands"), list):
+                raise ValueError("Policy response must contain a commands array")
+        else:
+            response = self.llm.chat(messages, **kwargs)
         return self._parse_llm_response(response)
 
     def _parse_llm_response(self, result) -> list[PolicyCommand]:
@@ -317,36 +330,30 @@ class PolicyParser:
         """
         import json as _json
 
-        # Plain text response: parse each line as JSON
         if isinstance(result, str):
-            items = []
-            for line in result.strip().split("\n"):
-                line = line.strip()
-                if line.startswith("{") and line.endswith("}"):
-                    try:
-                        items.append(_json.loads(line))
-                    except _json.JSONDecodeError:
-                        continue
-            if not items:
-                # Fallback: try the whole text as JSON
+            try:
+                result = _json.loads(result)
+            except _json.JSONDecodeError:
+                # Legacy adapters may return one JSON object per line.
                 try:
-                    items = _json.loads(result)
-                    if isinstance(items, dict):
-                        items = [items]
+                    result = [_json.loads(line) for line in result.splitlines() if line.strip()]
                 except _json.JSONDecodeError:
                     return []
-        elif isinstance(result, list):
-            items = result
-        elif isinstance(result, dict):
+        if isinstance(result, dict):
             items = result.get("commands", [result])
         else:
+            items = result
+        if not isinstance(items, list):
             return []
 
         commands = []
         for item in items:
             if not isinstance(item, dict):
                 continue
-            cmd_type = item.get("type", "").strip()
+            cmd_type = item.get("type", "")
+            if not isinstance(cmd_type, str) or not isinstance(item.get("params", {}), dict):
+                continue
+            cmd_type = cmd_type.strip()
             if cmd_type not in {
                 "tax_rate",
                 "law",

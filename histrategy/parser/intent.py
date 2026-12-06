@@ -322,43 +322,17 @@ class IntentParser:
         # Pre-process: resolve territory and faction names
         resolved_text = self._resolve_names(text, faction_id)
 
-        commands = []
-        llm_used = False
-
+        # Online semantic parsing is authoritative, including an empty decision.
+        # A model failure must not turn a negated or hypothetical order into an
+        # executable keyword guess. Keyword parsing is an offline-only facility.
         if self.llm_available and self.llm:
             try:
                 commands = self._llm_parse(resolved_text, faction_id, ws)
-                llm_used = True
             except Exception:
+                _log.warning("Intent model failed; no commands accepted", exc_info=True)
                 commands = []
-
-        # Keyword fallback: only used to fill gaps when the LLM is unavailable
-        # or returned nothing. When the LLM DID produce commands, it is the
-        # authoritative parser — running keyword fallback in that case produces
-        # duplicate/spurious commands (e.g. "征兵两万" → LLM `recruit amount=20000`
-        # PLUS keyword `recruit amount=20000`, or "征兵扩军" → LLM `recruit amount=0`
-        # PLUS keyword `recruit amount=500`). The old (type, params) dedup could
-        # not catch these because LLM and keyword params differ slightly.
-        kw_commands = self._keyword_parse(resolved_text, faction_id)
-        if kw_commands:
-            if llm_used and commands:
-                # LLM authoritative → keep only keyword commands whose TYPE the
-                # LLM did not already produce (fill genuine gaps).
-                llm_types = {c.type for c in commands}
-                added = 0
-                for kw_cmd in kw_commands:
-                    if kw_cmd.type not in llm_types:
-                        commands.append(kw_cmd)
-                        added += 1
-                if added:
-                    import logging
-                    logging.getLogger("histrategy.parser").info(
-                        "Keyword fallback added %d gap commands LLM missed for faction=%s",
-                        added, faction_id,
-                    )
-            else:
-                # LLM unavailable/empty → keyword fallback is the only parser.
-                commands.extend(kw_commands)
+        else:
+            commands = self._keyword_parse(resolved_text, faction_id)
 
         # ── Normalise territory params BEFORE validation (P2) ──
         # A param like source_territory="chaisang, danyang" is unresolvable and
@@ -478,14 +452,19 @@ class IntentParser:
     def _llm_parse(self, text: str, faction_id: str, ws=None) -> list:
         """Use LLM to parse text into commands.
 
-        Retries once if LLM returns empty commands, with a stronger prompt
-        that explicitly asks for re-parsing into structured commands.
+        Empty commands are a valid semantic decision, not a reason to invent
+        an action. Transport/format errors remain distinguishable in the logs.
         """
 
         user_msg = f"## 玩家势力\nfaction_id: {faction_id}\n\n## 玩家指令\n{text}\n\n请解析以上文本为结构化命令。"
 
         # Build scenario-aware system prompt with territory/faction IDs
         system_prompt = _load_intent_prompt(self.scenario)
+        system_prompt += (
+            "\n\n只提取用户明确要求现在执行的行动。否定、撤销、引用、假设、提问和未来条件"
+            "不是立即执行的命令。不要为了填满结果而补行动。信息不足或没有可执行行动时，"
+            '返回 {"commands": []}。军师建议只有经玩家确认后才作为命令。'
+        )
 
         # Inject live game state context: territories, alliances
         state_ctx = self._build_state_context(ws, faction_id)
@@ -547,29 +526,9 @@ class IntentParser:
                     return {}
 
         result = _do_llm_call()
-        _raw = result.get("commands", []) if isinstance(result, dict) else result
-
-        commands_data = result.get("commands", [])
-        if not isinstance(commands_data, list):
-            commands_data = []
-
-        # ── Retry: if LLM returned empty commands, retry with explicit error message ──
-        _retried = False
-        if not commands_data:
-            _retried = True
-            retry_msg = (
-                "You returned empty commands. Please re-parse the following text "
-                "into one or more structured Command objects. Each command should "
-                "have 'type' and 'params'. Return a JSON with a 'commands' array.\n\n"
-                f"## 玩家势力\nfaction_id: {faction_id}\n\n## 玩家指令\n{text}"
-            )
-            try:
-                result = _do_llm_call(prompt_override=retry_msg)
-                retry_commands = result.get("commands", [])
-                if isinstance(retry_commands, list) and retry_commands:
-                    commands_data = retry_commands
-            except Exception:
-                pass
+        if not isinstance(result, dict) or not isinstance(result.get("commands"), list):
+            raise ValueError("Intent response must contain a commands array")
+        commands_data = result["commands"]
 
         commands: list[Command] = []
         for cmd_data in commands_data:
@@ -577,13 +536,7 @@ class IntentParser:
             if cmd:
                 commands.append(cmd)
 
-        # H37d: log LLM intent-parse result to diagnose empty/partial parses.
-        import logging as _logging
-        _logging.getLogger("histrategy.parser").warning(
-            "[LLMPARSE][%s] text=%r → raw=%r retried=%s → %d cmds: %s",
-            faction_id, text[:60], str(_raw)[:200], _retried, len(commands),
-            [getattr(c, "type", "?") for c in commands],
-        )
+        _log.info("Intent model accepted %d commands for faction=%s", len(commands), faction_id)
 
         return commands
 

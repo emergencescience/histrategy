@@ -51,7 +51,10 @@ class EngineServices:
         # Initialize all 7 engines
         self.map_engine = MapEngine()
         self.char_engine = CharacterEngine()
-        self.domestic_engine = DomesticEngine()
+        from histrategy_engine.rules.interpreter import RuleInterpreter
+
+        self.rules = RuleInterpreter(scenario=self.scenario)
+        self.domestic_engine = DomesticEngine(rules=self.rules)
         self.military_engine = MilitaryEngine()
         self.decision_engine = DecisionEngine()
 
@@ -140,7 +143,7 @@ class EngineServices:
             from ..policy.policy_validator import PolicyValidator
 
             # PolicyParser uses the default LLM
-            self._macro_parser = PolicyParser(llm)
+            self._macro_parser = PolicyParser(getattr(self, "_intent_llm", llm), scenario=self.scenario)
             self._macro_validator = PolicyValidator()
             self._quarterly_engine = QuarterlyEngine(scenario=self.scenario)
             self._black_swan = BlackSwanInjector()

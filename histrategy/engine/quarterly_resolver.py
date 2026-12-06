@@ -72,141 +72,29 @@ def _build_conclusion(room, ws) -> dict:
     }
 
 
-def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline) -> int:
-    """H36k: Apply NPC recruit/conscript/disband from structured LLM decisions.
+def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline, rules=None) -> int:
+    """Select NPC actors and delegate recruitment to the domain engine.
 
-    Replaces the old deterministic execute_npc_recruitment() which ignored
-    LLM intent. Each NPC's structured commands drive recruitment:
-    - recruit: adds troops, deducts gold (0.5 per soldier)
-    - conscript: adds troops, deducts gold (0.3 per soldier, cheaper but morale hit)
-    - disband: removes troops, adds gold back (0.2 per soldier)
-
-    All amounts are CLAMPED to actual faction limits (treasury, population).
-
-    Returns:
-        Number of factions that had at least one recruitment action applied.
-        0 means NO recruitment happened — caller should fall back to deterministic.
+    Return the number of factions with accepted actions. No automatic fallback.
     """
-    # H36r: Accept both WorldState classes (histrategy_engine.world and
-    # histrategy.state.world_state). The isinstance check was rejecting
-    # returns, causing ALL NPC recruitment to be silently skipped.
-    try:
-        from histrategy_engine.world import WorldState as _EngineWS
-        _has_engine_ws = isinstance(world_state, _EngineWS)
-    except ImportError:
-        _has_engine_ws = False
+    from histrategy_engine.military.recruitment import RecruitmentRules, apply_recruitment_commands
 
-    # Check for factions dict (duck-type)
-    if not hasattr(world_state, "factions"):
-        return 0
-
-    player_fid = getattr(world_state, "player_faction_id", None)
-    events = getattr(baseline, "notable_events", []) if baseline else []
-    recruited_count = 0
-
-    # H36r: quick debug — use logger to ensure visibility
-    import logging
-    _log = logging.getLogger("histrategy.recruit")
-    npc_fids = [fid for fid in all_commands if fid != player_fid]
-    total = sum(len(v) for k, v in all_commands.items() if k != player_fid)
-    _log.warning("H36R_ENTER player=%s npcs=%s cmds=%d has_factions=%s",
-                 player_fid, npc_fids, total, hasattr(world_state, 'factions'))
-    for fid in npc_fids:
-        cmds = all_commands.get(fid, [])
-        types = [c.get('type','?') if isinstance(c,dict) else type(c).__name__ for c in cmds[:3]]
-        _log.warning("H36R_CMDS %s: %s", fid, types)
-
+    rules = rules or RecruitmentRules()
+    events = getattr(baseline, "notable_events", None)
+    affected = 0
     for fid, commands in all_commands.items():
-        if fid == player_fid:
-            continue
         faction = world_state.factions.get(fid)
-        if not faction or not getattr(faction, "is_active", True):
+        if fid == getattr(world_state, "player_faction_id", None) or not faction or not faction.is_active:
             continue
-
-        treasury = getattr(faction, "treasury", 0) or 0
-        strength = getattr(faction, "strength_actual", 0) or 0
-        population = getattr(faction, "population", 0) or 0
-        morale = getattr(faction, "morale_actual", 50) or 50
-
-        for cmd in commands:
-            if not isinstance(cmd, dict):
-                continue
-            cmd_type = cmd.get("type", "")
-            _log.debug("H36R_CMD %s type=%s", fid, cmd_type)
-            params = cmd.get("params", {}) if isinstance(cmd.get("params"), dict) else {}
-
-            if cmd_type == "recruit":
-                amount = int(params.get("amount", 0))
-                if amount <= 0:
-                    continue
-                # Clamp to 3% of population
-                max_recruit = int(population * 0.03)
-                # H38c: 常备军上限 — 总兵力不得超过人口的 15%（防 NPC 逐季堆兵通胀）
-                _ceiling_headroom = max(0, int(population * 0.15) - strength)
-                amount = min(amount, max_recruit, _ceiling_headroom)
-                # Clamp to treasury (0.5 gold per soldier)
-                cost = amount * 0.5
-                if cost > treasury:
-                    amount = int(treasury / 0.5)
-                    cost = amount * 0.5
-                if amount < 50:  # too small, skip
-                    continue
-                strength += amount
-                treasury -= cost
-                faction.strength_actual = strength
-                faction.treasury = treasury
-                if events is not None:
-                    events.append(f"{fid}从LLM决策征兵{amount}人（花费{cost:.0f}金）")
-                recruited_count += 1
-
-            elif cmd_type == "conscript":
-                amount = int(params.get("amount", 0))
-                if amount <= 0:
-                    continue
-                max_conscript = int(population * 0.02)
-                # H38c: 常备军上限 — 同 recruit，总兵力不得超过人口的 15%
-                _ceiling_headroom = max(0, int(population * 0.15) - strength)
-                amount = min(amount, max_conscript, _ceiling_headroom)
-                cost = amount * 0.3  # cheaper but morale hit
-                if cost > treasury:
-                    amount = int(treasury / 0.3)
-                    cost = amount * 0.3
-                if amount < 50:
-                    continue
-                strength += amount
-                treasury -= cost
-                morale = max(0, morale - 2)
-                faction.strength_actual = strength
-                faction.treasury = treasury
-                faction.morale_actual = morale
-                if events is not None:
-                    events.append(f"{fid}从LLM决策紧急征召{amount}人（花费{cost:.0f}金，士气-2）")
-                recruited_count += 1
-
-            elif cmd_type == "disband":
-                amount = int(params.get("amount", 0))
-                if amount <= 0:
-                    continue
-                # H37c: guardrail — cap disband at 15% of current strength per quarter.
-                # The npc_decision LLM decides the disband amount, but without a cap it
-                # can disband 50%+ of an army in a single turn (observed troop crash).
-                # recruit/conscript already cap at 3%/2% of population; disband gets a
-                # symmetric 15%-of-strength cap so financial pressure can't vaporize an
-                # army in one quarter.
-                amount = min(amount, int(strength * 0.15), strength - 500)  # keep at least 500
-                if amount < 50:
-                    continue
-                strength -= amount
-                treasury += amount * 0.2
-                population += amount
-                faction.strength_actual = strength
-                faction.treasury = treasury
-                faction.population = population
-                if events is not None:
-                    events.append(f"{fid}从LLM决策裁军{amount}人（回金{amount*0.2:.0f}，人口+{amount}）")
-                recruited_count += 1
-
-    return recruited_count
+        structured = [cmd if isinstance(cmd, dict) else {
+            "type": getattr(cmd, "type", ""), "params": getattr(cmd, "params", {})
+        } for cmd in (commands or [])]
+        results = apply_recruitment_commands(world_state, fid, structured, rules)
+        accepted = [result for result in results if result.accepted]
+        affected += bool(accepted)
+        if events is not None:
+            events.extend(f"{fid}: {r.kind} {r.amount}（国库变化 {r.treasury_delta:g}）" for r in accepted)
+    return affected
 
 
 def _log_faction_troops(ws, label: str, room_id: str = "") -> None:
@@ -279,6 +167,13 @@ class QuarterlyResolver:
         Returns:
             QuarterlyResult: 包含叙事、状态变更、事件等
         """
+        from histrategy_engine.military.recruitment import RecruitmentRules
+        from histrategy_engine.rules.interpreter import RuleInterpreter
+
+        recruitment_rules = RecruitmentRules.from_mapping(
+            RuleInterpreter(scenario=getattr(room, "scenario", "three-kingdoms")).get_constant("recruitment")
+        )
+
         t_start = time.time()
         results = QuarterlyResult()
 
@@ -391,106 +286,8 @@ class QuarterlyResolver:
                 results.baseline = baseline
         _log_faction_troops(world_state, "post-baseline", room.id)
 
-        # ── Step 2.5: NPC recruitment — INLINED (H36r) ──
-        # Bypassing _apply_npc_structured_recruitment() entirely to rule out
-        # deployment caching issues. Logic identical but directly in resolve().
-        player_fid = getattr(world_state, "player_faction_id", None)
-        _npc_recruited = 0
-        try:
-            for fid, commands in all_commands.items():
-                if fid == player_fid:
-                    continue
-                faction = world_state.factions.get(fid)
-                if not faction or not getattr(faction, "is_active", True):
-                    continue
-                treasury = getattr(faction, "treasury", 0) or 0
-                strength = getattr(faction, "strength_actual", 0) or 0
-                population = getattr(faction, "population", 0) or 0
-                morale = getattr(faction, "morale_actual", 50) or 50
-                faction_had_recruit = False
-                for cmd in (commands or []):
-                    if not isinstance(cmd, dict):
-                        continue
-                    ct = cmd.get("type", "")
-                    params = cmd.get("params", {}) or {}
-                    amt = int(params.get("amount", 0))
-                    if ct == "recruit" and amt > 0:
-                        amt = min(amt, int(population * 0.03))
-                        cost = amt * 0.5
-                        if cost > treasury:
-                            amt = int(treasury / 0.5)
-                            cost = amt * 0.5
-                        if amt >= 50:
-                            strength += amt
-                            treasury -= cost
-                            faction.strength_actual = strength
-                            faction.treasury = treasury
-                            faction_had_recruit = True
-                            logger.info("H36R_INLINE %s recruit %d (cost %.0f)", fid, amt, cost)
-                    elif ct == "conscript" and amt > 0:
-                        amt = min(amt, int(population * 0.02))
-                        cost = amt * 0.3
-                        if cost > treasury:
-                            amt = int(treasury / 0.3)
-                            cost = amt * 0.3
-                        if amt >= 50:
-                            strength += amt
-                            treasury -= cost
-                            morale = max(0, morale - 2)
-                            faction.strength_actual = strength
-                            faction.treasury = treasury
-                            faction.morale_actual = morale
-                            faction_had_recruit = True
-                            logger.info("H36R_INLINE %s conscript %d (cost %.0f)", fid, amt, cost)
-                    elif ct == "disband" and amt > 0:
-                        # H37c: guardrail — cap disband at 15% of current strength per quarter
-                        # (same rationale as _apply_npc_structured_recruitment).
-                        amt = min(amt, int(strength * 0.15), strength - 500)
-                        if amt >= 50:
-                            strength -= amt
-                            treasury += amt * 0.2
-                            population += amt
-                            faction.strength_actual = strength
-                            faction.treasury = treasury
-                            faction.population = population
-                            faction_had_recruit = True
-                            # H39b: disband must ALSO reduce the deployed armies.
-                            # Without this, Step 5.5 (max(deployed, reserve))
-                            # reconciles strength_actual back up to the untouched
-                            # army totals — the disband was silently undone
-                            # (observed: 9,000 commanded → only ~1.4k net loss).
-                            try:
-                                from .state_applier import _reduce_army
-                                _deployed = sum(
-                                    a.total_troops
-                                    for a in world_state.armies.values()
-                                    if getattr(a, "faction_id", "") == fid and a.total_troops > 0
-                                )
-                                if _deployed > 0:
-                                    _amt_left = amt
-                                    for a in world_state.armies.values():
-                                        if _amt_left <= 0:
-                                            break
-                                        if getattr(a, "faction_id", "") == fid and a.total_troops > 0:
-                                            _share = max(1, int(amt * a.total_troops / _deployed))
-                                            _share = min(_share, a.total_troops, _amt_left)
-                                            _reduce_army(a, _share)
-                                            _amt_left -= _share
-                            except Exception as _re:
-                                logger.warning(
-                                    "[room=%s] disband army sync failed for %s: %s",
-                                    getattr(room, "id", "?"), fid, _re,
-                                )
-                            logger.info("H36R_INLINE %s disband %d (+army sync H39b)", fid, amt)
-                if faction_had_recruit:
-                    _npc_recruited += 1
-        except Exception as e:
-            logger.warning("[room=%s] NPC structured recruitment failed: %s", room.id, e)
-        # H37d: auto-recruit (execute_npc_recruitment) fallback REMOVED.
-        # NPC recruitment now comes EXCLUSIVELY from npc_decision structured
-        # commands (recruit/conscript/disband). The old deterministic auto-recruit
-        # was deprecated in H36q and is no longer a fallback — if no NPC issued a
-        # recruit command, that is the NPC's choice (no recruitment this turn).
+        # Step 2.5: apply structured NPC actions through the domain boundary.
+        _apply_npc_structured_recruitment(world_state, all_commands, baseline, recruitment_rules)
         _log_faction_troops(world_state, "post-npc-recruit", room.id)
 
         # ── Step 2.6: Treasury starvation penalties ──
@@ -755,6 +552,17 @@ class QuarterlyResolver:
         Runs execute_turn() ONCE with all faction commands combined,
         then advances season ONCE (TurnController handles the advance).
         """
+        # NPC recruitment is owned by the dedicated domain phase, not both phases.
+        player = getattr(ws, "player_faction_id", None)
+        def baseline_commands(fid, commands):
+            if fid == player:
+                return commands or []
+            return [cmd for cmd in (commands or [])
+                    if (cmd.get("type") if isinstance(cmd, dict) else getattr(cmd, "type", ""))
+                    not in {"recruit", "conscript", "disband"}]
+
+        all_commands = {fid: baseline_commands(fid, commands) for fid, commands in all_commands.items()}
+
         # 尝试 multi-faction 模式
         if hasattr(self.turn_controller, "execute_multi_faction_turn"):
             return self.turn_controller.execute_multi_faction_turn(

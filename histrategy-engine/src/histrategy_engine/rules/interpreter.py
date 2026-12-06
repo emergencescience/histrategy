@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import math
+import os
 from pathlib import Path
 
 import yaml
@@ -52,23 +53,67 @@ class RuleInterpreter:
     string expressions with injected variables.
     """
 
-    def __init__(self, rules_dir: str | None = None):
-        """Load all YAML rules from the given directory.
+    def __init__(self, rules_dir: str | None = None, *, scenario: str = "three-kingdoms"):
+        """Load scenario-owned economy rules; an explicit directory is isolated.
 
-        Args:
-            rules_dir: Path to the rules directory. Defaults to
-                the 'rules/' directory adjacent to this module.
+        Other scenarios inherit the reference mechanics and may override parameters.
+        Wheel/sdist builds include generated resources from the canonical sources.
         """
-        if rules_dir is None:
-            rules_dir = str(Path(__file__).parent)
         self._rules: dict = {}
-        self._rules_dir = Path(rules_dir)
+        if rules_dir is not None:
+            self._rules_dir = Path(rules_dir)
+            self._load_directory(self._rules_dir)
+            return
+        root = self.scenario_root()
+        if Path(scenario).name != scenario or scenario in {"", ".", ".."}:
+            raise ValueError("Invalid scenario ID")
+        selected = root / scenario / "rules"
+        if not (root / scenario).is_dir():
+            raise FileNotFoundError(f"Unknown scenario: {scenario}")
+        self._rules_dir = selected
+        # Historical event rules remain engine-owned until their separate migration.
+        self._load_directory(Path(__file__).parent)
+        base = root / "three-kingdoms" / "rules" / "economy.yaml"
+        self._load_file(base)
+        override = selected / "economy.yaml"
+        if scenario != "three-kingdoms" and override.is_file():
+            # Military YAML has a different schema and may reuse root names.
+            # Do not flatten unrelated rule families into the economy mapping.
+            self._load_file(override)
 
-        for yaml_file in sorted(self._rules_dir.glob("*.yaml")):
-            with open(yaml_file, encoding="utf-8") as f:
-                data = yaml.safe_load(f)
-                if isinstance(data, dict):
-                    self._rules.update(data)
+    @staticmethod
+    def scenario_root() -> Path:
+        override = os.environ.get("HISTRATEGY_SCENARIOS_DIR")
+        if override:
+            root = Path(override)
+        else:
+            root = Path(__file__).resolve().parents[4] / "scenarios"
+            if not root.is_dir():
+                root = Path(__file__).resolve().parents[1] / "_scenario_data"
+        if not (root / "three-kingdoms" / "rules" / "economy.yaml").is_file():
+            raise FileNotFoundError(f"Scenario economy rules missing under {root}")
+        return root
+
+    def _load_directory(self, directory: Path) -> None:
+        if not directory.is_dir():
+            raise FileNotFoundError(f"Rule directory missing: {directory}")
+        for path in sorted(directory.glob("*.yaml")):
+            self._load_file(path)
+
+    def _load_file(self, path: Path) -> None:
+        with path.open(encoding="utf-8") as stream:
+            data = yaml.safe_load(stream)
+        if not isinstance(data, dict):
+            raise ValueError(f"Rule file must contain a mapping: {path}")
+        self._merge(self._rules, data)
+
+    @classmethod
+    def _merge(cls, target: dict, overrides: dict) -> None:
+        for key, value in overrides.items():
+            if isinstance(value, dict) and isinstance(target.get(key), dict):
+                cls._merge(target[key], value)
+            else:
+                target[key] = value
 
     @property
     def rules(self) -> dict:

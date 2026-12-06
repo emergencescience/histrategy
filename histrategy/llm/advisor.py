@@ -10,7 +10,9 @@ if TYPE_CHECKING:
     from .adapter import LLMAdapter
 
 
-from .prompt_loader import ADVISOR_SYSTEM, ADVISOR_SYSTEM_EN
+from .prompt_loader import ADVISOR_SYSTEM as ADVISOR_SYSTEM
+from .prompt_loader import ADVISOR_SYSTEM_EN as ADVISOR_SYSTEM_EN
+from .prompt_loader import load_prompt
 
 
 @dataclass
@@ -26,10 +28,11 @@ class AdvisorRecommendation:
 class StrategicAdvisor:
     """Generate advice from the world state supplied by the caller."""
 
-    def __init__(self, llm: LLMAdapter, language: str = "zh"):
+    def __init__(self, llm: LLMAdapter, language: str = "zh", scenario: str = "three-kingdoms"):
         self._llm = llm
         self._language = language
         self._is_en = language.startswith("en")
+        self._system_prompt = load_prompt("advisor_en.md" if self._is_en else "advisor.md", scenario)
 
     @property
     def is_available(self) -> bool:
@@ -56,7 +59,7 @@ class StrategicAdvisor:
 
         context = self._build_context(local_state, personality, query)
         messages = [
-            {"role": "system", "content": ADVISOR_SYSTEM_EN if self._is_en else ADVISOR_SYSTEM},
+            {"role": "system", "content": self._system_prompt},
             {"role": "user", "content": context},
         ]
         metadata = {
@@ -103,7 +106,7 @@ class StrategicAdvisor:
             return self._offline_structured(local_state, personality)
 
         context = self._build_context(local_state, personality, "")
-        system = ADVISOR_SYSTEM_EN if self._is_en else ADVISOR_SYSTEM
+        system = self._system_prompt
 
         # ── P1-2: 注入玩家目标 ──
         # 若玩家在输入框写下了战略目标，军师必须针对该目标评估可行性：
@@ -255,7 +258,7 @@ class StrategicAdvisor:
 
         context = self._build_context(local_state, personality, query)
         messages = [
-            {"role": "system", "content": ADVISOR_SYSTEM_EN if self._is_en else ADVISOR_SYSTEM},
+            {"role": "system", "content": self._system_prompt},
             {"role": "user", "content": context},
         ]
         metadata = {
@@ -312,7 +315,7 @@ class StrategicAdvisor:
         context += "\n\n请输出JSON格式的战略分析（无query模式）。"
 
         messages = [
-            {"role": "system", "content": ADVISOR_SYSTEM_EN if self._is_en else ADVISOR_SYSTEM},
+            {"role": "system", "content": self._system_prompt},
             {"role": "user", "content": context},
         ]
         metadata = {
