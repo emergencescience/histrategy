@@ -1917,22 +1917,6 @@ def _get_faction_names(room, lang: str = "zh") -> dict[str, str]:
 # These operate on GameRoom + WorldState, producing the response shape
 # expected by the frontend (GameCreatedResponse / CommandResponse format).
 
-
-
-def _compute_navy(ws, faction_id: str) -> int:
-    """Compute total navy (trireme/naval) units for a faction from WorldState armies."""
-    navy = 0
-    try:
-        for army in getattr(ws, "armies", {}).values():
-            if getattr(army, "faction_id", "") == faction_id:
-                for unit_type, count in getattr(army, "units", {}).items():
-                    unit_str = str(unit_type).lower() if hasattr(unit_type, "lower") else str(unit_type)
-                    if "trireme" in unit_str or "navy" in unit_str or "naval" in unit_str:
-                        navy += count
-    except Exception as e:
-        logger.debug("Navy count failed (non-critical, old WorldState compat): %s", e)  # Old WorldState may not have armies
-    return navy
-
 def build_faction_status_for_api(room, faction_id: str) -> dict:
     """Build faction_status dict from GameRoom for API responses."""
     ws = room.world_state
