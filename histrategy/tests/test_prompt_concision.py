@@ -48,7 +48,6 @@ def test_npc_decision_has_hard_concision_rules(path):
         (P / "narrative.md", "60-125 字", "120-250 字"),
         (S / "nanming" / "prompts" / "narrative_zh.md", "60-125 字", "120-250 字"),
         (P / "narrative_en.md", "45-90 words", "90-180 words"),
-        (P / "plan_suggestions.md", "150-250字", "300-500字"),
     ],
 )
 def test_narrative_length_budgets_halved(path, expected, forbidden):

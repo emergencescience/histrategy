@@ -26,7 +26,6 @@ NARRATIVE_SYSTEM = load_prompt("narrative.md")
 NARRATIVE_SYSTEM_EN = load_prompt("narrative_en.md")
 GLOBAL_NARRATIVE_SYSTEM = load_prompt("global_narrative.md")
 GLOBAL_NARRATIVE_SYSTEM_EN = load_prompt("global_narrative_en.md")
-PLAN_SUGGESTIONS_SYSTEM = load_prompt("plan_suggestions.md")
 # NPC_INTERPRETER_SYSTEM: deleted 2026-10-04 — histrategy/llm/npc_interpreter.py
 # had zero importers repo-wide (its only mention was an archived design doc),
 # so the module and its prompt were removed. If a Tier-1 batch NPC interpreter is
@@ -49,7 +48,6 @@ KNOWN_PROMPTS = {
     "NARRATIVE_SYSTEM_EN": NARRATIVE_SYSTEM_EN,
     "GLOBAL_NARRATIVE_SYSTEM": GLOBAL_NARRATIVE_SYSTEM,
     "GLOBAL_NARRATIVE_SYSTEM_EN": GLOBAL_NARRATIVE_SYSTEM_EN,
-    "PLAN_SUGGESTIONS_SYSTEM": PLAN_SUGGESTIONS_SYSTEM,
     "NPC_DECISION_SYSTEM": NPC_DECISION_SYSTEM,
     "NPC_DECISION_SYSTEM_EN": NPC_DECISION_SYSTEM_EN,
     "INTENT_PARSE_SYSTEM": INTENT_PARSE_SYSTEM,
