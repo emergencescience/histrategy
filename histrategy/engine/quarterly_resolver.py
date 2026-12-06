@@ -294,7 +294,7 @@ class QuarterlyResolver:
         # H35z3: Factions with 0 treasury suffer progressive morale loss,
         # desertion, and eventual collapse. Also handles food=0 starvation.
         try:
-            from histrategy.engine.quarterly_engine import QuarterlyEngine as QE2
+            from histrategy_engine.economy import QuarterlyEngine as QE2
             _qe2 = QE2(scenario=getattr(room, "scenario", None))
             _qe2.execute_treasury_penalties(world_state, baseline, apply_to_player=True)
         except Exception as e:

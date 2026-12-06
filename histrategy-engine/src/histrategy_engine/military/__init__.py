@@ -6,6 +6,7 @@ Pure-math engine. No LLM dependency.
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections import deque
 from dataclasses import dataclass
@@ -86,6 +87,14 @@ class SupplyStatus:
 class MilitaryEngine:
     """Handles recruitment, movement, combat resolution, and supply."""
 
+    def __init__(self, territory_recruitment_rules=None):
+        from ..rules.interpreter import RuleInterpreter
+        from .recruitment import TerritoryRecruitmentRules
+
+        self.territory_recruitment_rules = territory_recruitment_rules or TerritoryRecruitmentRules.from_mapping(
+            RuleInterpreter().get_constant("territory_recruitment")
+        )
+
     # ── Recruitment ──
 
     def recruit(
@@ -95,8 +104,9 @@ class MilitaryEngine:
         amount: int,
         treasury: int,
         population: int,
+        *, remaining: int | None = None,
     ) -> RecruitResult:
-        if amount <= 0:
+        if isinstance(amount, bool) or not isinstance(amount,int) or amount <= 0:
             return RecruitResult(
                 territory_id=territory.id,
                 unit_type=unit_type,
@@ -105,6 +115,17 @@ class MilitaryEngine:
                 success=False,
                 reason="招募数量必须大于0",
             )
+
+        values = (population, treasury, territory.population)
+        if any(isinstance(v,bool) or not isinstance(v,(int,float)) or not math.isfinite(v) or v < 0 for v in values):
+            return RecruitResult(territory.id,unit_type,0,0,False,"资源状态无效")
+        if remaining is not None and (isinstance(remaining,bool) or not isinstance(remaining,int) or remaining < 0):
+            return RecruitResult(territory.id,unit_type,0,0,False,"募兵额度无效")
+
+        if unit_type not in UNIT_STATS:
+            return RecruitResult(territory.id, unit_type, 0, 0, False, "未知兵种")
+        if amount > population:
+            return RecruitResult(territory.id, unit_type, 0, 0, False, "人口不足")
 
         stats = UNIT_STATS[unit_type]
         cost_per_unit = stats["cost"]
@@ -140,13 +161,14 @@ class MilitaryEngine:
                     reason=f"招募{unit_type.value}需要河流或海岸",
                 )
 
-        # H38c: 每季征兵上限 — military.yaml recruitment.max_rate = 5% of territory population.
-        # 此前只查 treasury/population，无上限：玩家可对 37K 人口城市反复"募兵10万"，
-        # NPC 也能无限膨胀兵力（南明 91K 模板军）。此处与规则文件对齐。
-        max_allowed = max(1, int(territory.population * 0.05))
-        if amount > max_allowed:
-            amount = max_allowed
-            total_cost = cost_per_unit * amount
+        # The caller carries a per-turn budget across repeated commands.
+        max_allowed = int(territory.population * self.territory_recruitment_rules.max_rate)
+        if remaining is not None:
+            max_allowed = min(max_allowed, remaining)
+        amount = min(amount, max_allowed)
+        if amount <= 0:
+            return RecruitResult(territory.id, unit_type, 0, 0, False, "本季募兵额度已用尽")
+        total_cost = cost_per_unit * amount
 
         if treasury < total_cost:
             return RecruitResult(
@@ -176,6 +198,38 @@ class MilitaryEngine:
             success=True,
             reason="",
         )
+
+    def apply_territory_recruitment(self, world_state, faction_id, territory_id, unit_type, amount, *, budgets):
+        """Validate and apply accepted units, costs and civilian population once."""
+        faction = world_state.factions.get(faction_id)
+        territory = world_state.territories.get(territory_id)
+        if faction is None or territory is None or territory.owner_id != faction_id or not faction.is_active:
+            return RecruitResult(territory_id,unit_type,0,0,False,"只能在己方领地募兵")
+        strength = faction.strength_actual
+        if isinstance(strength,bool) or not isinstance(strength,(int,float)) or not math.isfinite(strength) or strength < 0 or int(strength) != strength:
+            return RecruitResult(territory_id,unit_type,0,0,False,"兵力状态无效")
+        key = (faction_id,territory_id)
+        remaining = budgets.get(key,int(territory.population * self.territory_recruitment_rules.max_rate))
+        result = self.recruit(territory,unit_type,amount,faction.treasury,territory.population,remaining=remaining)
+        if not result.success:
+            return result
+        candidates = [(str(aid),army) for aid,army in world_state.armies.items()
+                      if army.faction_id == faction_id and army.location == territory_id]
+        if candidates:
+            army = sorted(candidates,key=lambda item:item[0])[0][1]
+        else:
+            army_id = f"army_{faction_id}_{territory_id}"
+            if army_id in world_state.armies:
+                return RecruitResult(territory_id,unit_type,0,0,False,"军队标识冲突")
+            army = Army(id=army_id,faction_id=faction_id,location=territory_id)
+        # Consume exactly the accepted amount, never the requested amount.
+        faction.treasury -= result.cost
+        territory.population -= result.amount
+        army.units[unit_type] = army.units.get(unit_type,0)+result.amount
+        faction.strength_actual += result.amount
+        world_state.armies[army.id] = army
+        budgets[key] = remaining-result.amount
+        return result
 
     # ── Movement ──
 

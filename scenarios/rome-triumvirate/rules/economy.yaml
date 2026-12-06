@@ -1,0 +1,3 @@
+# Override the inherited quarterly profile for Mediterranean seasons.
+quarterly_economy:
+  season_food_multipliers: [1.4, 0.8, 1.1, 0.9]

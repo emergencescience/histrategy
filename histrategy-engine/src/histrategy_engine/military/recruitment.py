@@ -188,3 +188,22 @@ def apply_recruitment_commands(world_state, faction_id, commands, rules):
         budgets[action.kind] -= result.amount
         results.append(result)
     return results
+
+
+@dataclass(frozen=True)
+class TerritoryRecruitmentRules:
+    max_rate: float
+
+    @classmethod
+    def from_mapping(cls, data):
+        if set(data) != {"max_rate"}:
+            raise ValueError("Territorial recruitment expects max_rate")
+        value = data["max_rate"]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or not 0 <= value <= 1
+        ):
+            raise ValueError("Territorial recruitment rate must be in [0,1]")
+        return cls(value)

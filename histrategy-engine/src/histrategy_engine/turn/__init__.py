@@ -99,6 +99,7 @@ class TurnController:
         military_engine: MilitaryEngine,
         decision_engine: DecisionEngine,
     ):
+        self._territory_recruitment_budgets = {}
         self.map_engine = map_engine
         self.char_engine = char_engine
         self.domestic_engine = domestic_engine
@@ -127,6 +128,7 @@ class TurnController:
         9. State persistence (skip)
         10. Return TurnResult
         """
+        self._territory_recruitment_budgets = {}
         season = world_state.season
 
         # ── Normalize commands: dict → Command objects ──
@@ -691,24 +693,13 @@ class TurnController:
             if not territory:
                 return
 
-            rec_result = self.military_engine.recruit(
-                territory, unit_type, amount, faction.treasury, territory.population
+            rec_result = self.military_engine.apply_territory_recruitment(
+                world_state, faction_id, tid, unit_type, amount,
+                budgets=self._territory_recruitment_budgets,
             )
-
             if rec_result.success:
-                faction.treasury -= rec_result.cost
-                territory.population -= amount
-
-                # Add to an army in this territory
-                army = self._find_or_create_army(faction_id, tid, world_state)
-                army.units[unit_type] = army.units.get(unit_type, 0) + amount
-                faction.strength_actual += amount
-
-                if faction_id not in resource_changes:
-                    resource_changes[faction_id] = {"food_delta": 0, "tax_revenue": 0}
-                resource_changes[faction_id]["treasury_spent"] = (
-                    resource_changes[faction_id].get("treasury_spent", 0) + rec_result.cost
-                )
+                changes = resource_changes.setdefault(faction_id, {"food_delta": 0, "tax_revenue": 0})
+                changes["treasury_spent"] = changes.get("treasury_spent",0)+rec_result.cost
 
         elif cmd.type == "develop":
             tid = cmd.params.get("territory", "")

@@ -9,7 +9,7 @@
 - `scenarios/*` 是场景资产：规则参数、提示词、知识和初值。
 - `graph-sandbox` 将承载有证据的状态查询和受限判断契约；先迁移已验证的小机制，不复制整套 Python 结算器。HTTP 是适配器，不是领域逻辑的前提。
 
-## 本次实现
+## 第一轮实现（后续迁移见季度经济文档）
 
 ### 征兵边界
 
@@ -124,3 +124,7 @@ PYTHONPATH=.:histrategy-engine/src .venv/bin/python -m pytest \
 当前 542 passed、19 failed、16 errors；独立解压 HEAD 的未修改源码用相同命令为 498 passed、同样 19 failed、16 errors，失败／错误节点集合一致。已有失败包括旧 orchestrator 集成、移除的 RAG fixture 和旧数值断言，本次没有通过删除或放宽这些测试掩盖问题。
 
 本次涉及文件 Ruff 检查通过；engine 源码包与 wheel 构建通过；wheel 在仓库外加载三种场景规则通过。没有调用真实模型，没有测得玩家解析率提升，没有部署生产。
+
+## 第二轮更新
+
+季度经济、惩罚和 EconomyParams 已迁入领域包，玩家领地级募兵也已迁移效果应用。第一轮中关于“尚未迁移”的描述是当时的边界记录。当前实现、行为修正、验证和前端开发方案见 [季度经济迁移](quarterly-economy-migration.md)。

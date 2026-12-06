@@ -55,7 +55,11 @@ class EngineServices:
 
         self.rules = RuleInterpreter(scenario=self.scenario)
         self.domestic_engine = DomesticEngine(rules=self.rules)
-        self.military_engine = MilitaryEngine()
+        from histrategy_engine.military.recruitment import TerritoryRecruitmentRules
+
+        self.military_engine = MilitaryEngine(territory_recruitment_rules=TerritoryRecruitmentRules.from_mapping(
+            self.rules.get_constant("territory_recruitment")
+        ))
         self.decision_engine = DecisionEngine()
 
         self.turn_controller = TurnController(
@@ -135,10 +139,11 @@ class EngineServices:
         # ── macro: quarterly policy engine ──
         self._turn_summaries: list[dict] = []  # recent turn summaries for LLM context
         if self._use_v3 and llm and llm.is_available:
+            from histrategy_engine.economy import QuarterlyEngine
+
             from ..engine.black_swan import BlackSwanInjector
             from ..engine.knowledge_layer import KnowledgeBase
             from ..engine.macro_policy_engine import MacroPolicyEngine
-            from ..engine.quarterly_engine import QuarterlyEngine
             from ..policy.policy_parser import PolicyParser
             from ..policy.policy_validator import PolicyValidator
 
