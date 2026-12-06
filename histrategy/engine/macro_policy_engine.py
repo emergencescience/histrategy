@@ -1,7 +1,7 @@
 """
 Macro Policy Engine — LLM-driven quarterly historical simulation.
 
-Replaces the battle-focused WorldSimulator. Instead of overriding
+Replaces the battle-focused macro simulation. Instead of overriding
 individual battle outcomes, this generates a full quarter's worth of
 historical events: battle results, diplomatic reactions, black swan
 events, and narrative seeds.

@@ -33,7 +33,6 @@ PLAN_SUGGESTIONS_SYSTEM = load_prompt("plan_suggestions.md")
 NPC_DECISION_SYSTEM = load_prompt("npc_decision.md")
 NPC_DECISION_SYSTEM_EN = load_prompt("npc_decision_en.md")
 INTENT_PARSE_SYSTEM = load_prompt("intent_parse.md")
-WORLD_SIMULATOR_SYSTEM = load_prompt("world_simulator.md")
 # MACRO_SIM_SYSTEM: deleted — use scenario-specific prompts only
 # (e.g. scenarios/three-kingdoms/prompts/macro_simulator_zh.md)
 # The macro_policy_engine loads from scenario dirs directly.
@@ -52,6 +51,5 @@ KNOWN_PROMPTS = {
     "NPC_DECISION_SYSTEM": NPC_DECISION_SYSTEM,
     "NPC_DECISION_SYSTEM_EN": NPC_DECISION_SYSTEM_EN,
     "INTENT_PARSE_SYSTEM": INTENT_PARSE_SYSTEM,
-    "WORLD_SIMULATOR_SYSTEM": WORLD_SIMULATOR_SYSTEM,
     "MACRO_SIM_SYSTEM": MACRO_SIM_SYSTEM,
 }

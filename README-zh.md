@@ -1,27 +1,10 @@
-# 三國志略 (Histrategy)
+# Histrategy（三国志略）
 
-**开源 AI 驱动的历史策略游戏。**
-
-> *建安十二年，汉室倾颓，群雄逐鹿。你执掌一方诸侯，书写属于你的传奇。亦可重返公元前 44 年的罗马，见证屋大维、安东尼与克利奥帕特拉争夺天下。*
-
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Made by Emergence Science](https://img.shields.io/badge/Made%20by-Emergence%20Science-8A2BE2)](https://emergence.science)
-
----
-
-## 剧本
-
-| 剧本 | 年份 | 可选势力 | 语言 |
-|------|------|----------|------|
-| **三国** | 公元 207 年 | 曹操、刘备、孙权 | 中文, English |
-| **罗马三巨头** | 公元前 44 年 | 屋大维、安东尼、克利奥帕特拉、元老院 | 中文, English |
+**一款由 AI 驱动的开源历史策略游戏。**
 
 ## 快速开始
 
-### 从源码运行
-
-需要 **Python 3.11 或更新版本**，并且可以导入标准库的 `sqlite3`。本地运行时，SQLite 在 Python 进程内工作，无需启动数据库服务，也无需安装 `sqlite3` 命令行。
+使用 Python 3.11 或更高版本，并确保 Python 自带 `sqlite3` 模块：
 
 ```bash
 git clone https://github.com/emergencescience/histrategy.git
@@ -30,17 +13,16 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ./histrategy-engine -e '.[web]'
 
-# 设置模型服务的密钥以启用 LLM 推演。
 export DEEPSEEK_API_KEY="your-key"
 export HISTRATEGY_DATA_DIR="$PWD/.histrategy-data"
 python -m uvicorn histrategy.server.api:create_app --factory --host 127.0.0.1 --port 8080
 ```
 
-打开[本地游戏房间](http://127.0.0.1:8080/mp)或 [API 文档](http://127.0.0.1:8080/docs)。按以上命令启动时，房间存档写入 `.histrategy-data/histrategy.db`。没有密钥时，可以用确定性结算和备用战报测试本地服务。
+打开[本地游戏房间](http://127.0.0.1:8080/mp)或[API 文档](http://127.0.0.1:8080/docs)。房间通过 SQLite 或 PostgreSQL 持久化；不设置模型密钥时，也可以使用确定性结算和离线叙事测试服务器。
 
-- 如果使用 OpenAI 兼容接口，在服务端环境中设置 `LLM_API_BASE`、`LLM_API_KEY` 和 `LLM_MODEL`。
-- 如果自建游玩《山河鼎革》，启动前设置 `HISTRATEGY_ALLOW_RETIRED_SCENARIOS=1`。
-- 如果使用 PostgreSQL，把安装命令中的 `'.[web]'` 换成 `'.[web,db]'`，再通过 `HISTRATEGY_DATABASE_URL` 设置连接地址。
+- OpenAI 兼容接口：设置 `LLM_API_BASE`、`LLM_API_KEY` 和 `LLM_MODEL`。
+- 自建《山河鼎革》：启动前设置 `HISTRATEGY_ALLOW_RETIRED_SCENARIOS=1`。
+- PostgreSQL：安装 `'.[web,db]'` 并设置 `HISTRATEGY_DATABASE_URL`。
 
 ### 使用 Docker Compose
 
@@ -49,72 +31,50 @@ export DEEPSEEK_API_KEY="your-key"
 docker compose up --build -d
 ```
 
-打开[本地游戏房间](http://localhost:8080/mp)。Compose 将 SQLite 数据库和备份写到 `.histrategy-data/`。
-
-### 使用本地 SDK
-
-按源码方式安装主应用和引擎后，在同一个 Python 环境中安装 SDK。
-
-```bash
-python -m pip install -e ./histrategy-sdk
-```
-
-```python
-from histrategy_sdk import Room
-
-room = Room.create("my-game", faction="cao", scenario="three-kingdoms", lang="zh")
-result = room.play("整顿内政，发展农业，储备粮草。")
-print(result["narrative"])
-```
+打开[本地游戏房间](http://localhost:8080/mp)。Compose 将 SQLite 数据库写到 `.histrategy-data/`。
 
 ## 引擎选择
 
 | 引擎 | 说明 | LLM | 适用场景 |
 |------|------|-----|----------|
-| **V1**（已下线） | ~~每回合单次 LLM 调用推演全世界~~ | — | **2026-10-03 移除**（数值幻觉） |
-| V2 | 确定性结算（V3 的基线） | 结算阶段不调用 LLM | 测试、离线、平衡调校 |
-| V3 | 混合：确定性基线 + LLM 非线性层 | 配置密钥后启用 | 高级模拟 |
+| V2 | 确定性季度结算 | 不需要 | 测试、离线、平衡调校 |
+| V3 | 确定性基线 + 宏观政策 LLM 模拟 | 配置密钥后启用 | 默认生产模式 |
 
-**V3 是默认引擎，无需设置任何环境变量**。只有想强制走确定性引擎（离线/测试）时才设 `HISTRATEGY_ENGINE=v2`。
+**V3 是默认引擎**。想强制使用确定性引擎时，设置 `HISTRATEGY_ENGINE=v2`。
 
 ## 架构
 
 ```
-histrategy/              # 完整游戏：FastAPI 服务器、Web UI
-histrategy-sdk/          # 玩家 SDK：Room、DirectEngine（文件存储）
-histrategy-agent/        # Agent 集成：TurnProcessor、IM 适配器
+histrategy/              # FastAPI 服务器、数据库房间和开发者 Web UI
 histrategy-engine/       # 核心引擎：WorldState、TurnController、公式
+scenarios/               # 剧本初始状态和知识数据
 ```
 
-主应用和 Agent 复用 `histrategy-engine`。SDK 在 Python 进程内运行游戏时也会用到主应用。
+所有玩家和 NPC 都通过同一个数据库房间服务提交决策；外部 Agent 通过 REST API 接入，不需要安装本地 SDK。
 
 ## 核心特性
 
-- **持久化游戏**：Web 房间使用数据库存档。本地 SDK 使用文件存档，可通过 `Room.load(名称)` 恢复。
-- **多剧本**：三国和罗马三巨头已支持。可扩展设计。
-- **双语**：SDK 级别支持中英文。传入 `lang="zh"` 或 `lang="en"`。
+- **持久化游戏**：房间存储在 SQLite 或 PostgreSQL 中，可通过 HTTP API 恢复。
+- **多剧本**：支持三国、罗马三巨头等剧本。
+- **双语**：服务器和 Web UI 支持中文与英文。
 - **AI NPC**：对手势力根据性格和局势自主决策。
-- **Agent 原生**：专为 Hermes、OpenClaw 等 AI Agent 设计，可在任意聊天平台主持多人游戏。
+- **Agent 友好**：OpenClaw、飞书机器人或其他聊天 Agent 可通过 REST API 主持多人游戏。
 
-## 为 AI Agent 安装
+## 为 AI Agent 接入
 
-让你的 Agent 在聊天中主持策略游戏：
+Agent 启动 HTTP 服务后，创建多人房间，并把聊天用户与势力的映射保存在 Agent 中。每位玩家提交决策时，将命令转发到：
 
-```bash
-# OpenClaw
-cp histrategy-agent/skills/openclaw/SKILL.md ~/.openclaw/skills/histrategy.md
-
-# Hermes Agent
-hermes skills install https://raw.githubusercontent.com/emergencescience/histrategy/main/histrategy-agent/skills/hermes/SKILL.md
+```text
+POST /api/games/{game_id}/command
 ```
 
 ## 可用势力
 
 | 势力 | faction 参数 | 君主 |
 |------|-------------|------|
-| 曹魏 | `cao` | 曹操 🔵 |
-| 蜀汉 | `shu` | 刘备 🟢 |
-| 东吴 | `wu` | 孙权 🔴 |
+| 曹魏 | `cao` | 曹操 |
+| 蜀汉 | `shu` | 刘备 |
+| 东吴 | `wu` | 孙权 |
 
 罗马剧本：`octavian`、`antony`、`cleopatra`、`senate`
 
@@ -130,7 +90,6 @@ hermes skills install https://raw.githubusercontent.com/emergencescience/histrat
 ## 文档
 
 - [游戏手册](https://emergence.science/zh/games/histrategy)
-- [SDK 参考](https://github.com/emergencescience/histrategy/blob/main/histrategy-sdk/README.md)
 - [引擎设计](https://github.com/emergencescience/histrategy/blob/main/docs/design/)
 
 ## 许可证

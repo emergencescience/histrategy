@@ -1,7 +1,7 @@
 """
 Guardrail Validator — hard/soft constraint enforcement for v3 LLM deltas.
 
-Validates structured output from WorldSimulator against physical constraints.
+Validates structured output from macro simulation against physical constraints.
 Hard violations → reject delta, use deterministic baseline.
 Soft violations → accept but log warning.
 """

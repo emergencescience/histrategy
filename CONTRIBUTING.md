@@ -70,8 +70,7 @@ Fix any errors before submitting.
 
 Game mechanics (like food production, taxation, and non-linear historical events) are externalized as YAML specifications in `histrategy-engine/src/histrategy_engine/rules/`.
 
-If you are using an AI agent (such as Claude Code, Trae, etc.) to modify these rules, please instruct the agent to refer to the custom Agent Skill:
-- [rule-contribution SKILL.md](histrategy-agent/skills/rule-contribution/SKILL.md)
+If you are using an AI agent (such as Claude Code or Trae) to modify these rules, please have it read this document and follow the repository instructions above.
 
 This skill documents the rule schema, preconditions, math expression syntax, and variable injection.
 
@@ -85,7 +84,7 @@ pip install -e .
 pytest tests/ -v
 
 # Run a specific test file
-pytest tests/test_engine.py -v
+pytest tests/test_server.py -v
 
 # Play-test in dev mode (plain-text I/O, no API key needed)
 histrategy --dev

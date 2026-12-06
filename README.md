@@ -53,30 +53,14 @@ export DEEPSEEK_API_KEY="your-key"
 docker compose up --build -d
 ```
 
-Open [the local game room UI](http://localhost:8080/mp). Compose mounts `.histrategy-data/` for SQLite and backups.
-
-### Programmatic use with the local SDK
-
-After installing the app and engine from source, install the SDK into the same environment:
-
-```bash
-python -m pip install -e ./histrategy-sdk
-```
-
-```python
-from histrategy_sdk import Room
-
-room = Room.create("my-game", faction="cao", scenario="three-kingdoms", lang="en")
-result = room.play("Develop agriculture and stockpile grain.")
-print(result["narrative"])
-```
+Open [the local game room UI](http://localhost:8080/mp). Compose mounts `.histrategy-data/` for SQLite.
 
 ## Engines
 
 | Engine | Description | LLM | Best For |
 |--------|-------------|-----|----------|
-| **V3** (default) | Hybrid: deterministic base + LLM nonlinear layer + guardrails | When configured | **Production play** |
-| V2 | Deterministic settlement (the base layer of V3) | No LLM in settlement | Offline, testing, balance tuning |
+| **V3** (default) | Deterministic baseline + macro-policy LLM simulation | When configured | **Production play** |
+| V2 | Deterministic quarterly settlement | No LLM in settlement | Offline, testing, balance tuning |
 | ~~V1~~ | ~~Single LLM call per turn simulating the whole world~~ | — | **Removed 2026-10-03** (hallucinated numbers) |
 
 V3 is the default — **no environment variable required**. Set `HISTRATEGY_ENGINE=v2`
@@ -86,37 +70,29 @@ only to force the deterministic engine (offline/testing).
 
 ```
 histrategy/              # Full game: FastAPI server, web UI
-histrategy-sdk/          # SDK for players: Room, DirectEngine (file-based)
-histrategy-agent/        # Agent integration: TurnProcessor, IM adapters
 histrategy-engine/       # Core engine: WorldState, TurnController, formulas
 ```
 
-The app and Agent use `histrategy-engine`. The SDK also uses the main app for in-process play.
+The FastAPI server uses `histrategy-engine` and persists rooms in SQLite or PostgreSQL. External agents can host multiplayer games by calling the HTTP API; no local SDK is required.
 
 ## Key Features
 
-- **Persistent games**: Web rooms are stored in the database. The local SDK uses files and can resume with `Room.load(name)`.
+- **Persistent games**: Web rooms are stored in SQLite or PostgreSQL and can be resumed through the HTTP API.
 - **Multi-scenario**: Three Kingdoms and Rome Triumvirate supported. Extensible design.
-- **Bilingual**: English and Chinese supported at the SDK level. Pass `lang="en"` or `lang="zh"`.
+- **Bilingual**: English and Chinese are supported by the server and web UI.
 - **AI NPCs**: Opposing warlords make their own decisions based on personality and situation.
 - **Agent-native**: Designed for Hermes, OpenClaw, and other AI agents to host multiplayer games.
 
 ## For AI Agents
 
-Install the skill to let your agent host strategy games in any chat:
-
-```bash
-# OpenClaw
-cp histrategy-agent/skills/openclaw/SKILL.md ~/.openclaw/skills/histrategy.md
-
-# Hermes Agent
-hermes skills install https://raw.githubusercontent.com/emergencescience/histrategy/main/histrategy-agent/skills/hermes/SKILL.md
-```
+An OpenClaw, Feishu, or other chat agent can host a game by starting this HTTP
+server, creating a room with the REST API, and forwarding each player
+command to `/api/games/{game_id}/command`. Keep the mapping between chat
+users and factions in the agent, not in a local SDK.
 
 ## Documentation
 
 - [Game Manual](https://emergence.science/en/games/histrategy)
-- [SDK Reference](https://github.com/emergencescience/histrategy/blob/main/histrategy-sdk/README.md)
 - [Engine Design](https://github.com/emergencescience/histrategy/blob/main/docs/design/)
 
 ## License

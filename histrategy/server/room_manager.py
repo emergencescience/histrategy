@@ -1167,8 +1167,6 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
         advance_policies(room.id, room.quarter_number)
         save_room(room, ws_dict)
         _save_quarter(room, decisions, result)
-    _write_backup(room, ws_dict)
-
     if result.narrative_context:
         from histrategy.server.turn_narrative import start_narrative
 
@@ -1343,11 +1341,11 @@ def _resolve_faction_population(faction, ws, territories_list, old_row) -> int:
 def _resolve_v2_or_v3(room, ws, decisions, llm, mode, old_state, skip_narrative: bool):
     """Settle the quarter using the configured engine and return its result."""
     from histrategy.engine.engine_switch import EngineMode
-    from histrategy.engine.game import GameEngine
     from histrategy.engine.quarterly_resolver import QuarterlyResolver
+    from histrategy.engine.services import EngineServices
 
     try:
-        engine = GameEngine(scenario=room.scenario, new_game=True, llm=llm)
+        engine = EngineServices(scenario=room.scenario, llm=llm)
     except Exception:
         logger.exception("Could not initialize %s; using the bare quarterly resolver", mode.value)
         resolver = QuarterlyResolver()
@@ -1912,15 +1910,6 @@ def _get_faction_names(room, lang: str = "zh") -> dict[str, str]:
             logger.debug("Faction EN name fallback failed: %s", e)
     return names
 
-
-def _write_backup(room, ws_dict):
-    try:
-        from histrategy.db.file_backup import cleanup_old_backups, write_room_snapshot
-
-        write_room_snapshot(room, ws_dict, "quarter_complete")
-        cleanup_old_backups(room.id, keep=20)
-    except Exception as e:
-        logger.warning("[room=%s] Backup write failed: %s", room.id, e)
 
 
 # ── Single-Player API Helpers ────────────────────────────────────

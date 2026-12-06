@@ -1,10 +1,5 @@
-"""Game engine and compatibility exports."""
+"""Histrategy engine services and deterministic game components."""
 
-from .game import GameEngine, _suppress_stderr, apply_event_effects, create_initial_world
+from .services import EngineServices
 
-__all__ = [
-    "GameEngine",
-    "_suppress_stderr",
-    "apply_event_effects",
-    "create_initial_world",
-]
+__all__ = ["EngineServices"]
