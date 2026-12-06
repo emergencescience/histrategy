@@ -75,7 +75,6 @@ def test_narrative_length_budget_and_death_ban_survive_together():
     """两条约束互不挤占：字数预算仍在，且新增了禁死讯规则。"""
     for path, budget in (
         (PROMPTS / "global_narrative.md", "90-150 字"),
-        (PROMPTS / "narrative.md", "60-125 字"),
     ):
         txt = path.read_text(encoding="utf-8")
         assert budget in txt
@@ -87,10 +86,10 @@ def test_narrative_length_budget_and_death_ban_survive_together():
     [
         PROMPTS / "global_narrative.md",
         PROMPTS / "global_narrative_en.md",
-        PROMPTS / "narrative.md",
-        PROMPTS / "narrative_en.md",
-        SCENARIOS / "nanming" / "prompts" / "global_narrative_zh.md",
-        SCENARIOS / "nanming" / "prompts" / "narrative_zh.md",
+        SCENARIOS / "nanming" / "prompts" / "global_narrative.md",
+        SCENARIOS / "nanming" / "prompts" / "global_narrative_en.md",
+        SCENARIOS / "rome-triumvirate" / "prompts" / "global_narrative.md",
+        SCENARIOS / "rome-triumvirate" / "prompts" / "global_narrative_en.md",
     ],
 )
 def test_no_prompt_still_asks_for_death_reports(path):

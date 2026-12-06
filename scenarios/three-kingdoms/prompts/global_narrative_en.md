@@ -34,9 +34,6 @@ Write pure text (not JSON). Structure as follows:
 ### Military Affairs
 (Battle results with casualties, recruitment, troop movements. If no battles, summarize each faction's military posture.)
 
-### Notable Figures
-(ONLY if NON-DEATH character_events exist: defections, loyalty changes. ⚠️ NEVER write about deaths. Omit this section entirely if none.)
-
 ### Historian's Note
 (1-2 sentence commentary on the grand trajectory of events)
 

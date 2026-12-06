@@ -1,17 +1,15 @@
 from pathlib import Path
 
 
-def load_prompt(filename: str, default: str | None = None) -> str | None:
+def load_prompt(filename: str) -> str:
     """Load a system prompt from the prompts directory.
 
-    If the file doesn't exist and a default is provided, returns the default.
-    Otherwise, raises FileNotFoundError.
+    Load a required prompt from the Three Kingdoms scenario directory.
+
+    System prompts are scenario-owned; there is intentionally no global fallback.
     """
     repo_root = Path(__file__).resolve().parents[2]
-    scenario_path = repo_root / "scenarios" / "three-kingdoms" / "prompts" / filename
-    path = scenario_path if scenario_path.exists() else Path(__file__).parent / "prompts" / filename
-    if not path.exists() and default is not None:
-        return default
+    path = repo_root / "scenarios" / "three-kingdoms" / "prompts" / filename
     with open(path, encoding="utf-8") as f:
         return f.read().strip()
 
@@ -22,8 +20,6 @@ ADVISOR_SYSTEM_EN = load_prompt("advisor_en.md")
 # production importers (only its own test). 非线性摩擦目前由 V3 macro 层模拟。
 # 若恢复：模块与 prompts/alignment.md 必须一起恢复 —— load_prompt() 在 import
 # 时执行，缺文件会 FileNotFoundError 让整个应用起不来。
-NARRATIVE_SYSTEM = load_prompt("narrative.md")
-NARRATIVE_SYSTEM_EN = load_prompt("narrative_en.md")
 GLOBAL_NARRATIVE_SYSTEM = load_prompt("global_narrative.md")
 GLOBAL_NARRATIVE_SYSTEM_EN = load_prompt("global_narrative_en.md")
 # NPC_INTERPRETER_SYSTEM: deleted 2026-10-04 — histrategy/llm/npc_interpreter.py
@@ -44,8 +40,6 @@ MACRO_SIM_SYSTEM_EN = None
 KNOWN_PROMPTS = {
     "ADVISOR_SYSTEM": ADVISOR_SYSTEM,
     "ADVISOR_SYSTEM_EN": ADVISOR_SYSTEM_EN,
-    "NARRATIVE_SYSTEM": NARRATIVE_SYSTEM,
-    "NARRATIVE_SYSTEM_EN": NARRATIVE_SYSTEM_EN,
     "GLOBAL_NARRATIVE_SYSTEM": GLOBAL_NARRATIVE_SYSTEM,
     "GLOBAL_NARRATIVE_SYSTEM_EN": GLOBAL_NARRATIVE_SYSTEM_EN,
     "NPC_DECISION_SYSTEM": NPC_DECISION_SYSTEM,

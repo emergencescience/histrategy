@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from .adapter import LLMAdapter
 
 from .narrative_names import normalize_macro_delta_for_narrative
-from .prompt_loader import NARRATIVE_SYSTEM, NARRATIVE_SYSTEM_EN
 
 # ─── Narrative generation prompt (read-only, no state mutation) ──
 
@@ -60,31 +59,6 @@ class NarrativeEngine:
     def scenario(self, value: str):
         self._scenario = value
 
-    def _get_narrative_system_prompt(self, is_en: bool = False) -> str:
-        """Load the narrative system prompt, preferring a scenario-specific one."""
-        scenario = self._scenario
-        # Try scenario-specific prompts first
-        if scenario:
-            candidates = []
-            if is_en:
-                candidates = [
-                    Path(f"scenarios/{scenario}/prompts/narrative_en.md"),
-                    Path(f"scenarios/{scenario}/prompts/narrative.md"),
-                ]
-            else:
-                candidates = [
-                    Path(f"scenarios/{scenario}/prompts/narrative_zh.md"),
-                    Path(f"scenarios/{scenario}/prompts/narrative.md"),
-                ]
-            for p in candidates:
-                if p.is_file():
-                    return p.read_text(encoding="utf-8")
-
-        # Fall back to default prompts
-        if is_en:
-            return NARRATIVE_SYSTEM_EN if NARRATIVE_SYSTEM_EN else NARRATIVE_SYSTEM
-        return NARRATIVE_SYSTEM
-
     def _get_global_narrative_system_prompt(self, is_en: bool = False) -> str:
         """Load the global narrative system prompt, preferring a scenario-specific one."""
         from .prompt_loader import GLOBAL_NARRATIVE_SYSTEM, GLOBAL_NARRATIVE_SYSTEM_EN
@@ -99,7 +73,6 @@ class NarrativeEngine:
                 ]
             else:
                 candidates = [
-                    Path(f"scenarios/{scenario}/prompts/global_narrative_zh.md"),
                     Path(f"scenarios/{scenario}/prompts/global_narrative.md"),
                 ]
             for p in candidates:
@@ -109,119 +82,6 @@ class NarrativeEngine:
         if is_en:
             return GLOBAL_NARRATIVE_SYSTEM_EN if GLOBAL_NARRATIVE_SYSTEM_EN else GLOBAL_NARRATIVE_SYSTEM
         return GLOBAL_NARRATIVE_SYSTEM
-
-    # ── Turn Narrative ────────────────────────────────────────
-
-    def generate_turn_narrative(
-        self,
-        turn_result: TurnResult,
-        deviation: float = 0.0,
-        averted_events: list[str] | None = None,
-        world_state: WorldState | None = None,
-        room_id: str = "",
-    ) -> str:
-        """Generate a historical chronicle narrative from a turn's physics results.
-
-        Args:
-            turn_result: The complete output from TurnController.execute_turn()
-            deviation: The player's historical deviation score.
-            averted_events: List of event IDs that were averted.
-            world_state: Complete game world state (optional) for detailed context.
-
-        Returns:
-            A 文白相间 historical narrative string (200-400 chars).
-            Falls back to deterministic text if LLM unavailable.
-        """
-        if not self.llm_available or not self.llm:
-            return self._offline_narrative(turn_result)
-
-        # Build the prompt context from the TurnResult and WorldState
-        context = self._build_narrative_context(
-            turn_result,
-            deviation=deviation,
-            averted_events=averted_events,
-            world_state=world_state,
-        )
-
-        messages = [
-            {"role": "system", "content": self._get_narrative_system_prompt()},
-            {"role": "user", "content": context},
-        ]
-
-        try:
-            metadata = {
-                "turn": getattr(turn_result, "turn_number", 0),
-                "year": getattr(turn_result, "year", 207),
-                "season": turn_result.season.value if hasattr(turn_result.season, "value") else str(turn_result.season),
-                "category": "narrative",
-                "reason": "generate_turn_narrative",
-                "faction_id": getattr(turn_result, "player_faction_id", ""),
-                "room_id": room_id,
-            }
-            result = self.llm.chat(
-                messages,
-                temperature=0.75,
-                max_tokens=3072,
-                metadata=metadata,
-            )
-            return result.strip()
-        except Exception:
-            return self._offline_narrative(turn_result)
-
-    def generate_faction_narrative(
-        self,
-        ws: WorldState,
-        faction_id: str,
-        baseline,
-        macro_delta: dict | None = None,
-        decision: str = "",
-        commands: list | None = None,
-        room_id: str = "",
-    ) -> str:
-        """Generate a faction-specific narrative from baseline + macro results.
-
-        Used by QuarterlyResolver to produce per-faction narratives for the
-        shared timeline view. Falls back to deterministic text when LLM unavailable.
-        """
-
-        faction = ws.factions.get(faction_id)
-        fname = faction.name if faction else faction_id
-        fname_en = getattr(faction, "name_en", "") or ""
-
-        if not self.llm_available or not self.llm:
-            return self._offline_faction_narrative(fname, baseline, macro_delta or {}, name_en=fname_en)
-
-        # Build context
-        lines: list[str] = []
-        lines.append(f"Faction: {fname} ({faction_id})")
-        lines.append(f"Decision: {decision}")
-        if commands:
-            lines.append(f"Commands: {commands}")
-        lines.append(f"\nBaseline results: {baseline}")
-        if macro_delta:
-            safe_macro, _dropped = normalize_macro_delta_for_narrative(
-                macro_delta, ws, is_en=(self._language == "en")
-            )
-            lines.append(f"Macro adjustments: {safe_macro}")
-
-        system_prompt = self._get_narrative_system_prompt(is_en=(self._language == "en"))
-        if self._language == "en":
-            lines.append("\nIMPORTANT: Write the entire narrative in English.")
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": "\n".join(lines)},
-        ]
-
-        try:
-            result = self.llm.chat(
-                messages,
-                temperature=0.7,
-                max_tokens=1024,
-                metadata={"category": "narrative", "faction_id": faction_id, "room_id": room_id},
-            )
-            return result.strip()
-        except Exception:
-            return self._offline_faction_narrative(fname, baseline, macro_delta or {}, name_en=fname_en)
 
     def generate_global_narrative(
         self,
@@ -609,23 +469,6 @@ class NarrativeEngine:
 
         return "\n".join(lines)
 
-    def _offline_faction_narrative(
-        self,
-        faction_name: str,
-        baseline,
-        macro_delta: dict,
-        name_en: str = "",
-    ) -> str:
-        """Deterministic fallback narrative for a single faction."""
-        display_name = name_en if (self._language == "en" and name_en) else faction_name
-        parts = [f"{display_name} carried out their plans this quarter."]
-        # Try to extract battle info from baseline
-        if hasattr(baseline, "battles") and baseline.battles:
-            for b in baseline.battles:
-                if hasattr(b, "attacker_id") and b.attacker_id == faction_name:
-                    parts.append(f"They engaged in battle at {getattr(b, 'location', 'unknown')}.")
-        return " ".join(parts)
-
     def _build_narrative_context(
         self,
         tr: TurnResult,
@@ -777,32 +620,15 @@ class NarrativeEngine:
 
         return "\n".join(lines)
 
-    # ── Era formatting (scenario-aware) ────────────────────────
-
     # Era definitions for known scenarios: (reign_name, base_year)
     _ERA_MAP: dict[str, tuple[str, int]] = {
         "three-kingdoms": ("建安", 196),
         "nanming": ("弘光", 1645),
     }
 
-    def _format_era_line(self, year: int, season: str) -> str:
-        """Format an era-name line like '建安十二年春，天下纷争未休。'"""
-        era_info = self._ERA_MAP.get(self._scenario)
-        if era_info:
-            reign_name, base_year = era_info
-            era_year = year - base_year + 1  # era years are 1-indexed
-            if era_year < 1:
-                era_str = f"{reign_name}前{abs(era_year - 1)}年"
-            elif era_year == 1:
-                era_str = f"{reign_name}元年"
-            else:
-                era_str = f"{reign_name}{self._number_to_chinese(era_year)}年"
-            return f"{era_str}{season}，天下纷争未休。"
-        return f"{year}年{season}，天下纷争未休。"
-
     @staticmethod
     def _number_to_chinese(n: int) -> str:
-        """Convert a number < 100 to Chinese numerals (e.g. 12 -> 十二)."""
+        """Convert a number below 100 to Chinese numerals."""
         if n < 1 or n >= 100:
             return str(n)
         digits = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"]
@@ -812,119 +638,3 @@ class NarrativeEngine:
         t = n // 10
         u = n % 10
         return tens_digit[t] + digits[u]
-
-    def _offline_narrative(self, tr: TurnResult) -> str:
-        """Deterministic offline narrative from TurnResult data."""
-        parts: list[str] = []
-        is_en = self._language == "en"
-
-        # Header
-        if is_en:
-            parts.append(f"### {tr.year} {tr.season.cn.capitalize()} · Chronicle")
-            # Try to use era name if applicable
-            parts.append(f"Year {tr.year}, {tr.season.cn} — the realm remains in turmoil.")
-        else:
-            parts.append(f"### {tr.year}年{tr.season.cn} · 大事纪")
-            era_line = self._format_era_line(tr.year, tr.season.cn)
-            parts.append(era_line)
-
-        # Climate
-        not_normal = {tid: ev for tid, ev in tr.climate_events.items() if ev.value != "normal"}
-        if not_normal:
-            events_cn = {
-                "drought": "大旱",
-                "flood": "洪水",
-                "pestilence": "瘟疫",
-                "bumper_harvest": "丰年",
-                "cold_wave": "寒潮",
-            }
-            events_en = {
-                "drought": "Drought",
-                "flood": "Flood",
-                "pestilence": "Pestilence",
-                "bumper_harvest": "Bumper Harvest",
-                "cold_wave": "Cold Wave",
-            }
-            if is_en:
-                climate_desc = "; ".join(
-                    f"{tid} suffers {events_en.get(ev.value, ev.value)}" for tid, ev in not_normal.items()
-                )
-                parts.append(f"\n### Climate\n{climate_desc}.")
-            else:
-                climate_desc = "；".join(
-                    f"{tid}遭{events_cn.get(ev.value, ev.value)}" for tid, ev in not_normal.items()
-                )
-                parts.append(f"\n### 天时气候\n{climate_desc}。")
-        else:
-            if is_en:
-                parts.append("\n### Climate\nFavorable weather, bountiful harvest.")
-            else:
-                parts.append("\n### 天时气候\n是岁风调雨顺，五谷丰登。")
-
-        # Battles
-        if tr.battles:
-            if is_en:
-                parts.append("\n### Military Affairs")
-            else:
-                parts.append("\n### 兵争武事")
-            battle_results_cn = {
-                "decisive_victory": "大破之",
-                "victory": "击败之",
-                "draw": "两军相持不下",
-                "defeat": "败绩",
-                "decisive_defeat": "大败而归",
-            }
-            battle_results_en = {
-                "decisive_victory": "decisively crushed",
-                "victory": "defeated",
-                "draw": "fought to a draw against",
-                "defeat": "was defeated by",
-                "decisive_defeat": "suffered a crushing defeat by",
-            }
-            for b in tr.battles:
-                atk_loss = sum(b.attacker_casualties.values())
-                def_loss = sum(b.defender_casualties.values())
-                if is_en:
-                    result_en = battle_results_en.get(b.result.value, "engaged")
-                    parts.append(
-                        f"{b.attacker_id} {result_en} {b.defender_id} at {b.location}. "
-                        f"Attacker lost {atk_loss}, defender lost {def_loss}."
-                    )
-                else:
-                    result_cn = battle_results_cn.get(b.result.value, "交战")
-                    parts.append(
-                        f"{b.attacker_id}军攻{b.defender_id}于{b.location}，{result_cn}。"
-                        f"攻方折兵{atk_loss}，守方损兵{def_loss}。"
-                    )
-                if b.territory_captured:
-                    if is_en:
-                        parts.append(f"{b.location} falls to {b.attacker_id}.")
-                    else:
-                        parts.append(f"{b.location}易手，归{b.attacker_id}所有。")
-
-        # Character events — 死讯不入叙事（2026-10-12 用户裁定）。
-        # 这里过去会写「{name}于{year}年病故。」，是生产环境「孙坚、袁绍、董卓…
-        # 俱病故」那串废话的直接来源之一。人物生死不再出现在任何叙事路径上。
-
-        # Resource summary
-        if tr.resource_changes:
-            if is_en:
-                parts.append("\n### Realm Overview")
-            else:
-                parts.append("\n### 天下态势")
-            for fid, changes in tr.resource_changes.items():
-                food = changes.get("food_delta", 0)
-                tax = changes.get("tax_revenue", 0)
-                spent = changes.get("treasury_spent", 0)
-                if food or tax or spent:
-                    if is_en:
-                        parts.append(f"{fid}: Food{food:+d} Tax+{tax} Spent{spent}")
-                    else:
-                        parts.append(f"{fid}: 粮草{food:+d} 税收+{tax} 支出{spent}")
-
-        if is_en:
-            parts.append(f"\n### Historian's Judgment\nYear {tr.year}, {tr.season.cn} — the board is set.")
-        else:
-            parts.append(f"\n### 史官评曰\n{tr.year}年{tr.season.cn}之局，诸君且观后变。")
-
-        return "\n".join(parts)

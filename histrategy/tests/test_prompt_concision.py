@@ -43,12 +43,9 @@ def test_npc_decision_has_hard_concision_rules(path):
     "path,expected,forbidden",
     [
         (P / "global_narrative.md", "90-150 字", "180-300 字"),
-        (S / "nanming" / "prompts" / "global_narrative_zh.md", "90-150 字", "180-300 字"),
+        (S / "nanming" / "prompts" / "global_narrative.md", "90-150 字", "180-300 字"),
         (P / "global_narrative_en.md", "60-120 words", "120-240 words"),
-        (P / "narrative.md", "60-125 字", "120-250 字"),
-        (S / "nanming" / "prompts" / "narrative_zh.md", "60-125 字", "120-250 字"),
-        (P / "narrative_en.md", "45-90 words", "90-180 words"),
-    ],
+            ],
 )
 def test_narrative_length_budgets_halved(path, expected, forbidden):
     txt = _read(path)
