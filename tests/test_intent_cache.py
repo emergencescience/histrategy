@@ -272,10 +272,13 @@ class TestPrecomputeEndpoint:
 
     def test_precompute_disabled_by_default(self, client):
         """Precompute returns feature_disabled when flag is off."""
-        resp = client.post("/api/intent/precompute", json={
-            "suggestion_id": "cao_t5_attack",
-            "command_text": "进攻新野",
-        })
+        resp = client.post(
+            "/api/intent/precompute",
+            json={
+                "suggestion_id": "cao_t5_attack",
+                "command_text": "进攻新野",
+            },
+        )
         assert resp.status_code == 200
         data = resp.json()
         assert data["ok"]
@@ -285,15 +288,48 @@ class TestPrecomputeEndpoint:
     def test_precompute_enabled(self, client, monkeypatch):
         """Precompute returns precomputing status when flag is on."""
         monkeypatch.setenv("HISTRATEGY_PRECOMPUTE_INTENT", "true")
+        from types import SimpleNamespace
 
-        resp = client.post("/api/intent/precompute", json={
-            "suggestion_id": "cao_t5_attack",
-            "command_text": "进攻新野",
-            "game_id": "test-room",
-            "faction_id": "cao",
-        })
+        room = SimpleNamespace(
+            id="test-room", quarter_number=3, scenario="three-kingdoms", metadata={}, world_state=None
+        )
+        monkeypatch.setattr("histrategy.server.room_manager._get_room", lambda room_id: room)
+        seen = {}
+        adapter = SimpleNamespace(is_available=True, set_room_context=lambda *a, **kw: seen.update(context=a))
+        monkeypatch.setattr("histrategy.llm.adapter.LLMAdapter", lambda: adapter)
+        monkeypatch.setattr("histrategy.server.intent_cache.precompute_and_cache", lambda **kw: seen.update(kw))
+
+        resp = client.post(
+            "/api/intent/precompute",
+            json={
+                "suggestion_id": "cao_t5_attack",
+                "command_text": "进攻新野",
+                "game_id": "test-room",
+                "faction_id": "cao",
+            },
+        )
         assert resp.status_code == 200
         data = resp.json()
         assert data["ok"]
         assert data["reason"] == "precomputing"
         assert not data["cached"]
+        assert seen["context"] == ("test-room", 4, "three-kingdoms")
+        assert seen["llm_adapter"] is adapter
+
+    def test_precompute_rejects_missing_room_before_model_call(self, client, monkeypatch):
+        monkeypatch.setenv("HISTRATEGY_PRECOMPUTE_INTENT", "true")
+        monkeypatch.setattr("histrategy.server.room_manager._get_room", lambda room_id: None)
+
+        def forbidden():
+            raise AssertionError("Do not start an unattributable model request")
+
+        monkeypatch.setattr("histrategy.llm.adapter.LLMAdapter", forbidden)
+        data = client.post(
+            "/api/intent/precompute",
+            json={
+                "suggestion_id": "test",
+                "command_text": "进攻新野",
+                "game_id": "missing",
+            },
+        ).json()
+        assert data == {"ok": False, "error": "Game not found"}

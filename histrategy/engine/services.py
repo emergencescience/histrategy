@@ -115,6 +115,11 @@ class EngineServices:
                         self._intent_llm = llm
                 except Exception:
                     self._intent_llm = llm
+                if self._intent_llm is not llm and hasattr(self._intent_llm, "set_room_context"):
+                    self._intent_llm.set_room_context(
+                        getattr(llm, "current_room_id", None), getattr(llm, "current_quarter", 0),
+                        self.scenario, lang=getattr(llm, "current_lang", "zh"),
+                    )
                 from ..parser.intent import IntentParser
 
                 self.intent_parser = IntentParser(self._intent_llm, scenario=self.scenario)

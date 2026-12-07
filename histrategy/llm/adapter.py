@@ -252,6 +252,8 @@ class LLMAdapter:
 
         import time
 
+        attempt_error_logged = False
+
         @retry(
             retry=retry_if_exception_type((httpx.TimeoutException, httpx.HTTPStatusError)),
             wait=wait_exponential(multiplier=1, min=2, max=30),
@@ -259,24 +261,28 @@ class LLMAdapter:
             reraise=True,
         )
         def _do_chat():
+            nonlocal attempt_error_logged
+            attempt_error_logged = False
             start = time.perf_counter()
+            resp = None
             body = {
                 "model": self.model,
                 "messages": messages,
                 "temperature": temperature,
                 "max_tokens": max_tokens,
             }
-            # Doubao Seed 2.1 turbo disables reasoning tokens for faster responses
             if self.provider_name == "doubao":
                 body["thinking"] = {"type": "disabled"}
-            resp = self.client.post(
-                "/chat/completions",
-                json=body,
-            )
-            latency = time.perf_counter() - start
-            self._logger.info("LLM chat response: status=%d latency=%.1fs", resp.status_code, latency)
-            resp.raise_for_status()
-            return resp, latency
+            try:
+                resp = self.client.post("/chat/completions", json=body)
+                latency = time.perf_counter() - start
+                self._logger.info("LLM chat response: status=%d latency=%.1fs", resp.status_code, latency)
+                resp.raise_for_status()
+                return resp, latency
+            except Exception as exc:
+                self._record_error_and_log(messages, exc, time.perf_counter() - start, resp, metadata=metadata)
+                attempt_error_logged = True
+                raise
 
         start_time = time.perf_counter()
         response = None
@@ -305,7 +311,8 @@ class LLMAdapter:
                 status,
                 str(e)[:200],
             )
-            self._record_error_and_log(messages, e, latency, response, metadata=metadata)
+            if not attempt_error_logged:
+                self._record_error_and_log(messages, e, latency, response, metadata=metadata)
             raise
 
     def chat_stream(
@@ -446,7 +453,13 @@ class LLMAdapter:
                     for chunk in _consume_stream(response):
                         full_content.append(chunk)
                         yield chunk
-            except httpx.HTTPStatusError:
+            except httpx.HTTPStatusError as format_error:
+                if format_error.response.status_code not in (400, 422):
+                    raise
+                self._record_error_and_log(
+                    messages, format_error, time.perf_counter() - start_time,
+                    format_error.response, metadata=metadata,
+                )
                 # Provider may not support stream_options.include_usage → plain retry
                 body_without = {k: v for k, v in stream_body.items() if k != "stream_options"}
                 with self.client.stream(
@@ -459,30 +472,6 @@ class LLMAdapter:
                     for chunk in _consume_stream(response):
                         full_content.append(chunk)
                         yield chunk
-            except GeneratorExit:
-                # Client disconnected mid-stream: the LLM call was STILL BILLED,
-                # so record what we consumed (truncated). Without this the call
-                # silently disappears from llm_call_log — an accounting gap.
-                _lat = time.perf_counter() - start_time
-                _text = "".join(full_content)
-                self._logger.warning(
-                    "LLM chat_stream TRUNCATED (client disconnect): provider=%s model=%s chars=%d",
-                    self.provider_name,
-                    self.model,
-                    len(_text),
-                )
-                try:
-                    self._log_llm_call_to_db(
-                        messages,
-                        _text,
-                        _build_stream_stats(usage_box[0], _text, messages, _lat),
-                        _lat,
-                        metadata,
-                        error="truncated_client_disconnect",
-                    )
-                except Exception as _log_err:
-                    self._logger.warning("chat_stream truncated DB log failed: %s", _log_err)
-                raise
 
             latency = time.perf_counter() - start_time
             full_text = "".join(full_content)
@@ -505,6 +494,31 @@ class LLMAdapter:
                 )
             except Exception as _log_err:
                 self._logger.warning("chat_stream DB log failed: %s", _log_err)
+        except GeneratorExit:
+            # Client disconnected mid-stream: the LLM call was STILL BILLED,
+            # so record what we consumed (truncated). Without this the call
+            # silently disappears from llm_call_log — an accounting gap.
+            _lat = time.perf_counter() - start_time
+            _text = "".join(full_content)
+            self._logger.warning(
+                "LLM chat_stream TRUNCATED (client disconnect): provider=%s model=%s chars=%d",
+                self.provider_name,
+                self.model,
+                len(_text),
+            )
+            try:
+                self._log_llm_call_to_db(
+                    messages,
+                    _text,
+                    _build_stream_stats(usage_box[0], _text, messages, _lat),
+                    _lat,
+                    metadata,
+                    error="truncated_client_disconnect",
+                )
+            except Exception as _log_err:
+                self._logger.warning("chat_stream truncated DB log failed: %s", _log_err)
+            raise
+
         except Exception as e:
             latency = time.perf_counter() - start_time
             self._logger.error(
@@ -527,7 +541,7 @@ class LLMAdapter:
                     "cached_tokens": 0,
                 }
                 self._log_llm_call_to_db(
-                    messages, "", stats, latency, metadata, error=str(e)[:500]
+                    messages, "".join(full_content), stats, latency, metadata, error=str(e)[:500]
                 )
             except Exception as _log_err:
                 self._logger.warning("chat_stream error DB log failed: %s", _log_err)
@@ -604,6 +618,7 @@ class LLMAdapter:
             return self._extract_json(content)
         except Exception as e:
             latency = time.perf_counter() - start_time
+            self._record_error_and_log(messages, e, latency, response, metadata=metadata)
             # Schema support varies across OpenAI-compatible providers. Retry
             # with JSON-object mode first; only plain JSON-mode failures drop
             # response_format entirely.
@@ -625,8 +640,8 @@ class LLMAdapter:
                         payload["response_format"] = retry_format
                     else:
                         payload.pop("response_format", None)
+                    retry_start = time.perf_counter()
                     try:
-                        retry_start = time.perf_counter()
                         response2 = self.client.post(
                             "/chat/completions",
                             json=payload,
@@ -641,6 +656,9 @@ class LLMAdapter:
                         content2 = data2["choices"][0]["message"]["content"]
                         return self._extract_json(content2)
                     except Exception as retry_e:
+                        self._record_error_and_log(
+                            messages, retry_e, time.perf_counter() - retry_start, retry_response, metadata=metadata
+                        )
                         self._logger.error(
                             "chat_structured fallback failed: %s", retry_e
                         )
@@ -649,7 +667,6 @@ class LLMAdapter:
                             and 400 <= retry_response.status_code < 500
                         ):
                             break
-            self._record_error_and_log(messages, e, latency, response, metadata=metadata)
             raise
 
     def _extract_json(self, text: str) -> dict:
@@ -772,7 +789,7 @@ class LLMAdapter:
             if not cached_tokens:
                 cached_tokens = usage.get("prompt_cache_hit_tokens", 0) or 0
 
-            self.last_call_stats = {
+            stats = {
                 "provider": self.provider_name,
                 "model": self.model,
                 "latency": latency,
@@ -783,13 +800,16 @@ class LLMAdapter:
                 "cached_tokens": cached_tokens,
             }
 
+            self.last_call_stats = stats
             # Update cumulative counters (GIL-protected, safe for moderate concurrency)
             self.total_prompt_tokens += prompt_tokens
             self.total_completion_tokens += completion_tokens
             self.total_all_tokens += total_tokens
             self.total_calls += 1
 
-            self._write_to_log_files(messages, response_data, latency, self.last_call_stats, metadata=metadata)
+            content = response_data.get("choices", [{}])[0].get("message", {}).get("content", "")
+            self._log_llm_call_to_db(messages, content, stats, latency, metadata, error=None)
+            self._write_to_log_files(messages, response_data, latency, stats, metadata=metadata)
         except Exception as e:
             import sys
 
@@ -910,8 +930,6 @@ class LLMAdapter:
             with open(log_path, "a", encoding="utf-8") as f:
                 f.writelines(log_entry)
 
-            # 3. Write to database llm_call_log (H14b)
-            self._log_llm_call_to_db(messages, content, stats, latency, metadata, error=None)
 
         except Exception as e:
             import sys
@@ -934,6 +952,7 @@ class LLMAdapter:
             meta = metadata or {}
             room_id = meta.get("room_id") or self.current_room_id
             if not room_id or room_id == "unknown":
+                self._logger.warning("llm_log_missing_room_context category=%s", meta.get("category", "unknown"))
                 return
             quarter_number = meta.get("quarter_number", self.current_quarter)
             call_type = meta.get("category", meta.get("call_type", "unknown"))
@@ -980,9 +999,7 @@ class LLMAdapter:
                 faction_id=faction_id,
             )
         except Exception as e:
-            import sys
-
-            print(f"[Warning] Failed to write LLM call to DB: {e}", file=sys.stderr)
+            self._logger.error("llm_log_persistence_failed: %s", e, exc_info=True)
 
     def _record_error_and_log(
         self,
@@ -994,7 +1011,7 @@ class LLMAdapter:
     ) -> None:
         """Log LLM call errors to self.last_call_stats and write to logs."""
         try:
-            self.last_call_stats = {
+            stats = {
                 "provider": self.provider_name,
                 "model": self.model,
                 "latency": latency,
@@ -1006,6 +1023,11 @@ class LLMAdapter:
                 "error": str(exception),
             }
 
+            self.last_call_stats = stats
+            self._log_llm_call_to_db(
+                messages, response.text if response is not None else "", stats,
+                latency, metadata, error=str(exception),
+            )
             self._write_error_to_log_files(messages, exception, latency, response, metadata=metadata)
         except Exception as log_err:
             import sys
@@ -1025,12 +1047,15 @@ class LLMAdapter:
         from pathlib import Path
 
         try:
-            try:
-                from ..state.world_state import get_data_dir
+            if self._data_dir_override:
+                log_dir = Path(self._data_dir_override) / "logs"
+            else:
+                try:
+                    from ..state.world_state import get_data_dir
 
-                log_dir = get_data_dir() / "logs"
-            except ImportError:
-                log_dir = Path(__file__).parent.parent.parent / "logs"
+                    log_dir = get_data_dir() / "logs"
+                except ImportError:
+                    log_dir = Path(__file__).parent.parent.parent / "logs"
             log_dir.mkdir(parents=True, exist_ok=True)
 
             timestamp_str = datetime.now().isoformat()
@@ -1122,23 +1147,6 @@ class LLMAdapter:
             with open(log_path, "a", encoding="utf-8") as f:
                 f.writelines(log_entry)
 
-            # 3. Write to database llm_call_log (H14b) — error case
-            self._log_llm_call_to_db(
-                messages,
-                response_content=response_body if response_body else "",
-                stats={
-                    "provider": self.provider_name,
-                    "model": self.model,
-                    "prompt_tokens": 0,
-                    "completion_tokens": 0,
-                    "total_tokens": 0,
-                    "reasoning_tokens": 0,
-                    "cached_tokens": 0,
-                },
-                latency=latency,
-                metadata=metadata,
-                error=str(exception),
-            )
 
         except Exception as e:
             import sys

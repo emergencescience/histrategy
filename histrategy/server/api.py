@@ -750,6 +750,8 @@ def create_app(llm_provider: str | None = None) -> Any:
         from histrategy.llm.advisor import StrategicAdvisor
 
         lang_meta = getattr(room, "metadata", {}).get("lang", "zh")
+        if hasattr(llm, "set_room_context"):
+            llm.set_room_context(room.id, room.quarter_number + 1, room.scenario, lang=lang_meta)
         advisor = StrategicAdvisor(llm, language=lang_meta, scenario=room.scenario)
         result = advisor.advise_player_structured(local_state, personality=personality, goal=goal)
         result["ok"] = True
@@ -886,6 +888,8 @@ def create_app(llm_provider: str | None = None) -> Any:
         # 就没有任何纠正手段。
         lang_meta = _resolve_advisor_lang(lang, room)
 
+        if hasattr(llm, "set_room_context"):
+            llm.set_room_context(room.id, room.quarter_number + 1, room.scenario, lang=lang_meta)
         advisor = StrategicAdvisor(llm, language=lang_meta, scenario=room.scenario)
 
         # Sync generator (runs in FastAPI's threadpool — does NOT block the event
@@ -1413,12 +1417,17 @@ def create_app(llm_provider: str | None = None) -> Any:
                 "suggestion_id": suggestion_id,
             }
 
+        if room is None:
+            return {"ok": False, "error": "Game not found"}
+
         # Spawn background precompute
         llm = None
         try:
             from histrategy.llm.adapter import LLMAdapter
 
             llm = LLMAdapter()
+            llm.set_room_context(room.id, room.quarter_number + 1, room.scenario,
+                                 lang=getattr(room, "metadata", {}).get("lang", "zh"))
             if not llm.is_available:
                 llm = None
         except Exception:

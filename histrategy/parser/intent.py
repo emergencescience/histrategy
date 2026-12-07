@@ -611,6 +611,7 @@ class IntentParser:
                     ),
                     temperature=0.1,
                     max_tokens=4096,
+                    metadata={"category": "intent_parse", "faction_id": faction_id},
                 )
                 return result
             except Exception:
@@ -619,6 +620,7 @@ class IntentParser:
                         msgs,
                         temperature=0.1,
                         max_tokens=4096,
+                        metadata={"category": "intent_parse", "faction_id": faction_id},
                     )
                     return self._extract_json(result)
                 except Exception:

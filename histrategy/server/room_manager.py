@@ -442,7 +442,10 @@ def submit_decision(
     try:
         from histrategy.parser.intent import IntentParser
 
-        llm = _get_llm()  # V3: use LLM for intent parsing; falls back to keyword if unavailable
+        llm = _get_llm()
+        if hasattr(llm, "set_room_context"):
+            llm.set_room_context(room.id, room.quarter_number + 1, room.scenario,
+                                 lang=getattr(room, "metadata", {}).get("lang", "zh"))
         parser = IntentParser(llm_adapter=llm, scenario=room.scenario)
         # Pass world_state so unknown and non-owned targets are rejected.
         ws_for_parse = room.world_state if hasattr(room, "world_state") else None
@@ -450,30 +453,6 @@ def submit_decision(
         if parsed:
             parsed_commands = [c.to_dict() if hasattr(c, "to_dict") else c for c in parsed]
             slot.pending_commands = parsed_commands
-        # ── Log intent parse for debug traceability ──
-        try:
-            import json as _json
-
-            from histrategy.db.models import log_llm_call
-
-            log_llm_call(
-                room_id=room.id,
-                quarter_number=room.quarter_number,
-                call_type="policy_parse",
-                provider="keyword_parser",
-                model="keyword",
-                prompt_tokens=0,
-                completion_tokens=len(_json.dumps(parsed, ensure_ascii=False)) if parsed else 0,
-                total_tokens=len(_json.dumps(parsed, ensure_ascii=False)) if parsed else 0,
-                latency_ms=0,
-                user_prompt=decision,
-                response=_json.dumps([c.to_dict() if hasattr(c, "to_dict") else c for c in parsed], ensure_ascii=False)
-                if parsed
-                else "[]",
-                faction_id=faction_id,
-            )
-        except Exception as _log_err:
-            pass  # non-critical
     except Exception as parse_err:
         logger.warning(f"Intent parse failed for {faction_id}: {parse_err}")
     _try_save(room)
