@@ -74,6 +74,8 @@ class StateApplier:
         delta: dict,
         world_state: WorldState,
         baseline: object = None,
+        *,
+        battle_orders=None,
     ) -> dict:
         """Apply a MacroPolicyEngine delta to a symmetric-mode WorldState.
 
@@ -115,8 +117,14 @@ class StateApplier:
                 summary["morale_changes"] += 1
 
         # 2) Battle results → deterministic casualty + territory settlement.
+        used_orders = set()
+        for battle in getattr(baseline, "battles", None) or []:
+            actor = getattr(battle, "attacker_id", "")
+            if actor in ws.armies:
+                actor = ws.armies[actor].faction_id
+            used_orders.add((actor, getattr(battle, "location", "")))
         for br in delta.get("battle_results", []):
-            _settle_battle(br, ws, fmap, tmap, summary)
+            _settle_battle(br, ws, fmap, tmap, summary, battle_orders=battle_orders, used_orders=used_orders)
         # 3) NPC autonomous economic/military actions.
         for nfa in delta.get("npc_faction_actions", []):
             _apply_npc_faction_action(nfa, ws, fmap, summary)
@@ -280,13 +288,14 @@ def _apply_morale_event(me: dict, ws) -> None:
 # ═══════════════════════════════════════════════════════════════
 
 
-def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
+def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict, *, battle_orders=None, used_orders=None) -> None:
     """Settle one battle_results entry against scalar faction strength.
 
     Force-ratio grounded: the LLM narrates, but Python decides how many
     troops die and whether a city actually changes hands.
     """
     br.pop("graph_check", None)
+    br.pop("order_check", None)
     loc = tmap.get(br.get("location", ""), br.get("location", ""))
     territory = ws.territories.get(loc)
     # Persist canonical identifiers so receipts never depend on model aliases.
@@ -329,7 +338,27 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
 
     from histrategy_engine.military.attack_access import check_attack_access
 
-    access = check_attack_access(ws, atk, loc)
+    source = None
+    if battle_orders is not None:
+        order = next((item for item in battle_orders if item.attacker == atk and item.target == loc), None)
+        reason = None
+        if order is None:
+            reason = "no_confirmed_attack"
+        elif (atk, loc) in used_orders:
+            reason = "attack_already_settled"
+        elif order.defender != dfd:
+            reason = "stale_attack_order"
+        if reason:
+            br["order_check"] = {"allowed": False, "reason": reason}
+            br["territory_captured"] = False
+            br["result"] = "blocked"
+            br["settled"] = {"captured": False, "reason": reason, "attacker_losses": 0, "defender_losses": 0}
+            return
+        br["order_check"] = {"allowed": True, **order.to_dict()}
+        used_orders.add((atk, loc))
+        source = order.source or None
+
+    access = check_attack_access(ws, atk, loc, source_id=source)
     br["graph_check"] = access.to_dict()
     if not access.allowed or territory.owner_id != dfd:
         # Impossible or stale battles must not consume troops before rejection.

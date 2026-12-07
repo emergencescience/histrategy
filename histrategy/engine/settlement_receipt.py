@@ -96,6 +96,9 @@ def build_settlement_receipt(
             "attacker_losses": max(0, int(settled.get("attacker_losses", 0) or 0)),
             "defender_losses": max(0, int(settled.get("defender_losses", 0) or 0)),
         }
+        order_check = _battle_value(battle, "order_check")
+        if order_check is not None:
+            entry["order_check"] = deepcopy(order_check)
         graph_check = _battle_value(battle, "graph_check")
         if graph_check is not None:
             entry["graph_check"] = deepcopy(graph_check)
@@ -197,6 +200,10 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
             )
     for battle in receipt.get("failed_captures", []):
         access_failures = {
+            "no_confirmed_attack": ("没有匹配的已提交进攻命令", "no matching submitted attack order"),
+            "attack_already_settled": ("本回合该进攻已结算", "attack already settled this turn"),
+            "stale_attack_order": ("进攻命令的目标归属已变化", "attack order no longer matches ownership"),
+            "invalid_source": ("出发地已不属己方", "source is no longer owned"),
             "not_adjacent": ("没有符合规则的进攻连接", "no eligible attack connection"),
             "already_owned": ("目标已属己方", "target is already owned"),
             "defender_not_owner": ("守军与当前归属不符", "defender does not own the target"),

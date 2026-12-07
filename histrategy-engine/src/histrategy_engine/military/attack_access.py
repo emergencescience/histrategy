@@ -16,7 +16,9 @@ class AttackAccess:
         return {"rule": "attack_access_v1", **asdict(self)}
 
 
-def check_attack_access(world_state, attacker_id: str, target_id: str) -> AttackAccess:
+def check_attack_access(
+    world_state, attacker_id: str, target_id: str, *, source_id: str | None = None
+) -> AttackAccess:
     """Require an owned neighboring city or the existing port-to-port rule.
 
     Territory ownership is authoritative; faction.territories may be stale.
@@ -33,6 +35,10 @@ def check_attack_access(world_state, attacker_id: str, target_id: str) -> Attack
         for tid, territory in world_state.territories.items()
         if territory.owner_id == attacker_id
     )
+    if source_id is not None:
+        if source_id not in owned:
+            return AttackAccess(False, "invalid_source", attacker_id, target_id, source=source_id)
+        owned = [source_id]
     for source_id in owned:
         source = world_state.territories[source_id]
         if target_id in source.neighbors:

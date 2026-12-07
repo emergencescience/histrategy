@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from histrategy_engine.military.attack_access import check_attack_access
+from histrategy_engine.military.battle_orders import compile_battle_orders
 from histrategy_engine.world import Command, FactionState, Territory, WorldState
 
 from histrategy.engine.decision_bus import DecisionResult
@@ -13,6 +14,7 @@ from histrategy.engine.settlement_receipt import build_settlement_receipt, recei
 from histrategy.engine.state_applier import StateApplier
 from histrategy.llm.narrative import NarrativeEngine
 from histrategy.parser.intent import IntentParser
+from histrategy.policy.policy_parser import PolicyParser
 
 
 def world(connected=True):
@@ -104,7 +106,8 @@ def test_impossible_battle_has_no_losses_or_capture(fault, reason):
 
 
 @pytest.mark.parametrize("connected", [True, False])
-def test_confirmed_command_to_graph_settlement_delta_and_narrative(monkeypatch, connected):
+@pytest.mark.parametrize("parser_kind", ["intent", "policy"])
+def test_confirmed_command_to_graph_settlement_delta_and_narrative(monkeypatch, connected, parser_kind):
     ws = world(connected)
     prompts = []
 
@@ -117,7 +120,7 @@ def test_confirmed_command_to_graph_settlement_delta_and_narrative(monkeypatch, 
 
     baseline = SimpleNamespace(battles=[], notable_events=[], resource_changes={})
     resolver = QuarterlyResolver(
-        intent_parser=IntentParser(None),
+        intent_parser=IntentParser(None) if parser_kind == "intent" else PolicyParser(None),
         turn_controller=SimpleNamespace(execute_multi_faction_turn=lambda *a, **kw: baseline),
         macro_policy_engine=object(),
         state_applier=StateApplier(),
@@ -138,6 +141,7 @@ def test_confirmed_command_to_graph_settlement_delta_and_narrative(monkeypatch, 
     )
     receipt = result.settlement_receipt
     battle = receipt["battles"][0]
+    assert battle["order_check"]["command_id"] == "offline-graph-loop:1:cao:0"
     assert battle["graph_check"]["allowed"] is connected
     assert bool(receipt["captures"]) is connected
     assert receipt["final_owners"]["city"] == ("cao" if connected else "shu")
@@ -178,3 +182,85 @@ def test_second_rejected_battle_is_not_reported_as_another_capture():
     assert receipt["battles"][1]["reason"] == "already_owned"
     assert receipt["battles"][1]["attacker_losses"] == receipt["battles"][1]["defender_losses"] == 0
     assert summary["battles_settled"] == 1
+
+
+@pytest.mark.parametrize(
+    "commands",
+    [
+        [],
+        [{"type": "rest", "params": {}}],
+        [{"type": "declare_war", "params": {"target": "shu"}}],
+        [{"type": "military_posture", "params": {"stance": "offensive"}}],
+    ],
+)
+def test_model_cannot_invent_attack_without_specific_order(commands):
+    ws = world()
+    orders = compile_battle_orders(ws, {"cao": commands}, "room:1")
+    delta = proposal()
+    delta["battle_results"][0]["order_check"] = {"allowed": True, "command_id": "forged"}
+    before = {fid: f.strength_actual for fid, f in ws.factions.items()}
+    summary = StateApplier.apply_macro_delta(delta, ws, battle_orders=orders)
+    assert summary["troops_lost"] == 0
+    assert delta["battle_results"][0]["settled"]["reason"] == "no_confirmed_attack"
+    assert {fid: f.strength_actual for fid, f in ws.factions.items()} == before
+    assert ws.territories["city"].owner_id == "shu"
+
+
+def test_order_does_not_authorize_another_city():
+    ws = world()
+    ws.territories["other"] = Territory(id="other", name="另一城", owner_id="shu", neighbors=["home"])
+    orders = compile_battle_orders(ws, {"cao": [{"type": "attack", "params": {"target_territory": "city"}}]}, "room:1")
+    delta = proposal()
+    delta["battle_results"][0]["location"] = "other"
+    summary = StateApplier.apply_macro_delta(delta, ws, battle_orders=orders)
+    assert summary["battles_settled"] == 0
+    assert ws.territories["other"].owner_id == "shu"
+
+
+def test_baseline_combat_cannot_be_settled_again_by_macro_model():
+    ws = world()
+    orders = compile_battle_orders(ws, {"cao": [{"type": "attack", "params": {"target_territory": "city"}}]}, "room:1")
+    baseline = SimpleNamespace(battles=[SimpleNamespace(attacker_id="cao", location="city")])
+    delta = proposal()
+    summary = StateApplier.apply_macro_delta(delta, ws, baseline, battle_orders=orders)
+    assert summary["battles_settled"] == summary["troops_lost"] == 0
+    assert delta["battle_results"][0]["settled"]["reason"] == "attack_already_settled"
+
+
+def test_bound_source_must_still_be_owned_at_execution():
+    ws = world()
+    orders = compile_battle_orders(
+        ws, {"cao": [{"type": "attack", "params": {"target_territory": "city", "source_territory": "home"}}]}, "room:1"
+    )
+    ws.territories["alternate"] = Territory(id="alternate", name="另一出发城", owner_id="cao", neighbors=["city"])
+    ws.territories["home"].owner_id = "shu"
+    delta = proposal()
+    summary = StateApplier.apply_macro_delta(delta, ws, battle_orders=orders)
+    assert summary["battles_settled"] == 0
+    assert delta["battle_results"][0]["settled"]["reason"] == "invalid_source"
+
+
+def test_duplicate_macro_battle_consumes_order_only_once():
+    ws = world()
+    orders = compile_battle_orders(ws, {"cao": [{"type": "attack", "params": {"target_territory": "city"}}]}, "room:1")
+    delta = proposal()
+    delta["battle_results"].append(deepcopy(delta["battle_results"][0]))
+    summary = StateApplier.apply_macro_delta(delta, ws, battle_orders=orders)
+    assert summary["battles_settled"] == 1
+    assert delta["battle_results"][1]["settled"]["reason"] == "attack_already_settled"
+
+
+def test_npc_order_authorizes_attack_while_player_only_defends():
+    ws = world()
+    orders = compile_battle_orders(
+        ws,
+        {
+            "cao": [{"type": "defend", "params": {"territory": "home"}}],
+            "shu": [{"type": "attack", "params": {"target_territory": "home"}}],
+        },
+        "room:1",
+    )
+    delta = {"battle_results": [{"location": "home", "attacker": "shu", "defender": "cao"}]}
+    summary = StateApplier.apply_macro_delta(delta, ws, battle_orders=orders)
+    assert summary["battles_settled"] == 1
+    assert delta["battle_results"][0]["order_check"]["attacker"] == "shu"

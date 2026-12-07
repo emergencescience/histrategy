@@ -201,6 +201,14 @@ class QuarterlyResolver:
         _before_owners = ownership_snapshot(world_state)
         _before_snapshots = _snapshot_factions(world_state)
 
+        # Submitted structured commands use command validation even when the
+        # free-text parser is PolicyParser, which has a different command schema.
+        from histrategy.parser.intent import IntentParser
+
+        submitted_parser = self.intent_parser
+        if not callable(getattr(submitted_parser, "revalidate", None)):
+            submitted_parser = IntentParser(None, scenario=getattr(room, "scenario", "three-kingdoms"))
+
         # ── Step 1: 解析所有势力决策 ──
         all_commands: dict[str, list] = {}
         all_decisions: dict[str, str] = {}
@@ -208,15 +216,15 @@ class QuarterlyResolver:
         for faction_id, dr in decisions.items():
             all_decisions[faction_id] = dr.decision_text
             if dr.commands:
-                if dr.source == "human" and self.intent_parser:
+                if dr.source == "human":
                     # Submit-time parsing is reusable, but ownership may have
                     # changed before settlement. Revalidate without another LLM call.
-                    all_commands[faction_id] = self.intent_parser.revalidate(
+                    all_commands[faction_id] = submitted_parser.revalidate(
                         copy.deepcopy(dr.commands),
                         faction_id,
                         world_state,
                     )
-                    _warns = getattr(self.intent_parser, "_validation_warnings", None)
+                    _warns = getattr(submitted_parser, "_validation_warnings", None)
                     if _warns:
                         parse_warnings.setdefault(faction_id, []).extend(_warns)
                 else:
@@ -241,7 +249,7 @@ class QuarterlyResolver:
                         if cached:
                             # A cache hit saves the LLM call, not validation.
                             # Recheck aliases, map membership, and ownership.
-                            parsed = self.intent_parser.revalidate(
+                            parsed = submitted_parser.revalidate(
                                 copy.deepcopy(cached),
                                 faction_id,
                                 world_state,
@@ -271,6 +279,12 @@ class QuarterlyResolver:
                 _warns = getattr(self.intent_parser, "_validation_warnings", None)
                 if _warns:
                     parse_warnings.setdefault(faction_id, []).extend(_warns)
+
+        from histrategy_engine.military.battle_orders import compile_battle_orders
+
+        battle_orders = compile_battle_orders(
+            world_state, all_commands, f"{room.id}:{room.quarter_number + 1}"
+        )
 
         # ── Step 1.5: 从 DB 加载已有政策到 faction.policies ──
         try:
@@ -420,7 +434,9 @@ class QuarterlyResolver:
             try:
                 # This is the only writer of macro battle, morale, and NPC action
                 # outcomes. No legacy path may apply these effects a second time.
-                applied_summary = self.state_applier.apply_macro_delta(macro_delta, world_state, baseline)
+                applied_summary = self.state_applier.apply_macro_delta(
+                    macro_delta, world_state, baseline, battle_orders=battle_orders
+                )
                 logger.info("[room=%s] StateApplier settled: %s", room.id, applied_summary)
             except Exception as e:
                 logger.error("[room=%s] StateApplier failed: %s", room.id, e)
