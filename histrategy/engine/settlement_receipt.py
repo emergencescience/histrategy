@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from histrategy_engine.world import WorldState
 
 RECEIPT_KEY = "settlement_receipt"
-RECEIPT_SCHEMA = 1
+RECEIPT_SCHEMA = 2
 
 
 def ownership_snapshot(world_state: WorldState) -> dict[str, str]:
@@ -27,6 +28,8 @@ def build_settlement_receipt(
     macro_delta: dict | None = None,
     baseline=None,
     applied_summary: dict | None = None,
+    *,
+    state_deltas: dict | None = None,
 ) -> dict:
     """Build settlement facts from the post-applier world, never model outcome prose."""
     after = ownership_snapshot(world_state)
@@ -79,6 +82,7 @@ def build_settlement_receipt(
             and attacker != before.get(location, "")
             and after.get(location) == attacker
             and attacker in world_state.factions
+            and settled.get("captured", True)
         )
         reason = str(settled.get("reason") or ("ownership_changed" if captured else "defense_held"))
         entry = {
@@ -92,6 +96,9 @@ def build_settlement_receipt(
             "attacker_losses": max(0, int(settled.get("attacker_losses", 0) or 0)),
             "defender_losses": max(0, int(settled.get("defender_losses", 0) or 0)),
         }
+        graph_check = _battle_value(battle, "graph_check")
+        if graph_check is not None:
+            entry["graph_check"] = deepcopy(graph_check)
         battles.append(entry)
         if not captured:
             blocked.append(entry)
@@ -131,6 +138,7 @@ def build_settlement_receipt(
         "final_owners": dict(sorted(after.items())),
         "faction_owners": {fid: faction_owners[fid] for fid in sorted(faction_owners)},
         "faction_states": faction_states,
+        "state_deltas": deepcopy(state_deltas or {}),
     }
 
 
@@ -145,6 +153,7 @@ def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None
         "final_owners": dict(receipt.get("final_owners", {})),
         "faction_owners": {fid: list(owned) for fid, owned in receipt.get("faction_owners", {}).items()},
         "faction_states": {fid: dict(state) for fid, state in receipt.get("faction_states", {}).items()},
+        "state_deltas": deepcopy(receipt.get("state_deltas", {})),
     }
     if world_state is not None:
         for fid, faction in world_state.factions.items():
@@ -159,7 +168,7 @@ def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None
                     "morale": getattr(faction, "morale_actual", 50),
                 },
             )
-    return facts
+    return deepcopy(facts)
 
 
 def render_receipt_section(receipt: dict | None, world_state: WorldState | None = None, is_en: bool = False) -> str:
@@ -187,6 +196,21 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
                 f"原属{faction_name(capture['defender']) or '未知'}。"
             )
     for battle in receipt.get("failed_captures", []):
+        access_failures = {
+            "not_adjacent": ("没有符合规则的进攻连接", "no eligible attack connection"),
+            "already_owned": ("目标已属己方", "target is already owned"),
+            "defender_not_owner": ("守军与当前归属不符", "defender does not own the target"),
+            "invalid_location": ("目标不在当前地图", "target is absent from the map"),
+        }
+        if battle["reason"] in access_failures:
+            why = access_failures[battle["reason"]][1 if is_en else 0]
+            if is_en:
+                lines.append(
+                    f"- BATTLE REJECTED: {territory_name(battle['location'])}: {why}; no battle losses applied."
+                )
+            else:
+                lines.append(f"- 战斗未执行：{territory_name(battle['location'])}，{why}；本次未扣战损。")
+            continue
         if is_en:
             final_owner = faction_name(receipt["final_owners"].get(battle["location"], "")) or "unknown"
             lines.append(

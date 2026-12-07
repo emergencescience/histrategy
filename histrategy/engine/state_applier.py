@@ -286,6 +286,7 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
     Force-ratio grounded: the LLM narrates, but Python decides how many
     troops die and whether a city actually changes hands.
     """
+    br.pop("graph_check", None)
     loc = tmap.get(br.get("location", ""), br.get("location", ""))
     territory = ws.territories.get(loc)
     # Persist canonical identifiers so receipts never depend on model aliases.
@@ -321,6 +322,22 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
         br["settled"] = {
             "captured": False,
             "reason": "invalid_location",
+            "attacker_losses": 0,
+            "defender_losses": 0,
+        }
+        return
+
+    from histrategy_engine.military.attack_access import check_attack_access
+
+    access = check_attack_access(ws, atk, loc)
+    br["graph_check"] = access.to_dict()
+    if not access.allowed or territory.owner_id != dfd:
+        # Impossible or stale battles must not consume troops before rejection.
+        br["territory_captured"] = False
+        br["result"] = "blocked"
+        br["settled"] = {
+            "captured": False,
+            "reason": access.reason if not access.allowed else "defender_not_owner",
             "attacker_losses": 0,
             "defender_losses": 0,
         }
@@ -395,15 +412,12 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict) -> None:
     morale_collapse = d_mor < _MORALE_COLLAPSE_THRESHOLD
     capture_authorized = force_permits or morale_collapse
 
-    adjacency_ok = _attacker_borders_territory(atk, loc, ws)
     captured = False
     reason = None
     if territory.owner_id == atk:
         reason = "already_owned"
     elif not capture_authorized:
         reason = "insufficient_power"
-    elif not adjacency_ok:
-        reason = "not_adjacent"
     else:
         _transfer_territory(loc, atk, dfd, ws, summary)
         # capture morale swing
@@ -448,43 +462,11 @@ def _blend_casualty(deterministic: int, llm_hint: int) -> int:
 
 
 def _attacker_borders_territory(attacker_id: str, target_id: str, ws) -> bool:
-    """Check whether the attacker faction borders the target territory.
+    """Compatibility query; geographic rules live in the domain package."""
+    from histrategy_engine.military.attack_access import check_attack_access
 
-    A faction "borders" a territory if it owns at least one territory that
-    is a neighbor of the target territory. Uses MapEngine adjacency when
-    available; falls back to territory neighbor lists.
-
-    Naval adjacency: if both attacker-owned territory and target territory
-    have ports (has_coast=True), they are considered adjacent across the sea.
-    This enables cross-sea invasions (e.g. Italy → Greece, Egypt → Greece).
-    """
-    target = ws.territories.get(target_id)
-    if not target:
-        return False
-    # Get all territories owned by the attacker
-    atk_territories = {tid for tid, t in ws.territories.items() if getattr(t, "owner_id", "") == attacker_id}
-    # Check if any of them are neighbors of the target
-    target_neighbors = set(getattr(target, "neighbors", []))
-    if target_neighbors & atk_territories:
-        return True
-    # ── 双向邻接检查：处理单向 neighbors 数据 ──
-    # 某些场景数据（及测试 fixture）的 neighbors 是单向声明的（A→B 但 B 不回指 A）。
-    # 反向检查：attacker 的任一领地是否声称 target 是它的邻居。
-    for tid in atk_territories:
-        atk_t = ws.territories.get(tid)
-        if atk_t and target_id in set(getattr(atk_t, "neighbors", [])):
-            return True
-    # Also accept if attacker already owns the target (shouldn't happen normally)
-    if getattr(target, "owner_id", "") == attacker_id:
-        return True
-    # ── Naval adjacency: port-to-port sea crossing ──
-    target_has_port = getattr(target, "has_coast", False)
-    if target_has_port:
-        for tid in atk_territories:
-            t = ws.territories.get(tid)
-            if t and getattr(t, "has_coast", False):
-                return True
-    return False
+    access = check_attack_access(ws, attacker_id, target_id)
+    return access.allowed or access.reason == "already_owned"
 
 
 def _transfer_territory(loc: str, new_owner: str, old_owner: str, ws, summary: dict) -> None:

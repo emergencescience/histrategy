@@ -491,6 +491,9 @@ class QuarterlyResolver:
                     e,
                 )
 
+        # Finalize population and faction projections before freezing their deltas.
+        results.state_changes = _extract_state_changes(world_state, decisions)
+
         # Freeze the authoritative post-settlement receipt before any narrative or
         # later quarter can mutate the live world. Reuse macro_delta JSON storage.
         settlement_receipt = build_settlement_receipt(
@@ -500,6 +503,7 @@ class QuarterlyResolver:
             macro_delta,
             baseline,
             applied_summary,
+            state_deltas=_compute_state_deltas(_before_snapshots, world_state),
         )
         macro_delta = dict(macro_delta or {})
         macro_delta[RECEIPT_KEY] = settlement_receipt
@@ -543,8 +547,7 @@ class QuarterlyResolver:
             except Exception as e:
                 logger.error("[room=%s] Narrative generation failed: %s", room.id, e)
 
-        # ── Step 7: 状态收集 ──
-        results.state_changes = _extract_state_changes(world_state, decisions)
+        # State projections were finalized before the receipt and narrative.
         results.all_commands = all_commands
         results.total_latency_ms = (time.time() - t_start) * 1000
 
