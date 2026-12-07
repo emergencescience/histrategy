@@ -70,7 +70,7 @@ class StrategicAdvisor:
                 if hasattr(local_state.get("season"), "value")
                 else str(local_state.get("season", "spring"))
             ),
-            "category": "npc_decision",
+            "category": "advisor",
             "reason": "advise_player",
             "faction_id": local_state.get("faction_id", ""),
         }
@@ -269,7 +269,7 @@ class StrategicAdvisor:
                 if hasattr(local_state.get("season"), "value")
                 else str(local_state.get("season", "spring"))
             ),
-            "category": "npc_decision",
+            "category": "advisor",
             "reason": "advise_player_stream",
             "faction_id": local_state.get("faction_id", ""),
         }

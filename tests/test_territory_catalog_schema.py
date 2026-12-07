@@ -312,21 +312,6 @@ def test_foreign_campaign_source_and_non_owned_domestic_targets_are_rejected():
     assert len(parser._validation_warnings) == 3
 
 
-def test_advisor_option_parser_receives_scenario_and_world_state():
-    from histrategy.llm.advisor_strategies import parse_option_commands
-
-    llm = FakeLLM([{"type": "develop", "params": {"territory": "寿春"}, "notes": ""}])
-    frame = {"strategies": [{"command": "发展寿春"}], "custom": None}
-    parsed = parse_option_commands(
-        frame,
-        "cao",
-        llm,
-        scenario="three-kingdoms",
-        world_state=_world(owned=("shouchun",)),
-    )
-    assert parsed["strategies"][0][0]["params"]["territory"] == "shouchun"
-
-
 def test_precompute_parser_receives_scenario_and_world_state(monkeypatch):
     from histrategy.server import intent_cache
 

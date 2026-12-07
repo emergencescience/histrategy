@@ -985,40 +985,11 @@ def create_app(llm_provider: str | None = None) -> Any:
                     _log.warning("advisor structured frame failed", exc_info=True)
                     return None
 
-            def _parsed_commands_frame(frame_dict: dict) -> str | None:
-                """把各选项的政令解析成结构化 commands，随流补发一帧。
-
-                为什么要在这里做（而不是等 /command 回包）：玩家在**做决策的那一刻**
-                就该看到"我这条会被理解成什么"，而不是提交之后才知道 ——
-                "我的令被静默理解成别的"正是这套决策流要治的病。
-                各选项并行解析（ThreadPoolExecutor），失败只丢该条、不影响整条流。
-                """
-                try:
-                    from histrategy.llm.advisor_strategies import parse_option_commands
-
-                    parsed = parse_option_commands(
-                        frame_dict,
-                        fid,
-                        llm,
-                        scenario=room.scenario,
-                        world_state=ws,
-                    )
-                    if not parsed:
-                        return None
-                    return f"data: {_json_adv.dumps(parsed, ensure_ascii=False)}\n\n"
-                except Exception:
-                    _log.warning("parsed_commands frame failed", exc_info=True)
-                    return None
-
             def _emit_structured(frame_dict: dict | None) -> list[str]:
-                """发结构化帧 + 紧随其后的 parsed commands 帧（都在 [DONE] 之前）。"""
+                """Render cards locally; parsing unselected options must not call a model."""
                 if not frame_dict:
                     return []
-                out = [f"data: {_json_adv.dumps(frame_dict, ensure_ascii=False)}\n\n"]
-                pc = _parsed_commands_frame(frame_dict)
-                if pc:
-                    out.append(pc)
-                return out
+                return [f"data: {_json_adv.dumps(frame_dict, ensure_ascii=False)}\n\n"]
 
             try:
                 acc: list[str] = []

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from urllib.parse import urlparse
 
 import httpx
 from tenacity import (
@@ -77,8 +78,8 @@ def detect_provider() -> dict:
     Provider-specific keys remain compatible with existing deployments.
     """
     for base_name, key_name, model_names in (
-        ("LLM_API_BASE", "LLM_API_KEY", ("LLM_MODEL", "OPENAI_API_MODEL")),
-        ("OPENAI_API_BASE", "OPENAI_API_KEY", ("OPENAI_API_MODEL", "LLM_MODEL")),
+        ("LLM_API_BASE", "LLM_API_KEY", ("LLM_MODEL", "OPENAI_API_MODEL", "OPENAI_MODEL")),
+        ("OPENAI_API_BASE", "OPENAI_API_KEY", ("OPENAI_API_MODEL", "OPENAI_MODEL", "LLM_MODEL")),
     ):
         base, key = os.environ.get(base_name, ""), os.environ.get(key_name, "")
         if base and key:
@@ -107,8 +108,8 @@ def detect_provider() -> dict:
                 "api_key": key,
                 "api_base": base_override or cfg["default_base"],
                 "model": (
-                    (os.environ.get("OPENAI_API_MODEL") if cfg["name"] == "openai" else None)
-                    or cfg["default_model"]
+                    (os.environ.get("OPENAI_API_MODEL") or os.environ.get("OPENAI_MODEL") or cfg["default_model"])
+                    if cfg["name"] == "openai" else cfg["default_model"]
                 ),
                 "supports_json_mode": cfg["supports_json_mode"],
             }
@@ -139,6 +140,10 @@ class LLMAdapter:
         self.model = model or self.provider_config["model"] or "gpt-4o-mini"
         self.supports_json = self.provider_config["supports_json_mode"]
         self.provider_name = provider or self.provider_config["name"] or "none"
+        # Explicit compatible endpoints must retain the existing Ark fast-response
+        # setting; changing configuration syntax must not enable reasoning work.
+        endpoint_host = urlparse(self.api_base).hostname or ""
+        self._disable_thinking = self.provider_name == "doubao" or endpoint_host.endswith(".volces.com")
         self.last_call_stats = None
         # Cumulative token counters (thread-safe for GIL-protected int increments)
         self.total_prompt_tokens = 0
@@ -247,7 +252,7 @@ class LLMAdapter:
                 "temperature": temperature,
                 "max_tokens": max_tokens,
             }
-            if self.provider_name == "doubao":
+            if self._disable_thinking:
                 body["thinking"] = {"type": "disabled"}
             try:
                 resp = self.client.post("/chat/completions", json=body)
@@ -353,7 +358,7 @@ class LLMAdapter:
                 "stream": True,
             }
             # Doubao Seed 2.1 turbo disables reasoning tokens for faster responses
-            if self.provider_name == "doubao":
+            if self._disable_thinking:
                 stream_body["thinking"] = {"type": "disabled"}
             # Request REAL token usage (incl. cache-hit tokens) in the final SSE
             # chunk. Without this, stream calls only have a chars//4 estimate.
@@ -550,7 +555,7 @@ class LLMAdapter:
         }
 
         # Doubao Seed: disable reasoning tokens for faster responses
-        if self.provider_name == "doubao":
+        if self._disable_thinking:
             payload["thinking"] = {"type": "disabled"}
 
         # JSON mode for supported providers
