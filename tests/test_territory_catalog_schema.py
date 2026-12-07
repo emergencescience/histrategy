@@ -240,7 +240,7 @@ class _FakeClient:
 def test_provider_schema_rejection_retries_with_json_object_mode(monkeypatch):
     client = _FakeClient()
     monkeypatch.setattr("histrategy.llm.adapter.httpx.Client", lambda **kwargs: client)
-    adapter = LLMAdapter(api_key="test-only-key", api_base="https://example.test/v1", provider="custom")
+    adapter = LLMAdapter(api_key="test-only-key", api_base="https://example.test/v1", model="mock", provider="custom")
     adapter.supports_json = True
     adapter.client = client
     adapter._record_stats_and_log = lambda *args, **kwargs: None
@@ -268,7 +268,7 @@ def test_cached_commands_are_revalidated_without_an_llm_call():
 def test_provider_schema_and_json_rejection_finally_retries_as_text(monkeypatch):
     client = _FakeClient(statuses=(400, 400, 200))
     monkeypatch.setattr("histrategy.llm.adapter.httpx.Client", lambda **kwargs: client)
-    adapter = LLMAdapter(api_key="test-only-key", api_base="https://example.test/v1", provider="custom")
+    adapter = LLMAdapter(api_key="test-only-key", api_base="https://example.test/v1", model="mock", provider="custom")
     adapter.supports_json = True
     adapter.client = client
     adapter._record_stats_and_log = lambda *args, **kwargs: None

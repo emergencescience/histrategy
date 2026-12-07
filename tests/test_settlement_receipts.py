@@ -49,7 +49,10 @@ def _start(client):
 
 
 def _settle(client, room_id):
-    response = client.post(f"/api/single-player/{room_id}/command", json={"decision": "固守新野"})
+    response = client.post(
+        f"/api/single-player/{room_id}/command",
+        json={"decision": "固守新野", "suggestion_id": _persist_defend_proposal(room_id)},
+    )
     assert response.json()["ok"], response.json()
 
 
@@ -424,3 +427,23 @@ def test_load_room_backfills_missing_current_quarter_snapshot(client):
     assert room is not None
     assert models.get_game_state(room_id, 1, "shu") is not None
     assert client.get(f"/api/rooms/{room_id}/status").json()["territory_owners"]
+
+
+def _persist_defend_proposal(room_id):
+    import json
+    import uuid
+
+    from histrategy.db.connection import execute_write
+    from histrategy.server.council import state_hash
+    from histrategy.server.room_manager import _get_room
+
+    room = _get_room(room_id)
+    sid = str(uuid.uuid4())
+    execute_write(
+        """INSERT INTO council_proposal
+        (id,room_id,faction_id,quarter_number,state_hash,tier,title,decision,commands)
+        VALUES (?,?,?,?,?,?,?,?,?)""",
+        (sid, room_id, "shu", room.quarter_number, state_hash(room), "bottom", "固守", "固守新野",
+         json.dumps([{"type": "defend", "params": {"territory": "xinye"}}])),
+    )
+    return sid

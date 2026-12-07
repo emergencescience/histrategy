@@ -368,6 +368,7 @@ def submit_decision(
     decision: str,
     skip_narrative: bool = False,
     option: str = "",
+    suggestion_id: str | None = None,
 ) -> dict:
     """提交本季度决策。全员提交后自动 resolve。
 
@@ -414,6 +415,15 @@ def submit_decision(
     if not slot.is_human():
         return {"ok": False, "error": f"势力 {faction_id} 由AI控制"}
 
+    proposal_commands = None
+    if suggestion_id:
+        from histrategy.server.council import load_proposal
+
+        try:
+            decision, proposal_commands = load_proposal(suggestion_id, room, faction_id)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+
     slot.submit_decision(decision)
 
     # ── advisor-first 埋点：把选项记在 room.metadata（随 room 一起持久化）──
@@ -439,22 +449,26 @@ def submit_decision(
     # from their orders.  Parse here at submit time so commands are visible in the
     # API and stored in the quarter_turn record.
     parsed_commands: list = []
-    try:
-        from histrategy.parser.intent import IntentParser
+    if proposal_commands is not None:
+        parsed_commands = proposal_commands
+        slot.pending_commands = proposal_commands
+    else:
+        try:
+            from histrategy.parser.intent import IntentParser
 
-        llm = _get_llm()
-        if hasattr(llm, "set_room_context"):
-            llm.set_room_context(room.id, room.quarter_number + 1, room.scenario,
-                                 lang=getattr(room, "metadata", {}).get("lang", "zh"))
-        parser = IntentParser(llm_adapter=llm, scenario=room.scenario)
-        # Pass world_state so unknown and non-owned targets are rejected.
-        ws_for_parse = room.world_state if hasattr(room, "world_state") else None
-        parsed = parser.parse(decision, faction_id, ws=ws_for_parse)
-        if parsed:
-            parsed_commands = [c.to_dict() if hasattr(c, "to_dict") else c for c in parsed]
-            slot.pending_commands = parsed_commands
-    except Exception as parse_err:
-        logger.warning(f"Intent parse failed for {faction_id}: {parse_err}")
+            llm = _get_llm()
+            if hasattr(llm, "set_room_context"):
+                llm.set_room_context(room.id, room.quarter_number + 1, room.scenario,
+                                     lang=getattr(room, "metadata", {}).get("lang", "zh"))
+            parser = IntentParser(llm_adapter=llm, scenario=room.scenario)
+            # Pass world_state so unknown and non-owned targets are rejected.
+            ws_for_parse = room.world_state if hasattr(room, "world_state") else None
+            parsed = parser.parse(decision, faction_id, ws=ws_for_parse)
+            if parsed:
+                parsed_commands = [c.to_dict() if hasattr(c, "to_dict") else c for c in parsed]
+                slot.pending_commands = parsed_commands
+        except Exception as parse_err:
+            logger.warning(f"Intent parse failed for {faction_id}: {parse_err}")
     _try_save(room)
 
     submitted = [fid for fid, s in room.slots.items() if s.is_active and s.has_submitted()]

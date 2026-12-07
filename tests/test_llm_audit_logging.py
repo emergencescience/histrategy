@@ -122,8 +122,9 @@ def test_stream_format_retry_disconnect_preserves_partial_output(setup_adapter):
     stream.close()
     logged = rows()
     assert len(logged) == 2 and len(calls) == 2
-    assert logged[1]["error"] == "truncated_client_disconnect"
-    assert logged[1]["response"] == "战报片段"
+    truncated = next(row for row in logged if row["error"] == "truncated_client_disconnect")
+    assert truncated["response"] == "战报片段"
+    assert truncated["status"] == "cancelled"
 
 
 def test_missing_room_context_is_visible_not_silent(setup_adapter, caplog):
@@ -142,3 +143,42 @@ def test_database_outage_is_visible_and_does_not_claim_durability(setup_adapter,
     assert adapter.chat(MESSAGES)
     assert rows() == []
     assert "llm_log_persistence_failed" in caplog.text
+
+
+def test_stream_row_is_started_before_network_and_completed_in_place(setup_adapter):
+    seen = {}
+
+    def provider(request):
+        started = rows()
+        assert len(started) == 1 and started[0]["status"] == "started"
+        seen["id"] = started[0]["id"]
+        seen["created_at"] = started[0]["created_at"]
+        chunk = {"choices": [{"delta": {"content": "完整回复"}}]}
+        return httpx.Response(200, text=f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n")
+
+    adapter = setup_adapter(provider)
+    assert "".join(adapter.chat_stream(MESSAGES, metadata={"category": "advisor"})) == "完整回复"
+    final = rows()
+    assert len(final) == 1
+    assert final[0]["id"] == seen["id"] and final[0]["created_at"] == seen["created_at"]
+    assert final[0]["status"] == "completed" and final[0]["response"] == "完整回复"
+
+
+def test_init_db_adds_status_to_existing_log_table(tmp_path, monkeypatch):
+    import sqlite3
+    from pathlib import Path
+
+    path = tmp_path / "legacy.db"
+    schema = Path(connection.__file__).with_name("schema.sql").read_text()
+    legacy_schema = schema.replace("    status          TEXT NOT NULL DEFAULT 'completed',\n", "")
+    with sqlite3.connect(path) as db:
+        db.executescript(legacy_schema)
+        db.execute("INSERT INTO game_room (id) VALUES ('legacy')")
+        db.execute("INSERT INTO llm_call_log (id, room_id, call_type) VALUES ('old', 'legacy', 'advisor')")
+    monkeypatch.setattr(connection, "DATABASE_URL", f"sqlite:///{path}")
+    monkeypatch.setattr(connection, "_IS_SQLITE", True)
+    monkeypatch.setattr(connection, "_SCHEMA_LOADED", False)
+    connection.init_db()
+    assert connection.execute("SELECT id, status FROM llm_call_log") == [{"id": "old", "status": "completed"}]
+    monkeypatch.setattr(connection, "_SCHEMA_LOADED", False)
+    connection.init_db()

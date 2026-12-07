@@ -45,14 +45,14 @@ def test_stream_sends_heartbeats_then_chunks_then_done(client):
     body = tc.get("/api/rooms/sse-probe/narrative-live-stream").text
 
     assert ": ping" in body, "no heartbeat while the model was silent"
-    assert body.index(": ping") < body.index('"甲"'), "heartbeat must precede the first chunk"
-    assert '"甲"' in body and '"乙"' in body
+    assert body.index(": ping") < body.index('"甲乙"'), "heartbeat must precede the first chunk"
+    assert '"甲乙"' in body
     assert "[DONE]" in body
     assert api._SSE_STATS["started"] == 1
     assert api._SSE_STATS["completed"] == 1
     assert api._SSE_STATS["client_aborted"] == 0
     assert api._SSE_STATS["heartbeats"] >= 1
-    assert api._SSE_STATS["chunks"] == 2
+    assert api._SSE_STATS["chunks"] == 1
 
 
 def test_health_exposes_sse_counters(client):

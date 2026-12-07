@@ -116,6 +116,15 @@ def init_db():
                         except Exception as _stmt_err:
                             logger.warning("Schema statement skipped: %s", str(_stmt_err)[:100])
                 conn.commit()
+        # Existing installations need the new lifecycle column as well as new ones.
+        with_status = "ALTER TABLE llm_call_log ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'"
+        if _IS_SQLITE:
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(llm_call_log)")}
+            if "status" not in columns:
+                conn.execute(with_status)
+        else:
+            with conn.cursor() as cur:
+                cur.execute(with_status.replace("ADD COLUMN", "ADD COLUMN IF NOT EXISTS"))
         conn.commit()
         _SCHEMA_LOADED = True
         logger.info("Database schema initialized (type=%s)", "sqlite" if _IS_SQLITE else "postgres")
@@ -275,6 +284,7 @@ CREATE TABLE IF NOT EXISTS llm_call_log (
     user_prompt     TEXT,
     response        TEXT,
     error           TEXT,
+    status          TEXT NOT NULL DEFAULT 'completed',
     created_at      TEXT DEFAULT ''
 );
 
@@ -362,4 +372,17 @@ CREATE TABLE IF NOT EXISTS event_tracks (
 );
 CREATE INDEX IF NOT EXISTS idx_event_tracks_room ON event_tracks(room_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_event_tracks_event ON event_tracks(event, created_at);
+
+CREATE TABLE IF NOT EXISTS council_proposal (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL REFERENCES game_room(id) ON DELETE CASCADE,
+    faction_id TEXT NOT NULL,
+    quarter_number INTEGER NOT NULL,
+    state_hash TEXT NOT NULL,
+    tier TEXT NOT NULL,
+    title TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    commands TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """

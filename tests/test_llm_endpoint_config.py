@@ -1,82 +1,46 @@
-"""Explicit OpenAI-compatible endpoint settings override legacy presets."""
+"""Only canonical OpenAI-compatible endpoint configuration is supported."""
 
 import json
 
 import httpx
 import pytest
 
-from histrategy.llm.adapter import PROVIDER_CONFIGS, LLMAdapter, detect_provider
+from histrategy.llm.adapter import LLMAdapter, detect_provider
 
 
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch):
-    for name in {
-        "LLM_API_BASE",
-        "LLM_API_KEY",
-        "LLM_MODEL",
-        "OPENAI_API_BASE",
-        "OPENAI_API_KEY",
-        "OPENAI_API_MODEL",
-        "OPENAI_MODEL",
-    }:
+    for name in ("OPENAI_API_BASE", "OPENAI_API_KEY", "OPENAI_API_MODEL"):
         monkeypatch.delenv(name, raising=False)
-    for config in PROVIDER_CONFIGS:
-        monkeypatch.delenv(config["env_key"], raising=False)
-        monkeypatch.delenv(config["env_base"], raising=False)
 
 
-def test_explicit_endpoint_and_model_override_provider_specific_keys(monkeypatch):
+def test_canonical_endpoint_and_model_are_used(monkeypatch):
     monkeypatch.setenv("OPENAI_API_BASE", "https://compatible.invalid/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "test-explicit-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-key")
     monkeypatch.setenv("OPENAI_API_MODEL", "chosen-model")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "test-legacy-key")
     config = detect_provider()
-    assert config["api_base"] == "https://compatible.invalid/v1"
-    assert config["api_key"] == "test-explicit-key"
+    assert config["name"] == "openai-compatible"
     assert config["model"] == "chosen-model"
+    assert config["api_base"] == "https://compatible.invalid/v1"
 
 
-def test_llm_aliases_keep_their_existing_precedence(monkeypatch):
-    monkeypatch.setenv("LLM_API_BASE", "https://alias.invalid/v1")
-    monkeypatch.setenv("LLM_API_KEY", "test-alias-key")
-    monkeypatch.setenv("LLM_MODEL", "alias-model")
-    monkeypatch.setenv("OPENAI_API_BASE", "https://other.invalid/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "test-other-key")
+@pytest.mark.parametrize("invalid_name", ["OPENAI_MODEL", "LLM_MODEL", "DEEPSEEK_API_KEY"])
+def test_old_or_misspelled_settings_are_not_used(monkeypatch, invalid_name):
+    monkeypatch.setenv(invalid_name, "ignored-value")
     config = detect_provider()
-    assert config["model"] == "alias-model"
-    assert config["api_key"] == "test-alias-key"
+    assert not config["model"] and not config["api_key"]
+    assert config["name"] is None
 
 
-def test_legacy_doubao_configuration_keeps_vendor_capabilities(monkeypatch):
-    monkeypatch.setenv("DOUBAO_API_KEY", "test-doubao-key")
-    assert detect_provider()["name"] == "doubao"
+def test_key_without_canonical_model_fails_clearly(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-key")
+    with pytest.raises(ValueError, match="OPENAI_API_MODEL is required"):
+        LLMAdapter()
 
 
-def test_openai_model_override_without_base(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_KEY", "test-openai-key")
-    monkeypatch.setenv("OPENAI_API_MODEL", "chosen-model")
-    assert detect_provider()["model"] == "chosen-model"
-
-
-def test_empty_example_configuration_is_offline(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_BASE", "https://api.openai.com/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "")
+def test_empty_configuration_is_offline():
     assert detect_provider()["name"] is None
-
-
-def test_openai_model_alias_is_used_for_compatible_endpoint(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_BASE", "https://compatible.invalid/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "test-explicit-key")
-    monkeypatch.setenv("OPENAI_MODEL", "configured-endpoint-model")
-    assert detect_provider()["model"] == "configured-endpoint-model"
-
-
-def test_explicit_api_model_takes_priority_over_model_alias(monkeypatch):
-    monkeypatch.setenv("OPENAI_API_BASE", "https://compatible.invalid/v1")
-    monkeypatch.setenv("OPENAI_API_KEY", "test-explicit-key")
-    monkeypatch.setenv("OPENAI_MODEL", "alias-model")
-    monkeypatch.setenv("OPENAI_API_MODEL", "explicit-model")
-    assert detect_provider()["model"] == "explicit-model"
+    assert not LLMAdapter().is_available
 
 
 @pytest.mark.parametrize("method", ["chat", "chat_structured", "chat_stream"])

@@ -1,4 +1,4 @@
-"""LLM adapter for 三國志略 — Multi-provider support."""
+"""SQL-audited client for OpenAI-compatible chat completions."""
 
 from __future__ import annotations
 
@@ -17,109 +17,20 @@ from tenacity import (
 
 from .prompt_loader import KNOWN_PROMPTS
 
-# Provider configurations in priority order
-PROVIDER_CONFIGS = [
-    {
-        "name": "doubao",
-        "env_key": "DOUBAO_API_KEY",
-        "env_base": "DOUBAO_API_BASE",
-        "default_base": "https://ark.cn-beijing.volces.com/api/v3",
-        "default_model": "ep-20260731233019-dnsbd",
-        "supports_json_mode": True,
-        "thinking_disabled": True,       # Disable reasoning tokens for faster responses
-    },
-    {
-        "name": "deepseek",
-        "env_key": "DEEPSEEK_API_KEY",
-        "env_base": "DEEPSEEK_API_BASE",
-        "default_base": "https://api.deepseek.com",
-        "default_model": "deepseek-chat",
-        "supports_json_mode": True,
-    },
-    {
-        "name": "gemini",
-        "env_key": "GEMINI_API_KEY",
-        "env_base": "GEMINI_API_BASE",
-        "default_base": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "default_model": "gemini-2.5-flash",
-        "supports_json_mode": True,
-    },
-    {
-        "name": "openai",
-        "env_key": "OPENAI_API_KEY",
-        "env_base": "OPENAI_API_BASE",
-        "default_base": "https://api.openai.com/v1",
-        "default_model": "gpt-4o-mini",
-        "supports_json_mode": True,
-    },
-    {
-        "name": "tongyi",
-        "env_key": "TONGYI_API_KEY",
-        "env_base": "TONGYI_API_BASE",
-        "default_base": "https://dashscope.aliyuncs.com/compatible-mode/v1",
-        "default_model": "qwen-max",
-        "supports_json_mode": True,
-    },
-    {
-        "name": "openrouter",
-        "env_key": "OPENROUTER_API_KEY",
-        "env_base": "OPENROUTER_API_BASE",
-        "default_base": "https://openrouter.ai/api/v1",
-        "default_model": "deepseek/deepseek-v4-pro",
-        "supports_json_mode": False,
-    },
-]
-
 
 def detect_provider() -> dict:
-    """Resolve explicit compatible endpoints before legacy provider presets.
-
-    LLM_API_* aliases take priority, followed by OPENAI_API_BASE/KEY/MODEL.
-    Provider-specific keys remain compatible with existing deployments.
-    """
-    for base_name, key_name, model_names in (
-        ("LLM_API_BASE", "LLM_API_KEY", ("LLM_MODEL", "OPENAI_API_MODEL", "OPENAI_MODEL")),
-        ("OPENAI_API_BASE", "OPENAI_API_KEY", ("OPENAI_API_MODEL", "OPENAI_MODEL", "LLM_MODEL")),
-    ):
-        base, key = os.environ.get(base_name, ""), os.environ.get(key_name, "")
-        if base and key:
-            model = next((os.environ[name] for name in model_names if os.environ.get(name)), "gpt-4o-mini")
-            return {"name": "custom", "api_key": key, "api_base": base, "model": model, "supports_json_mode": True}
-
-    # Path 1: Auto-detect by provider-specific API key
-    for cfg in PROVIDER_CONFIGS:
-        key = os.environ.get(cfg["env_key"], "")
-        if key and not key.startswith("your-") and len(key) > 10:
-            base_override = os.environ.get(cfg.get("env_base", ""), "")
-            # Only fall back to OPENAI_API_BASE when:
-            # (a) no provider-specific base is set, AND
-            # (b) the current provider is NOT doubao (Volcengine Ark keys
-            #     don't work on third-party endpoints), AND
-            # (c) OPENAI itself is NOT configured (OPENAI_API_BASE + OPENAI_API_KEY
-            #     would mean a separate provider, not a shared proxy).
-            if (
-                not base_override
-                and cfg["name"] not in ("openai", "doubao")
-                and not os.environ.get("OPENAI_API_KEY", "")
-            ):
-                base_override = os.environ.get("OPENAI_API_BASE", "")
-            return {
-                "name": cfg["name"],
-                "api_key": key,
-                "api_base": base_override or cfg["default_base"],
-                "model": (
-                    (os.environ.get("OPENAI_API_MODEL") or os.environ.get("OPENAI_MODEL") or cfg["default_model"])
-                    if cfg["name"] == "openai" else cfg["default_model"]
-                ),
-                "supports_json_mode": cfg["supports_json_mode"],
-            }
-
-    # No key configured → offline mode
-    return {"name": None, "api_key": "", "api_base": "", "model": "", "supports_json_mode": False}
+    """Read the single supported endpoint/key/model configuration."""
+    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    base = os.environ.get("OPENAI_API_BASE", "https://api.openai.com/v1").strip()
+    model = os.environ.get("OPENAI_API_MODEL", "").strip()
+    return {
+        "name": "openai-compatible" if key and base and model else None,
+        "api_key": key, "api_base": base, "model": model, "supports_json_mode": True,
+    }
 
 
 class LLMAdapter:
-    """Adapter for LLM API calls. Supports multiple providers with auto-detection."""
+    """Adapter for one explicitly configured OpenAI-compatible endpoint."""
 
     def __init__(
         self,
@@ -137,13 +48,15 @@ class LLMAdapter:
         # Explicit overrides take precedence
         self.api_key = api_key or self.provider_config["api_key"] or ""
         self.api_base = api_base or self.provider_config["api_base"] or "https://api.openai.com/v1"
-        self.model = model or self.provider_config["model"] or "gpt-4o-mini"
+        self.model = model or self.provider_config["model"]
+        if self.api_key and not self.model:
+            raise ValueError("OPENAI_API_MODEL is required when OPENAI_API_KEY is configured")
         self.supports_json = self.provider_config["supports_json_mode"]
         self.provider_name = provider or self.provider_config["name"] or "none"
         # Explicit compatible endpoints must retain the existing Ark fast-response
         # setting; changing configuration syntax must not enable reasoning work.
         endpoint_host = urlparse(self.api_base).hostname or ""
-        self._disable_thinking = self.provider_name == "doubao" or endpoint_host.endswith(".volces.com")
+        self._disable_thinking = endpoint_host.endswith(".volces.com")
         self.last_call_stats = None
         # Cumulative token counters (thread-safe for GIL-protected int increments)
         self.total_prompt_tokens = 0
@@ -211,7 +124,7 @@ class LLMAdapter:
         """
         if not self.is_available:
             raise RuntimeError(
-                "No API key configured. Set DEEPSEEK_API_KEY, OPENAI_API_KEY, or TONGYI_API_KEY environment variable."
+                "Configure OPENAI_API_BASE, OPENAI_API_KEY and OPENAI_API_MODEL."
             )
 
         # ── Language enforcement (auto-injected, not per-prompt) ──
@@ -303,6 +216,7 @@ class LLMAdapter:
         max_tokens: int = 16384,
         metadata: dict | None = None,
         stream_timeout: float | None = None,
+        response_format: dict | None = None,
     ):
         """Stream a chat completion, yielding text chunks as they arrive.
 
@@ -315,8 +229,7 @@ class LLMAdapter:
         """
         if not self.is_available:
             raise RuntimeError(
-                "No API key configured. Set DEEPSEEK_API_KEY, OPENAI_API_KEY, "
-                "or TONGYI_API_KEY environment variable."
+                "Configure OPENAI_API_BASE, OPENAI_API_KEY and OPENAI_API_MODEL."
             )
 
         # ── Language enforcement ──
@@ -348,6 +261,10 @@ class LLMAdapter:
         )
 
         _timeout = stream_timeout if stream_timeout is not None else 120.0
+        stream_log_id = self._log_llm_call_to_db(
+            messages, "", {"provider": self.provider_name, "model": self.model},
+            0, metadata, status="started",
+        )
 
         try:
             stream_body = {
@@ -357,6 +274,8 @@ class LLMAdapter:
                 "max_tokens": max_tokens,
                 "stream": True,
             }
+            if response_format is not None:
+                stream_body["response_format"] = response_format
             # Doubao Seed 2.1 turbo disables reasoning tokens for faster responses
             if self._disable_thinking:
                 stream_body["thinking"] = {"type": "disabled"}
@@ -472,6 +391,7 @@ class LLMAdapter:
                     latency,
                     metadata,
                     error=None,
+                    log_id=stream_log_id,
                 )
             except Exception as _log_err:
                 self._logger.warning("chat_stream DB log failed: %s", _log_err)
@@ -495,6 +415,7 @@ class LLMAdapter:
                     _lat,
                     metadata,
                     error="truncated_client_disconnect",
+                    log_id=stream_log_id, status="cancelled",
                 )
             except Exception as _log_err:
                 self._logger.warning("chat_stream truncated DB log failed: %s", _log_err)
@@ -522,7 +443,7 @@ class LLMAdapter:
                     "cached_tokens": 0,
                 }
                 self._log_llm_call_to_db(
-                    messages, "".join(full_content), stats, latency, metadata, error=str(e)[:500]
+                    messages, "".join(full_content), stats, latency, metadata, error=str(e)[:500], log_id=stream_log_id
                 )
             except Exception as _log_err:
                 self._logger.warning("chat_stream error DB log failed: %s", _log_err)
@@ -544,7 +465,7 @@ class LLMAdapter:
         """
         if not self.is_available:
             raise RuntimeError(
-                "No API key configured. Set DEEPSEEK_API_KEY, OPENAI_API_KEY, or TONGYI_API_KEY environment variable."
+                "Configure OPENAI_API_BASE, OPENAI_API_KEY and OPENAI_API_MODEL."
             )
 
         payload = {
@@ -803,7 +724,10 @@ class LLMAdapter:
         latency: float,
         metadata: dict | None = None,
         error: str | None = None,
-    ) -> None:
+        *,
+        log_id: str | None = None,
+        status: str | None = None,
+    ) -> str | None:
         """Write a single LLM call to the database llm_call_log table."""
         try:
             from histrategy.db.models import log_llm_call
@@ -839,7 +763,7 @@ class LLMAdapter:
                     user_prompt_parts.append(f"[{msg['role']}]: {msg.get('content', '')}")
             user_prompt = "\n".join(user_prompt_parts) if user_prompt_parts else None
 
-            log_llm_call(
+            return log_llm_call(
                 room_id=room_id,
                 quarter_number=quarter_number,
                 call_type=call_type,
@@ -856,6 +780,8 @@ class LLMAdapter:
                 response=response_content,
                 error=error,
                 faction_id=faction_id,
+                log_id=log_id,
+                status=status or ("error" if error else "completed"),
             )
         except Exception as e:
             self._logger.error("llm_log_persistence_failed: %s", e, exc_info=True)

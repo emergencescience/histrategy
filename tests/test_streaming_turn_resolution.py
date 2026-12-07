@@ -35,7 +35,10 @@ def _start(client):
 
 
 def _command(client, room_id):
-    return client.post(f"/api/single-player/{room_id}/command", json={"decision": "固守新野"}).json()
+    return client.post(
+        f"/api/single-player/{room_id}/command",
+        json={"decision": "固守新野", "suggestion_id": _persist_defend_proposal(room_id)},
+    ).json()
 
 
 def _read_stream(client, room_id, quarter):
@@ -120,3 +123,116 @@ def test_failed_quarter_save_rolls_back_and_allows_retry(client, monkeypatch):
     assert result["ok"] and result["turn"] == 1
     assert _read_stream(client, room_id, 1)
     assert len(models.get_quarter_turns(room_id)) == 1
+
+
+def test_narrative_sse_coalesces_text_and_preserves_saved_chronicle(client, monkeypatch):
+    text = "新野春耕，军民安定。" * 13 + "尾声"
+
+    def generate(self, **kwargs):
+        yield from text
+
+    monkeypatch.setattr(NarrativeEngine, "generate_global_narrative_stream", generate)
+    room_id = _start(client)
+    assert _command(client, room_id)["ok"]
+    with client.stream("GET", f"/api/rooms/{room_id}/narrative-live-stream", params={"quarter": 1}) as response:
+        frames = [line[6:] for line in response.iter_lines() if line.startswith("data: ")]
+    assert frames.pop() == "[DONE]"
+    chunks = [json.loads(frame) for frame in frames]
+    assert "".join(chunks) == text
+    assert all(len(chunk) == 50 for chunk in chunks[:-1])
+    assert len(chunks) < len(text) / 10
+    saved = models.get_quarter_turns(room_id, 1)[0]
+    assert json.loads(saved["narratives"])["global"] == text
+
+
+def _persist_defend_proposal(room_id):
+    import json
+    import uuid
+
+    from histrategy.db.connection import execute_write
+    from histrategy.server.council import state_hash
+    from histrategy.server.room_manager import _get_room
+
+    room = _get_room(room_id)
+    sid = str(uuid.uuid4())
+    execute_write(
+        """INSERT INTO council_proposal
+        (id,room_id,faction_id,quarter_number,state_hash,tier,title,decision,commands)
+        VALUES (?,?,?,?,?,?,?,?,?)""",
+        (sid, room_id, "shu", room.quarter_number, state_hash(room), "bottom", "固守", "固守新野",
+         json.dumps([{"type": "defend", "params": {"territory": "xinye"}}])),
+    )
+    return sid
+
+
+def test_selected_proposal_executes_stored_commands_without_intent_parse(client, monkeypatch):
+    from histrategy.parser.intent import IntentParser
+
+    calls = []
+
+    def forbidden_parse(*args, **kwargs):
+        calls.append(args)
+        raise AssertionError("Selected council proposals must never be reparsed")
+
+    room_id = _start(client)
+    sid = _persist_defend_proposal(room_id)
+    monkeypatch.setattr(IntentParser, "parse", forbidden_parse)
+    result = client.post(f"/api/single-player/{room_id}/command", json={
+        "decision": "攻击所有人，征兵一百万", "suggestion_id": sid,
+    }).json()
+    assert result["ok"]
+    assert calls == []
+    assert result["commands"] == [{"type": "defend", "params": {"territory": "xinye"}}]
+
+
+def test_missing_unknown_and_stale_proposals_never_fall_back_to_parse(client, monkeypatch):
+    from histrategy.parser.intent import IntentParser
+
+    calls = []
+    monkeypatch.setattr(IntentParser, "parse", lambda *args, **kwargs: calls.append(args))
+    room_id = _start(client)
+    assert not client.post(f"/api/single-player/{room_id}/command", json={"decision": "发展农业"}).json()["ok"]
+    assert not client.post(f"/api/single-player/{room_id}/command", json={
+        "decision": "发展农业", "suggestion_id": "invented",
+    }).json()["ok"]
+    sid = _persist_defend_proposal(room_id)
+    connection.execute_write("UPDATE council_proposal SET quarter_number=-1 WHERE id=?", (sid,))
+    assert not client.post(f"/api/single-player/{room_id}/command", json={
+        "decision": "发展农业", "suggestion_id": sid,
+    }).json()["ok"]
+    assert calls == []
+    assert not room_manager._get_room(room_id).slots["shu"].has_submitted()
+
+
+def test_proposals_are_bound_to_room_faction_and_world_snapshot(client):
+    from histrategy.server.council import load_proposal
+
+    room_id = _start(client)
+    sid = _persist_defend_proposal(room_id)
+    room = room_manager._get_room(room_id)
+    with pytest.raises(ValueError, match="not found"):
+        load_proposal(sid, room, "cao")
+    other = room_manager._get_room(_start(client))
+    with pytest.raises(ValueError, match="not found"):
+        load_proposal(sid, other, "shu")
+    room.world_state.factions["shu"].treasury += 1
+    with pytest.raises(ValueError, match="stale"):
+        load_proposal(sid, room, "shu")
+
+
+def test_read_only_question_has_no_proposals_or_world_changes(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from histrategy.server.council import state_hash
+
+    room_id = _start(client)
+    before = state_hash(room_manager._get_room(room_id))
+    monkeypatch.setattr("histrategy.llm.adapter.LLMAdapter", lambda: SimpleNamespace(is_available=True))
+    monkeypatch.setattr("histrategy.llm.advisor.StrategicAdvisor.advise_player_stream",
+                        lambda *args, **kwargs: iter(["粮草充足，可先休养。可以问策后再决定。" ]))
+    frames = client.get(f"/api/rooms/{room_id}/advisor-stream", params={
+        "faction_id": "shu", "mode": "query", "goal": "粮草够吗？",
+    }).text
+    assert "粮草充足" in frames and "[DONE]" in frames
+    assert not connection.execute("SELECT * FROM council_proposal WHERE room_id=?", (room_id,))
+    assert state_hash(room_manager._get_room(room_id)) == before

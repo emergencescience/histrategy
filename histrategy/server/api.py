@@ -569,7 +569,9 @@ def create_app(llm_provider: str | None = None) -> Any:
 
             def _produce():
                 try:
-                    for chunk in stream_and_persist_narrative(room, quarter):
+                    from histrategy.server.text_stream import buffered_text
+
+                    for chunk in buffered_text(stream_and_persist_narrative(room, quarter)):
                         if chunk:
                             q.put(chunk)
                 except BaseException as exc:  # noqa: BLE001 — forwarded to the client
@@ -762,7 +764,7 @@ def create_app(llm_provider: str | None = None) -> Any:
         return result
 
     @app.get("/api/rooms/{room_id}/advisor-stream")
-    def api_advisor_stream(room_id: str, faction_id: str = "", goal: str = "", lang: str = ""):
+    def api_advisor_stream(room_id: str, faction_id: str = "", goal: str = "", lang: str = "", mode: str = "council"):
         """Stream AI advisor advice (军师进言) via SSE.
 
         Uses recent 3-4 turn_summaries + current faction state to generate
@@ -967,45 +969,27 @@ def create_app(llm_provider: str | None = None) -> Any:
             # JSON-encode each chunk so newlines in the structured format survive
             # SSE framing (the frontend does JSON.parse then concatenates). Same
             # robust framing as narrative-live-stream.
-            def _structured_frame_dict(full_text: str) -> dict | None:
-                """把整段进言转成结构化帧（analysis/intercepts/strategies）。
-
-                在 [DONE] 之前多发这一帧，前端即可直接消费三策与拦截解释，
-                不必再各自正则解析同一份文本（前后端两份实现必然漂移）。
-                旧前端对非字符串帧会 `continue` 跳过，因此**先发帧不会破坏线上**。
-                """
-                try:
-                    from histrategy.llm.advisor_strategies import build_structured_advice
-
-                    frame = build_structured_advice(full_text)
-                    if not frame.get("parsed") and not frame.get("intercepts"):
-                        return None  # 没解析出东西就不发，让前端继续走文本解析
-                    return frame
-                except Exception:
-                    _log.warning("advisor structured frame failed", exc_info=True)
-                    return None
-
-            def _emit_structured(frame_dict: dict | None) -> list[str]:
-                """Render cards locally; parsing unselected options must not call a model."""
-                if not frame_dict:
-                    return []
-                return [f"data: {_json_adv.dumps(frame_dict, ensure_ascii=False)}\n\n"]
+            from histrategy.server.text_stream import buffered_text
 
             try:
-                acc: list[str] = []
-                for chunk in advisor.advise_player_stream(local_state, personality=personality, query=query):
-                    if chunk:
-                        acc.append(chunk)
+                if mode == "query":
+                    question = (goal.strip() or "Explain the current situation") + (
+                        "\nAnswer this question only. Do not issue orders or produce selectable strategies. "
+                        "This conversation cannot change world state."
+                    )
+                    for chunk in buffered_text(advisor.advise_player_stream(local_state, personality, question)):
                         yield f"data: {_json_adv.dumps(chunk, ensure_ascii=False)}\n\n"
-                for chunk in _emit_structured(_structured_frame_dict("".join(acc))):
-                    yield chunk
+                else:
+                    from histrategy.server.council import generate_proposals
+
+                    text, frame = generate_proposals(advisor, room, fid, local_state, personality, query, goal)
+                    for chunk in buffered_text([text]):
+                        yield f"data: {_json_adv.dumps(chunk, ensure_ascii=False)}\n\n"
+                    yield f"data: {_json_adv.dumps(frame, ensure_ascii=False)}\n\n"
                 yield "data: [DONE]\n\n"
             except Exception:
-                fallback = advisor._offline_advice(local_state, query)
-                yield f"data: {_json_adv.dumps(fallback, ensure_ascii=False)}\n\n"
-                for chunk in _emit_structured(_structured_frame_dict(fallback)):
-                    yield chunk
-                yield "data: [DONE]\n\n"
+                _log.exception("Council proposal generation failed")
+                yield from _sse_error("Council unavailable or proposal invalid; please ask again")
 
         return StreamingResponse(
             _stream_advice(),
@@ -1653,7 +1637,7 @@ def run_server(host: str = "127.0.0.1", port: int = 8080, api_key: str | None = 
 
     # Set API key from parameter or environment (provider-agnostic)
     if api_key:
-        os.environ["LLM_API_KEY"] = api_key
+        os.environ["OPENAI_API_KEY"] = api_key
 
     # Auto-detect provider — delegate to adapter, don't hardcode
     from histrategy.llm.adapter import detect_provider as _detect_provider
@@ -1668,6 +1652,6 @@ def run_server(host: str = "127.0.0.1", port: int = 8080, api_key: str | None = 
         print(f"🤖 LLM: {provider} ({model}) — 智能叙事引擎已启用")
     else:
         print("📴 LLM: 未检测到 API Key — 使用离线模式（关键字规则引擎）")
-        print("   💡 设置: export DOUBAO_API_KEY='ark-...' 或 DEEPSEEK_API_KEY='sk-...'")
+        print("   💡 设置 OPENAI_API_BASE、OPENAI_API_KEY、OPENAI_API_MODEL")
 
     uvicorn.run(app, host=host, port=port, log_level="info")

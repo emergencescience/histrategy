@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS llm_call_log (
     user_prompt     TEXT,                      -- 用户 prompt（不含 system prompt 全文）
     response        TEXT,                      -- LLM 响应
     error           TEXT,
+    status          TEXT NOT NULL DEFAULT 'completed',
     created_at      TEXT DEFAULT ''
 );
 
@@ -159,3 +160,17 @@ CREATE TABLE IF NOT EXISTS event_tracks (
 );
 CREATE INDEX IF NOT EXISTS idx_event_tracks_room ON event_tracks(room_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_event_tracks_event ON event_tracks(event, created_at);
+
+
+CREATE TABLE IF NOT EXISTS council_proposal (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL REFERENCES game_room(id) ON DELETE CASCADE,
+    faction_id TEXT NOT NULL,
+    quarter_number INTEGER NOT NULL,
+    state_hash TEXT NOT NULL,
+    tier TEXT NOT NULL,
+    title TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    commands TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

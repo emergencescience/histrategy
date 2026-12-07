@@ -552,17 +552,24 @@ def log_llm_call(
     response: str | None = None,
     error: str | None = None,
     faction_id: str | None = None,
+    status: str = "completed",
+    log_id: str | None = None,
 ) -> str:
     """Log an LLM call. Returns the log ID."""
-    log_id = str(uuid.uuid4())
+    log_id = log_id or str(uuid.uuid4())
 
     execute_write(
         """INSERT INTO llm_call_log
             (id, room_id, quarter_number, call_type, faction_id,
              provider, model, prompt_tokens, completion_tokens,
              total_tokens, reasoning_tokens, cached_tokens, latency_ms,
-             system_prompt_type, user_prompt, response, error, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+             system_prompt_type, user_prompt, response, error, created_at, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET
+            prompt_tokens=excluded.prompt_tokens, completion_tokens=excluded.completion_tokens,
+            total_tokens=excluded.total_tokens, reasoning_tokens=excluded.reasoning_tokens,
+            cached_tokens=excluded.cached_tokens, latency_ms=excluded.latency_ms,
+            response=excluded.response, error=excluded.error, status=excluded.status""",
         (
             log_id,
             room_id,
@@ -582,6 +589,7 @@ def log_llm_call(
             response,
             error,
             datetime.utcnow().isoformat(),
+            status,
         ),
     )
     return log_id

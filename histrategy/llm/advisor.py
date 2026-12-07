@@ -71,6 +71,7 @@ class StrategicAdvisor:
                 else str(local_state.get("season", "spring"))
             ),
             "category": "advisor",
+            "system_prompt_type": "advisor",
             "reason": "advise_player",
             "faction_id": local_state.get("faction_id", ""),
         }
@@ -182,6 +183,7 @@ class StrategicAdvisor:
                 else str(local_state.get("season", "spring"))
             ),
             "category": "advisor",
+            "system_prompt_type": "advisor",
             "reason": "advise_player_structured",
             "faction_id": local_state.get("faction_id", ""),
         }
@@ -270,6 +272,7 @@ class StrategicAdvisor:
                 else str(local_state.get("season", "spring"))
             ),
             "category": "advisor",
+            "system_prompt_type": "advisor",
             "reason": "advise_player_stream",
             "faction_id": local_state.get("faction_id", ""),
         }

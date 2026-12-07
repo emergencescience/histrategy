@@ -45,7 +45,6 @@ services:
       - HISTRATEGY_DATA_DIR=/data
 
       # ── 可选 ──────────────────────────────────────────────
-      # - HISTRATEGY_SCENARIO=nanming
       # - HISTRATEGY_DATABASE_URL=postgresql://user:pass@host:5432/histrategy
     volumes:
       # 游戏存档 + SQLite；与仓库里的 dev 用 data/ 区分开

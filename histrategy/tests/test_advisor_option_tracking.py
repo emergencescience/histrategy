@@ -79,7 +79,11 @@ def test_single_player_command_path_threads_option():
     sp = (REPO / "histrategy" / "server" / "single_player.py").read_text(encoding="utf-8")
     assert 'option: str = "",' in sp, "single_player.command 必须接收 option"
     assert "skip_narrative=True, option=option" in sp, "主路径必须透传"
-    assert "submit_decision(game_id, human_fid, decision, skip_narrative=True, option=option)" in sp, "重试路径必须透传"
+    retry_call = (
+        "submit_decision(game_id, human_fid, decision, skip_narrative=True, "
+        "option=option, suggestion_id=suggestion_id)"
+    )
+    assert retry_call in sp, "重试路径必须透传"
 
     api = API.read_text(encoding="utf-8")
     assert api.count('option=str(body.get("option", "") or "")') >= 2, (

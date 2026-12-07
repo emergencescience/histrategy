@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+if [ ! -x .venv/bin/python ] || [ ! -x .venv/bin/ruff ]; then
+    echo 'Commit blocked: install the project development environment (.venv with pytest and ruff).'
+    exit 1
+fi
+
+# Checks must never modify files or hide failing tests.
+.venv/bin/ruff check
+TASK_TEST_DB=$(mktemp /tmp/histrategy-precommit.XXXXXX)
+trap 'rm -f "$TASK_TEST_DB"' EXIT HUP INT TERM
+HISTRATEGY_DATABASE_URL="sqlite:///$TASK_TEST_DB" \
+    PYTHONPATH=".:histrategy-engine/src${PYTHONPATH:+:$PYTHONPATH}" \
+    .venv/bin/python -m pytest --import-mode=importlib -q

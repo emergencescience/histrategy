@@ -252,7 +252,10 @@ def test_settled_owners_match_room_snapshot_and_turn_record(map_missing, monkeyp
         room_id = start.json()["game_id"]
         before = load_room(room_id).world_state.factions["shu"].territories
         assert before
-        command = client.post(f"/api/single-player/{room_id}/command", json={"decision": "固守新野"})
+        command = client.post(
+            f"/api/single-player/{room_id}/command",
+            json={"decision": "固守新野", "suggestion_id": _persist_defend_proposal(room_id)},
+        )
         assert command.json()["ok"], command.json()
         assert client.get(f"/api/rooms/{room_id}/narrative-live-stream?quarter=1").status_code == 200
         turn = client.get(f"/api/rooms/{room_id}/turns").json()["turns"][0]
@@ -264,3 +267,23 @@ def test_settled_owners_match_room_snapshot_and_turn_record(map_missing, monkeyp
     snapshot = get_game_state(room_id, 1, "shu")
     assert {city["id"] for city in snapshot["territories"]} == expected
     assert turn["state_changes"]["faction_stats"]["shu"]["troops"] == snapshot["troops"]
+
+
+def _persist_defend_proposal(room_id):
+    import json
+    import uuid
+
+    from histrategy.db.connection import execute_write
+    from histrategy.server.council import state_hash
+    from histrategy.server.room_manager import _get_room
+
+    room = _get_room(room_id)
+    sid = str(uuid.uuid4())
+    execute_write(
+        """INSERT INTO council_proposal
+        (id,room_id,faction_id,quarter_number,state_hash,tier,title,decision,commands)
+        VALUES (?,?,?,?,?,?,?,?,?)""",
+        (sid, room_id, "shu", room.quarter_number, state_hash(room), "bottom", "固守", "固守新野",
+         json.dumps([{"type": "defend", "params": {"territory": "xinye"}}])),
+    )
+    return sid

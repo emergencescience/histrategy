@@ -123,6 +123,7 @@ def test_english_user_instruction_tells_the_model_to_write_english():
 
 def test_stream_endpoint_accepts_lang_param():
     """端点必须接收 lang，否则前端的 &lang=en 会被 FastAPI 静默忽略。"""
-    src = API.read_text(encoding="utf-8")
-    assert 'def api_advisor_stream(room_id: str, faction_id: str = "", goal: str = "", lang: str = "")' in src
-    assert 'def api_advisor(room_id: str, faction_id: str = "", goal: str = "", lang: str = "")' in src
+    tree = ast.parse(API.read_text(encoding="utf-8"))
+    for name in ("api_advisor_stream", "api_advisor"):
+        endpoint = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == name)
+        assert "lang" in {arg.arg for arg in endpoint.args.args}

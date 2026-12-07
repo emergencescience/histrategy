@@ -133,8 +133,7 @@ def command(
         game_id: Room ID
         decision: Player's natural-language decision
         lang: Language (zh | en). Auto-detected from room metadata if not explicit.
-        suggestion_id: Optional precompute cache key. When present and cache hit,
-            skips intent_parse for instant execution.
+        suggestion_id: Required persisted council proposal ID. Never reparsed as free text.
     """
     # ── Timing: _get_room
     import time as _dbgt
@@ -166,6 +165,9 @@ def command(
         return {"ok": False, "error": "No human faction found", "_debug": {"load_s": round(_dbgt_load-_dbgt0, 4)}}
     human_fid = human_slots[0].faction_id
 
+    if not suggestion_id:
+        return {"ok": False, "error": "Choose a council strategy before submitting", "code": "COUNCIL_REQUIRED"}
+
     # ── Normal LLM path ──
 
     # Record quarter before submit (must happen BEFORE submit_decision!)
@@ -173,7 +175,7 @@ def command(
 
     # Settle the turn synchronously and let the chronicle stream independently.
     submit_result = submit_decision(
-        game_id, human_fid, decision, skip_narrative=True, option=option
+        game_id, human_fid, decision, skip_narrative=True, option=option, suggestion_id=suggestion_id
     )
     parsed_commands = submit_result.get("commands", []) if submit_result.get("ok") else []
     if not submit_result.get("ok"):
@@ -236,7 +238,7 @@ def command(
             )
             try:
                 _trigger_npc_decisions(room)
-                submit_decision(game_id, human_fid, decision, skip_narrative=True, option=option)
+                submit_decision(game_id, human_fid, decision, skip_narrative=True, option=option, suggestion_id=suggestion_id)
             except Exception as e:
                 logger.warning(f"Room {game_id}: sync NPC trigger failed: {e}")
 

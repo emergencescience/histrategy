@@ -1,9 +1,6 @@
 {
   "scenario": "three-kingdoms",
   "quarter": 0,
-  "generated_at": "2026-08-01T00:00:00.000000+00:00",
-  "generated_by": "manual-fix",
-  "note": "208年春：曹操刚定河北，袁绍残部（袁熙、袁尚）逃往辽东，曹操主力在北方追剿。此时不可南下攻荆——北方未定，南下是军事大忌。曹操应巩固北方、清除残余、屯田积粮。孙权应整军备战、遣使联刘抗曹（不主动进攻江夏）。本文件覆盖了 LLM 生成的错误版本（2026-06-16 deepseek-v4-pro 生成，含 attack xinye 的错误命令）。",
   "decisions": {
     "cao": {
       "zh": {
