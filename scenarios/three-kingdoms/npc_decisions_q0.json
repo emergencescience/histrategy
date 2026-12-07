@@ -14,7 +14,7 @@
             "params": {
               "territory": "xuchang",
               "amount": 5000,
-              "unit_type": "步兵"
+              "unit_type": "infantry"
             },
             "reasoning": "北方初定，扩充中原驻军以安人心"
           },
@@ -72,7 +72,7 @@
             "params": {
               "territory": "xinye",
               "amount": 2000,
-              "unit_type": "步兵"
+              "unit_type": "infantry"
             },
             "reasoning": "新野兵少，急需扩充守军"
           },
@@ -132,7 +132,7 @@
             "params": {
               "territory": "chaisang",
               "amount": 5000,
-              "unit_type": "水军"
+              "unit_type": "navy"
             },
             "reasoning": "扩建柴桑水师基地，以备北来曹军"
           },

@@ -29,7 +29,6 @@ def setup_adapter(tmp_path, monkeypatch):
             api_base="https://provider.invalid",
             provider="test",
             model="mock",
-            data_dir=str(tmp_path),
         )
         adapter.client.close()
         adapter.client = httpx.Client(base_url="https://provider.invalid", transport=httpx.MockTransport(handler))
@@ -59,9 +58,7 @@ def successful_response():
 
 def test_database_success_log_does_not_depend_on_file_logging(setup_adapter, monkeypatch):
     adapter = setup_adapter(lambda request: successful_response())
-    monkeypatch.setattr(
-        adapter, "_write_to_log_files", lambda *a, **kw: (_ for _ in ()).throw(PermissionError("read-only filesystem"))
-    )
+    monkeypatch.setattr("pathlib.Path.open", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("No log files")))
     assert adapter.chat(MESSAGES, metadata={"category": "intent_parse", "faction_id": "cao"}) == '{"commands": []}'
     logged = rows()
     assert len(logged) == 1
@@ -72,11 +69,7 @@ def test_database_success_log_does_not_depend_on_file_logging(setup_adapter, mon
 
 def test_database_error_log_does_not_depend_on_file_logging(setup_adapter, monkeypatch):
     adapter = setup_adapter(lambda request: httpx.Response(503, text="provider unavailable"))
-    monkeypatch.setattr(
-        adapter,
-        "_write_error_to_log_files",
-        lambda *a, **kw: (_ for _ in ()).throw(PermissionError("read-only filesystem")),
-    )
+    monkeypatch.setattr("pathlib.Path.open", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("No log files")))
     with pytest.raises(httpx.HTTPStatusError):
         adapter.chat_structured(MESSAGES)
     assert len(rows()) == 1 and rows()[0]["error"]

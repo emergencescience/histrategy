@@ -71,20 +71,20 @@ PROVIDER_CONFIGS = [
 
 
 def detect_provider() -> dict:
-    """Auto-detect the best available LLM provider.
+    """Resolve explicit compatible endpoints before legacy provider presets.
 
-    Three-path design (pick the first that matches):
-      1. Provider-specific API key
-         Set ONE of DEEPSEEK_API_KEY / OPENAI_API_KEY / TONGYI_API_KEY /
-         OPENROUTER_API_KEY. URL and model are auto-configured.
-         Auto-detection priority: DeepSeek > OpenAI > Tongyi > OpenRouter.
-
-      2. Generic OpenAI-compatible endpoint
-         Set LLM_API_BASE + LLM_API_KEY. Use LLM_MODEL to override
-         the model name (defaults to gpt-4o-mini).
-
-      3. No key configured → offline mode
+    LLM_API_* aliases take priority, followed by OPENAI_API_BASE/KEY/MODEL.
+    Provider-specific keys remain compatible with existing deployments.
     """
+    for base_name, key_name, model_names in (
+        ("LLM_API_BASE", "LLM_API_KEY", ("LLM_MODEL", "OPENAI_API_MODEL")),
+        ("OPENAI_API_BASE", "OPENAI_API_KEY", ("OPENAI_API_MODEL", "LLM_MODEL")),
+    ):
+        base, key = os.environ.get(base_name, ""), os.environ.get(key_name, "")
+        if base and key:
+            model = next((os.environ[name] for name in model_names if os.environ.get(name)), "gpt-4o-mini")
+            return {"name": "custom", "api_key": key, "api_base": base, "model": model, "supports_json_mode": True}
+
     # Path 1: Auto-detect by provider-specific API key
     for cfg in PROVIDER_CONFIGS:
         key = os.environ.get(cfg["env_key"], "")
@@ -106,33 +106,12 @@ def detect_provider() -> dict:
                 "name": cfg["name"],
                 "api_key": key,
                 "api_base": base_override or cfg["default_base"],
-                "model": cfg["default_model"],  # Provider-specific: use its default, ignore LLM_MODEL
+                "model": (
+                    (os.environ.get("OPENAI_API_MODEL") if cfg["name"] == "openai" else None)
+                    or cfg["default_model"]
+                ),
                 "supports_json_mode": cfg["supports_json_mode"],
             }
-
-    # Path 2: Generic OpenAI-compatible endpoint
-    generic_base = os.environ.get("LLM_API_BASE", "")
-    generic_key = os.environ.get("LLM_API_KEY", "")
-    if generic_base and generic_key:
-        return {
-            "name": "custom",
-            "api_key": generic_key,
-            "api_base": generic_base,
-            "model": os.environ.get("LLM_MODEL", "gpt-4o-mini"),
-            "supports_json_mode": True,
-        }
-
-    # Path 3: Legacy backward compat (OPENAI_API_BASE + OPENAI_API_KEY)
-    base = os.environ.get("OPENAI_API_BASE", "")
-    key = os.environ.get("OPENAI_API_KEY", "")
-    if base and key:
-        return {
-            "name": "custom",
-            "api_key": key,
-            "api_base": base,
-            "model": os.environ.get("LLM_MODEL", "gpt-4o-mini"),
-            "supports_json_mode": True,
-        }
 
     # No key configured → offline mode
     return {"name": None, "api_key": "", "api_base": "", "model": "", "supports_json_mode": False}
@@ -147,7 +126,6 @@ class LLMAdapter:
         api_base: str | None = None,
         model: str | None = None,
         provider: str | None = None,
-        data_dir: str | None = None,
     ):
         import logging
 
@@ -167,8 +145,6 @@ class LLMAdapter:
         self.total_completion_tokens = 0
         self.total_all_tokens = 0
         self.total_calls = 0
-        # Override log directory (e.g. for room-scoped logging)
-        self._data_dir_override = data_dir
 
         # Room context for billing/logging (set via set_room_context before resolution)
         self.current_room_id: str | None = None
@@ -809,132 +785,10 @@ class LLMAdapter:
 
             content = response_data.get("choices", [{}])[0].get("message", {}).get("content", "")
             self._log_llm_call_to_db(messages, content, stats, latency, metadata, error=None)
-            self._write_to_log_files(messages, response_data, latency, stats, metadata=metadata)
         except Exception as e:
             import sys
 
             print(f"[Warning] Failed to record/log LLM usage: {e}", file=sys.stderr)
-
-    def _write_to_log_files(
-        self,
-        messages: list[dict],
-        response_data: dict,
-        latency: float,
-        stats: dict,
-        metadata: dict | None = None,
-    ) -> None:
-        import json as _json
-        from datetime import datetime
-        from pathlib import Path
-
-        try:
-            if self._data_dir_override:
-                log_dir = Path(self._data_dir_override) / "logs"
-            else:
-                try:
-                    from ..state.world_state import get_data_dir
-
-                    log_dir = get_data_dir() / "logs"
-                except ImportError:
-                    log_dir = Path(__file__).parent.parent.parent / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-
-            timestamp_str = datetime.now().isoformat()
-            readable_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-            content = response_data.get("choices", [{}])[0].get("message", {}).get("content", "")
-
-            # 1. Write to JSONL (for parsed analytics)
-            jsonl_path = log_dir / "llm_usage.jsonl"
-            jsonl_entry = {
-                "timestamp": timestamp_str,
-                "provider": stats["provider"],
-                "model": stats["model"],
-                "latency_seconds": stats["latency"],
-                "prompt_tokens": stats["prompt_tokens"],
-                "completion_tokens": stats["completion_tokens"],
-                "total_tokens": stats["total_tokens"],
-                "reasoning_tokens": stats["reasoning_tokens"],
-                "cached_tokens": stats.get("cached_tokens", 0),
-                "messages": messages,
-                "response": content,
-            }
-            if metadata:
-                jsonl_entry["metadata"] = metadata
-            with open(jsonl_path, "a", encoding="utf-8") as f:
-                f.write(_json.dumps(jsonl_entry, ensure_ascii=False) + "\n")
-
-            # 2. Write to readable .log file
-            log_path = log_dir / "llm_usage.log"
-            divider_major = "=" * 80 + "\n"
-            divider_minor = "-" * 80 + "\n"
-
-            log_entry = [
-                divider_major,
-                f"Timestamp:         {readable_time}\n",
-                f"Provider:          {stats['provider']}\n",
-                f"Model:             {stats['model']}\n",
-                f"Latency:           {stats['latency']:.2f}s\n",
-            ]
-            if metadata:
-                if "category" in metadata:
-                    log_entry.append(f"Category:          {metadata['category']}\n")
-                if "reason" in metadata:
-                    log_entry.append(f"Reason:            {metadata['reason']}\n")
-                if "faction_id" in metadata:
-                    log_entry.append(f"Faction:           {metadata['faction_id']}\n")
-                if "year" in metadata:
-                    log_entry.append(f"Year:              {metadata['year']}\n")
-                if "season" in metadata:
-                    log_entry.append(f"Season:            {metadata['season']}\n")
-                if "turn" in metadata:
-                    log_entry.append(f"Turn:              {metadata['turn']}\n")
-            log_entry.extend(
-                [
-                    f"Prompt Tokens:     {stats['prompt_tokens']}\n",
-                    f"Completion Tokens: {stats['completion_tokens']}\n",
-                    f"Total Tokens:      {stats['total_tokens']}\n",
-                ]
-            )
-            if stats["reasoning_tokens"] > 0:
-                log_entry.append(f"Reasoning Tokens:  {stats['reasoning_tokens']}\n")
-            log_entry.append(divider_minor)
-
-            log_entry.append("--- INPUT MESSAGES ---\n")
-            for msg in messages:
-                role = msg.get("role", "unknown").upper()
-                msg_content = msg.get("content", "")
-
-                # Check for known prompts to suppress verbose logs
-                if role == "SYSTEM":
-                    stripped_content = msg_content.strip()
-                    matched_prompt = None
-                    for name, content_template in KNOWN_PROMPTS.items():
-                        if content_template is not None and stripped_content == content_template.strip():
-                            matched_prompt = name
-                            break
-                    if matched_prompt:
-                        msg_content = f"(Standard Template: {matched_prompt})"
-                    else:
-                        first_line = stripped_content.split("\n")[0][:120]
-                        msg_content = f"(Custom Prompt: {first_line}...)"
-
-                log_entry.append(f"[{role}]:\n{msg_content}\n")
-                log_entry.append(divider_minor)
-
-            log_entry.append("--- RESPONSE ---\n")
-            log_entry.append(f"{content}\n")
-            log_entry.append(divider_major)
-            log_entry.append("\n")
-
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.writelines(log_entry)
-
-
-        except Exception as e:
-            import sys
-
-            print(f"[Warning] Failed to write LLM log: {e}", file=sys.stderr)
 
     def _log_llm_call_to_db(
         self,
@@ -1028,127 +882,7 @@ class LLMAdapter:
                 messages, response.text if response is not None else "", stats,
                 latency, metadata, error=str(exception),
             )
-            self._write_error_to_log_files(messages, exception, latency, response, metadata=metadata)
         except Exception as log_err:
             import sys
 
             print(f"[Warning] Failed to log LLM error: {log_err}", file=sys.stderr)
-
-    def _write_error_to_log_files(
-        self,
-        messages: list[dict],
-        exception: Exception,
-        latency: float,
-        response: httpx.Response | None = None,
-        metadata: dict | None = None,
-    ) -> None:
-        import json
-        from datetime import datetime
-        from pathlib import Path
-
-        try:
-            if self._data_dir_override:
-                log_dir = Path(self._data_dir_override) / "logs"
-            else:
-                try:
-                    from ..state.world_state import get_data_dir
-
-                    log_dir = get_data_dir() / "logs"
-                except ImportError:
-                    log_dir = Path(__file__).parent.parent.parent / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-
-            timestamp_str = datetime.now().isoformat()
-            readable_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-            status_code = response.status_code if response is not None else None
-            response_body = response.text if response is not None else ""
-
-            # 1. Write to JSONL
-            jsonl_path = log_dir / "llm_usage.jsonl"
-            jsonl_entry = {
-                "timestamp": timestamp_str,
-                "provider": self.provider_name,
-                "model": self.model,
-                "latency_seconds": latency,
-                "error": str(exception),
-                "status_code": status_code,
-                "response_body": response_body,
-                "messages": messages,
-            }
-            if metadata:
-                jsonl_entry["metadata"] = metadata
-            with open(jsonl_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(jsonl_entry, ensure_ascii=False) + "\n")
-
-            # 2. Write to readable .log file
-            log_path = log_dir / "llm_usage.log"
-            divider_major = "=" * 80 + "\n"
-            divider_minor = "-" * 80 + "\n"
-
-            log_entry = [
-                divider_major,
-                f"Timestamp:         {readable_time}\n",
-                f"Provider:          {self.provider_name}\n",
-                f"Model:             {self.model}\n",
-                f"Latency:           {latency:.2f}s\n",
-            ]
-            if metadata:
-                if "category" in metadata:
-                    log_entry.append(f"Category:          {metadata['category']}\n")
-                if "reason" in metadata:
-                    log_entry.append(f"Reason:            {metadata['reason']}\n")
-                if "faction_id" in metadata:
-                    log_entry.append(f"Faction:           {metadata['faction_id']}\n")
-                if "year" in metadata:
-                    log_entry.append(f"Year:              {metadata['year']}\n")
-                if "season" in metadata:
-                    log_entry.append(f"Season:            {metadata['season']}\n")
-                if "turn" in metadata:
-                    log_entry.append(f"Turn:              {metadata['turn']}\n")
-            log_entry.extend(
-                [
-                    "Status:            ERROR\n",
-                    f"Exception:         {str(exception)}\n",
-                ]
-            )
-            if status_code is not None:
-                log_entry.append(f"HTTP Status Code:  {status_code}\n")
-            log_entry.append(divider_minor)
-
-            log_entry.append("--- INPUT MESSAGES ---\n")
-            for msg in messages:
-                role = msg.get("role", "unknown").upper()
-                msg_content = msg.get("content", "")
-
-                # Check for known prompts to suppress verbose logs
-                if role == "SYSTEM":
-                    stripped_content = msg_content.strip()
-                    matched_prompt = None
-                    for name, content_template in KNOWN_PROMPTS.items():
-                        if content_template is not None and stripped_content == content_template.strip():
-                            matched_prompt = name
-                            break
-                    if matched_prompt:
-                        msg_content = f"(Standard Template: {matched_prompt})"
-                    else:
-                        first_line = stripped_content.split("\n")[0][:120]
-                        msg_content = f"(Custom Prompt: {first_line}...)"
-
-                log_entry.append(f"[{role}]:\n{msg_content}\n")
-                log_entry.append(divider_minor)
-
-            if response_body:
-                log_entry.append("--- RAW ERROR RESPONSE ---\n")
-                log_entry.append(f"{response_body}\n")
-                log_entry.append(divider_major)
-            log_entry.append("\n")
-
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.writelines(log_entry)
-
-
-        except Exception as e:
-            import sys
-
-            print(f"[Warning] Failed to write LLM error log: {e}", file=sys.stderr)

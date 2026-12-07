@@ -5,41 +5,167 @@
     "antony": {
       "zh": {
         "decision_text": "【巩固高卢】安东尼作为恺撒最信任的将军，控制着罗马城和高卢行省。当前首要任务是巩固在高卢的统治，同时密切监视屋大维在罗马的动向。暂不主动出击。",
-        "commands": []
+        "commands": [
+          {
+            "type": "defend",
+            "params": {
+              "territory": "roma"
+            }
+          },
+          {
+            "type": "develop",
+            "params": {
+              "territory": "cisalpine_gaul",
+              "focus": "commerce"
+            }
+          }
+        ]
       },
       "en": {
         "decision_text": "【Secure Gaul】As Caesar's most trusted general, Antony controls Rome and the Gallic provinces. The priority is consolidating Gaul while watching Octavian's moves in Rome. Do not launch an offensive for now.",
-        "commands": []
+        "commands": [
+          {
+            "type": "defend",
+            "params": {
+              "territory": "roma"
+            }
+          },
+          {
+            "type": "develop",
+            "params": {
+              "territory": "cisalpine_gaul",
+              "focus": "commerce"
+            }
+          }
+        ]
       }
     },
     "cleopatra": {
       "zh": {
         "decision_text": "【巩固埃及】克利奥帕特拉刚刚失去恺撒这个最大靠山。当前必须巩固埃及的统治，确保尼罗河粮仓的安全。同时派遣使者前往罗马试探各方势力，寻找新的盟友。",
-        "commands": []
+        "commands": [
+          {
+            "type": "defend",
+            "params": {
+              "territory": "aegyptus"
+            }
+          },
+          {
+            "type": "develop",
+            "params": {
+              "territory": "aegyptus",
+              "focus": "agriculture"
+            }
+          },
+          {
+            "type": "diplomacy",
+            "params": {
+              "target_faction": "antony",
+              "action": "negotiate"
+            }
+          }
+        ]
       },
       "en": {
         "decision_text": "【Secure Egypt】Cleopatra has just lost Caesar, her most powerful protector. The priority is securing Egypt and the Nile grain supply. Dispatch envoys to Rome to probe the factions and find new allies.",
-        "commands": []
+        "commands": [
+          {
+            "type": "defend",
+            "params": {
+              "territory": "aegyptus"
+            }
+          },
+          {
+            "type": "develop",
+            "params": {
+              "territory": "aegyptus",
+              "focus": "agriculture"
+            }
+          },
+          {
+            "type": "diplomacy",
+            "params": {
+              "target_faction": "antony",
+              "action": "negotiate"
+            }
+          }
+        ]
       }
     },
     "senate": {
       "zh": {
         "decision_text": "【重组元老院】布鲁图斯和卡西乌斯刺杀恺撒后，元老院控制了东部行省。必须尽快重组元老院，恢复共和制度，争取更多元老支持对抗安东尼的军团。",
-        "commands": []
+        "commands": [
+          {
+            "type": "defend",
+            "params": {
+              "territory": "macedonia"
+            }
+          },
+          {
+            "type": "develop",
+            "params": {
+              "territory": "asia",
+              "focus": "commerce"
+            }
+          }
+        ]
       },
       "en": {
         "decision_text": "【Reorganize the Senate】After Brutus and Cassius assassinated Caesar, the Senate controls the eastern provinces. The priority is reorganizing the Senate, restoring the Republic, and winning more senatorial support against Antony's legions.",
-        "commands": []
+        "commands": [
+          {
+            "type": "defend",
+            "params": {
+              "territory": "macedonia"
+            }
+          },
+          {
+            "type": "develop",
+            "params": {
+              "territory": "asia",
+              "focus": "commerce"
+            }
+          }
+        ]
       }
     },
     "octavian": {
       "zh": {
         "decision_text": "【继承大业】屋大维年仅十九，恺撒遗嘱宣布其为养子和继承人。返回罗马后首先需要赢得军团和民众的信任，筹措资金兑现恺撒对平民的遗赠。同时试探安东尼的态度——他手握恺撒旧部，若不能合作便需另寻盟友。西塞罗和元老院或可借力，但共和派终究不可信。当前宜低调蓄势，以恺撒之名聚拢人心，静待时机。",
-        "commands": []
+        "commands": [
+          {
+            "type": "defend",
+            "params": {
+              "territory": "campania"
+            }
+          },
+          {
+            "type": "diplomacy",
+            "params": {
+              "target_faction": "antony",
+              "action": "negotiate"
+            }
+          }
+        ]
       },
       "en": {
         "decision_text": "【Claim the Legacy】Octavian, only nineteen, has been named Caesar's adopted son and heir. Returning to Rome, the first task is to win the trust of the legions and the people — raising funds to fulfill Caesar's bequest to every Roman citizen. Meanwhile, gauge Antony's disposition: he holds Caesar's veteran legions, and if cooperation proves impossible, other allies must be found. Cicero and the Senate may be useful tools, but the Republicans can never be truly trusted. Lie low for now, gather support under Caesar's name, and wait for the right moment to strike.",
-        "commands": []
+        "commands": [
+          {
+            "type": "defend",
+            "params": {
+              "territory": "campania"
+            }
+          },
+          {
+            "type": "diplomacy",
+            "params": {
+              "target_faction": "antony",
+              "action": "negotiate"
+            }
+          }
+        ]
       }
     }
   }
