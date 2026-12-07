@@ -1,0 +1,122 @@
+"""Prose may stream early; executable cards require a complete, persisted proposal."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from histrategy_engine.world import FactionState, Territory, WorldState
+
+from histrategy.db import connection
+from histrategy.server.council import generate_proposals
+from histrategy.server.text_stream import buffered_events
+
+
+@pytest.fixture
+def council(tmp_path, monkeypatch):
+    monkeypatch.setattr(connection, "DATABASE_URL", f"sqlite:///{tmp_path / 'council.db'}")
+    monkeypatch.setattr(connection, "_IS_SQLITE", True)
+    monkeypatch.setattr(connection, "_SCHEMA_LOADED", False)
+    connection.init_db()
+    connection.execute_write("INSERT INTO game_room (id) VALUES ('stream-room')")
+    room = SimpleNamespace(id="stream-room", scenario="three-kingdoms", quarter_number=2, world_state=WorldState(
+        factions={"shu": FactionState(id="shu", name="刘备", ruler_id="liubei", territories=["xinye"])},
+        territories={"xinye": Territory(id="xinye", name="新野", owner_id="shu")},
+    ))
+    data = {"analysis_markdown": "### 军师进言\n先**屯田**，勿轻启战端。🙂", "plans": [
+        {"tier": "top", "title": "屯田", "decision": "发展新野农业",
+         "commands": [{"type": "develop", "params": {"territory": "xinye"}}]},
+        {"tier": "bottom", "title": "守城", "decision": "固守新野",
+         "commands": [{"type": "defend", "params": {"territory": "xinye"}}]},
+    ]}
+    return room, data
+
+
+def stream_for(room, source):
+    calls = []
+
+    def chat_stream(*args, **kwargs):
+        calls.append(kwargs)
+        return source
+
+    advisor = SimpleNamespace(_language="zh", _system_prompt="Council", _build_context=lambda *args: "State",
+                              _llm=SimpleNamespace(chat_stream=chat_stream))
+    return buffered_events(generate_proposals(advisor, room, "shu", {}, {}, "Advise me", "")), calls
+
+
+def test_short_analysis_flushes_before_the_provider_finishes_its_plans(council):
+    room, data = council
+    parts = json.dumps(data, ensure_ascii=True).split(', "plans":', 1)
+    progress = []
+
+    def source():
+        yield parts[0]
+        progress.append("plans requested")
+        yield ', "plans":' + parts[1]
+
+    events, calls = stream_for(room, source())
+    assert next(events) == data["analysis_markdown"]
+    assert not progress and not connection.execute("SELECT * FROM council_proposal")
+    assert next(events) == {"type": "analysis_complete"}
+    assert not progress
+    frame = next(events)
+    assert progress == ["plans requested"] and len(calls) == 1
+    assert frame["type"] == "strategies" and frame["analysis_markdown"] == data["analysis_markdown"]
+    saved = connection.execute("SELECT id FROM council_proposal")
+    assert len(saved) == 2
+    assert {p["suggestion_id"] for p in frame["strategies"]} == {p["id"] for p in saved}
+    assert list(events) == []
+
+
+def test_disconnect_after_preview_closes_provider_and_does_not_save_choices(council):
+    room, data = council
+    closed = []
+
+    def source():
+        try:
+            yield '{"analysis_markdown":' + json.dumps(data["analysis_markdown"])
+            raise AssertionError("Disconnected preview must not resume provider")
+        finally:
+            closed.append(True)
+
+    events, _ = stream_for(room, source())
+    assert next(events) == data["analysis_markdown"]
+    events.close()
+    assert closed == [True]
+    assert not connection.execute("SELECT * FROM council_proposal")
+
+
+def test_invalid_commands_after_valid_preview_never_publish_cards(council):
+    room, data = council
+    data["plans"][1]["commands"] = [{"type": "attack", "params": {"target_territory": "xinye"}}]
+    events, _ = stream_for(room, iter([json.dumps(data)]))
+    assert next(events) == data["analysis_markdown"]
+    assert next(events) == {"type": "analysis_complete"}
+    with pytest.raises(ValueError, match="unauthorized"):
+        next(events)
+    assert not connection.execute("SELECT * FROM council_proposal")
+
+
+def test_reordered_json_displays_analysis_once_after_validation(council):
+    room, data = council
+    raw = json.dumps({"plans": data["plans"], "analysis_markdown": data["analysis_markdown"]})
+    events, _ = stream_for(room, iter([raw]))
+    result = list(events)
+    assert "".join(e for e in result if isinstance(e, str)) == data["analysis_markdown"]
+    assert result[-1]["type"] == "strategies"
+
+
+def test_world_change_after_preview_rejects_all_choices(council):
+    room, data = council
+    parts = json.dumps(data).split(', "plans":', 1)
+
+    def source():
+        yield parts[0]
+        room.world_state.factions["shu"].treasury += 1
+        yield ', "plans":' + parts[1]
+
+    events, _ = stream_for(room, source())
+    assert next(events) == data["analysis_markdown"]
+    assert next(events) == {"type": "analysis_complete"}
+    with pytest.raises(ValueError, match="World changed"):
+        next(events)
+    assert not connection.execute("SELECT * FROM council_proposal")

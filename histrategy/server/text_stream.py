@@ -4,7 +4,9 @@ from collections.abc import Iterable, Iterator
 from time import monotonic
 
 
-def buffered_text(chunks: Iterable[str], size: int = 50, interval: float = 1.0) -> Iterator[str]:
+def buffered_events(
+    chunks: Iterable[str | dict], size: int = 50, interval: float = 1.0,
+) -> Iterator[str | dict]:
     """Emit roughly fifty Unicode characters and always flush the final tail.
 
     Slow sources can flush a smaller batch when their next chunk arrives after
@@ -17,6 +19,13 @@ def buffered_text(chunks: Iterable[str], size: int = 50, interval: float = 1.0) 
     source = iter(chunks)
     try:
         for chunk in source:
+            if isinstance(chunk, dict):
+                if pending:
+                    batch, pending = pending, ""
+                    yield batch
+                last_flush = monotonic()
+                yield chunk
+                continue
             if not chunk:
                 continue
             pending += chunk
@@ -39,3 +48,8 @@ def buffered_text(chunks: Iterable[str], size: int = 50, interval: float = 1.0) 
         close = getattr(source, "close", None)
         if close is not None:
             close()
+
+
+def buffered_text(chunks: Iterable[str], size: int = 50, interval: float = 1.0) -> Iterator[str]:
+    """Coalesce text-only sources using the same cancellation and tail handling."""
+    yield from buffered_events(chunks, size, interval)

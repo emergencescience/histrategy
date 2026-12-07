@@ -23,7 +23,7 @@ def proposal_payload(goal):
     if goal:
         plans.append({"tier": "custom", "title": "先安民", "decision": "新野发展农业，不募兵",
                       "commands": [{"type": "develop", "params": {"territory": "xinye"}}]})
-    return {"analysis": "宜先固守，务农养民。", "plans": plans}
+    return {"analysis_markdown": "### 局势\n宜先**固守**，务农养民。", "plans": plans}
 
 
 
@@ -92,8 +92,8 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
         decoded = [json.loads(frame) for frame in frames[:-1]]
         if not provider_fails and not invalid:
             text_chunks = [frame for frame in decoded if isinstance(frame, str)]
-            assert "宜先固守" in "".join(text_chunks)
-            assert all(len(chunk) == 50 for chunk in text_chunks[:-1])
+            assert "".join(text_chunks) == proposal_payload(goal)["analysis_markdown"]
+            assert all(len(chunk) <= 50 for chunk in text_chunks)
             assert len(text_chunks) < 15
             structured = next(
                 frame for frame in decoded if isinstance(frame, dict) and frame.get("type") == "strategies"

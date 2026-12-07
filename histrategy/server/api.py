@@ -981,11 +981,11 @@ def create_app(llm_provider: str | None = None) -> Any:
                         yield f"data: {_json_adv.dumps(chunk, ensure_ascii=False)}\n\n"
                 else:
                     from histrategy.server.council import generate_proposals
+                    from histrategy.server.text_stream import buffered_events
 
-                    text, frame = generate_proposals(advisor, room, fid, local_state, personality, query, goal)
-                    for chunk in buffered_text([text]):
-                        yield f"data: {_json_adv.dumps(chunk, ensure_ascii=False)}\n\n"
-                    yield f"data: {_json_adv.dumps(frame, ensure_ascii=False)}\n\n"
+                    events = generate_proposals(advisor, room, fid, local_state, personality, query, goal)
+                    for event in buffered_events(events):
+                        yield f"data: {_json_adv.dumps(event, ensure_ascii=False)}\n\n"
                 yield "data: [DONE]\n\n"
             except Exception:
                 _log.exception("Council proposal generation failed")

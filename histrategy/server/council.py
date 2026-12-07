@@ -12,6 +12,7 @@ from jsonschema import ValidationError, validate
 from histrategy.db.connection import execute_one, execute_write, transaction
 from histrategy.parser.intent import IntentParser, _intent_orders_schema
 from histrategy.parser.territory_catalog import json_schema_response_format, load_territory_catalog
+from histrategy.server.json_markdown import MarkdownFieldDecoder, unique_json_object
 
 
 def state_hash(room) -> str:
@@ -35,10 +36,10 @@ def proposal_schema(room) -> dict:
     return {
         "type": "object",
         "properties": {
-            "analysis": {"type": "string"},
+            "analysis_markdown": {"type": "string"},
             "plans": {"type": "array", "items": plan, "minItems": 2, "maxItems": 3},
         },
-        "required": ["analysis", "plans"],
+        "required": ["analysis_markdown", "plans"],
         "additionalProperties": False,
         "$defs": orders.get("$defs", {}),
     }
@@ -57,7 +58,7 @@ def checked_commands(commands, room, faction_id):
 
 
 def generate_proposals(advisor, room, faction_id, local_state, personality, query, goal):
-    """Stream JSON from the provider; publish choices only after complete validation."""
+    """Yield decoded Markdown previews, then persist and publish validated choices."""
     schema = proposal_schema(room)
     snapshot = state_hash(room)
     quarter = room.quarter_number
@@ -66,6 +67,9 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
     context += "\n\n" + parser._build_state_context(room.world_state, faction_id)
     contract = (
         "Return ONLY JSON matching the response schema. This overrides any prose output format above. "
+        "Write analysis_markdown FIRST, then plans. analysis_markdown is player-facing Markdown: "
+        "use short paragraphs, optional headings, bullet points and emphasis. "
+        "Do not include JSON, code fences or executable commands in that field. "
         "Generate exactly one top plan and one bottom plan, plus exactly one custom plan only if the player "
         "provided a goal. Every plan must contain executable commands (type, params), not an action summary. "
         "Use canonical territory and faction IDs. decision must accurately describe ALL commands; never add "
@@ -80,9 +84,31 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
         metadata={"category": "advisor", "system_prompt_type": "advisor", "faction_id": faction_id},
         response_format=json_schema_response_format("council_proposals", schema),
     )
-    raw = "".join(chunks)
-    data = json.loads(raw)
+    decoder = MarkdownFieldDecoder()
+    raw_chunks: list[str] = []
+    preview: list[str] = []
+    analysis_finished = False
+    try:
+        for chunk in chunks:
+            raw_chunks.append(chunk)
+            text = decoder.feed(chunk)
+            if text:
+                preview.append(text)
+                yield text
+            if decoder.complete and not analysis_finished:
+                analysis_finished = True
+                # Flush even a short analysis before waiting for the remaining plans.
+                yield {"type": "analysis_complete"}
+    finally:
+        close = getattr(chunks, "close", None)
+        if close is not None:
+            close()
+    decoder.finish()
+    data = json.loads("".join(raw_chunks), object_pairs_hook=unique_json_object)
     validate(data, schema)
+    analysis = data["analysis_markdown"]
+    if decoder.started and "".join(preview) != analysis:
+        raise ValueError("Streamed council analysis differs from the final response")
     expected = ["top", "bottom"] + (["custom"] if goal.strip() else [])
     if sorted(p["tier"] for p in data["plans"]) != sorted(expected):
         raise ValueError("Council response is missing or duplicating a strategy")
@@ -106,17 +132,18 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
     custom = next((p for p in plans if p["tier"] == "custom"), None)
     labels = {"top": "上策", "bottom": "下策"} if advisor._language == "zh" else {
         "top": "Upper Strategy", "bottom": "Lower Strategy"}
-    frame = {"type": "strategies", "analysis": data["analysis"], "intercepts": [], "parsed": True,
+    frame = {"type": "strategies", "analysis": analysis, "analysis_markdown": analysis,
+             "intercepts": [], "parsed": True,
              "strategies": [{"tier": labels[p["tier"]], "title": p["title"], "command": p["decision"],
                              "suggestion_id": p["suggestion_id"], "structured_commands": p["commands"]}
                             for p in strategies],
              "custom": {"understanding": custom["title"], "commands": [custom["decision"]],
                         "suggestion_id": custom["suggestion_id"], "structured_commands": custom["commands"]}
              if custom else None}
-    text = data["analysis"] + "\n\n" + "\n\n".join(
-        f"【{labels.get(p['tier'], '玩家决策解析' if advisor._language == 'zh' else 'Your Plan')}】"
-        f"{p['title']}\n{p['decision']}" for p in plans)
-    return text, frame
+    if not decoder.started:
+        # Providers may reorder object properties. Defer display safely in that case.
+        yield analysis
+    yield frame
 
 
 def load_proposal(suggestion_id, room, faction_id):
