@@ -1,5 +1,5 @@
 """
-Tests for History Engine and RAG retriever (P3).
+Tests for HistoryEngine (P3); retired narrative-retriever cases are removed.
 
 Coverage target: >= 80%
 """
@@ -685,115 +685,8 @@ class TestPreconditions:
         assert "three_visits_207" not in ids
 
 
-# ═══════════════════════════════════════════════════════════════
-# RAG Retriever: Initialization
-# ═══════════════════════════════════════════════════════════════
-
-
-class TestRAGInit:
-    def test_loads_events(self, rag):
-        assert rag.event_count == len(SAMPLE_TIMELINE["events"])
-
-    def test_year_coverage(self, rag):
-        min_y, max_y = rag.year_coverage
-        assert min_y == 207
-        assert max_y == 223
-
-    def test_get_event_by_id(self, rag):
-        evt = rag.get_event_by_id("three_visits_207")
-        assert evt is not None
-        assert evt["title"] == "三顾茅庐"
-
-    def test_get_event_by_id_missing(self, rag):
-        assert rag.get_event_by_id("nonexistent_id") is None
-
-
-# ═══════════════════════════════════════════════════════════════
-# RAG Retriever: Retrieval
-# ═══════════════════════════════════════════════════════════════
-
-
-class TestRAGRetrieval:
-    def test_retrieve_low_deviation(self, rag):
-        """Low deviation → ±3 year window."""
-        events = rag.retrieve(209, deviation=0.1, max_events=20)
-        years = {e["year"] for e in events}
-        # Window: 206-212 (but events start at 207)
-        assert all(206 <= y <= 212 for y in years)
-        # Should include events from 207, 208, 209, 210
-        assert len(events) > 0
-
-    def test_retrieve_medium_deviation(self, rag):
-        """Medium deviation → ±2 year window."""
-        events = rag.retrieve(209, deviation=0.5, max_events=20)
-        years = {e["year"] for e in events}
-        # Window: 207-211
-        assert all(207 <= y <= 211 for y in years)
-
-    def test_retrieve_high_deviation(self, rag):
-        """High deviation → ±1 year window."""
-        events = rag.retrieve(220, deviation=0.8, max_events=20)
-        years = {e["year"] for e in events}
-        # Window: 219-221
-        assert all(219 <= y <= 221 for y in years)
-
-    def test_retrieve_max_events_cap(self, rag):
-        events = rag.retrieve(208, deviation=0.0, max_events=3)
-        assert len(events) <= 3
-
-    def test_retrieve_year_out_of_range(self, rag):
-        events = rag.retrieve(180, deviation=0.0)
-        assert events == []
-
-    def test_retrieve_event_structure(self, rag):
-        events = rag.retrieve(208, deviation=0.0, max_events=5)
-        for evt in events:
-            assert "id" in evt
-            assert "title" in evt
-            assert "year" in evt
-            assert "category" in evt
-            assert "description" in evt
-            assert "gravity" in evt
-
-    def test_retrieve_sorted_by_year(self, rag):
-        events = rag.retrieve(209, deviation=0.0, max_events=10)
-        years = [e["year"] for e in events]
-        assert years == sorted(years)
-
-
-# ═══════════════════════════════════════════════════════════════
-# RAG Retriever: LLM Context Building
-# ═══════════════════════════════════════════════════════════════
-
-
-class TestLLMContext:
-    def test_build_context_with_events(self, rag):
-        events = rag.retrieve(208, deviation=0.0, max_events=3)
-        context = rag.build_llm_context(events)
-        assert "历史参考" in context
-        assert "三顾茅庐" in context or "刘表" in context or "赤壁" in context
-
-    def test_build_context_empty(self, rag):
-        context = rag.build_llm_context([])
-        assert "无相关" in context or "无" in context
-
-    def test_build_context_includes_category(self, rag):
-        events = rag.retrieve(207, deviation=0.0, max_events=1)
-        context = rag.build_llm_context(events)
-        assert "类别" in context
-
-    def test_build_context_includes_gravity(self, rag):
-        events = rag.retrieve(207, deviation=0.0, max_events=1)
-        context = rag.build_llm_context(events)
-        assert "历史引力" in context
-
-    def test_build_context_includes_participants(self, rag):
-        events = rag.retrieve(208, deviation=0.0, max_events=5)
-        context = rag.build_llm_context(events)
-        # At least one event should have participants listed
-        any("参与人物" in ctx_line for ctx_line in context.split("\n") if "参与人物" in ctx_line)
-        # Actually check "参与" list
-        assert "参与人物" in context
+# The old narrative RAGRetriever and its fixture were removed from the product.
+# Keep HistoryEngine tests below; graph settlement has its own regression suite.
 
 
 # ═══════════════════════════════════════════════════════════════

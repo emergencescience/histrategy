@@ -16,13 +16,24 @@ import pytest
 # ═════════════════════════════════════════════════════════════
 
 
+@pytest.fixture(autouse=True)
+def isolated_database(tmp_path, monkeypatch):
+    """The SQL-only room store needs a database, not the user's home directory."""
+    from histrategy.db import connection
+    from histrategy.server import room_manager
+
+    monkeypatch.setenv("HISTRATEGY_ENGINE", "v2")
+    monkeypatch.setenv("HISTRATEGY_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(connection, "DATABASE_URL", f"sqlite:///{tmp_path / 'contract.db'}")
+    monkeypatch.setattr(connection, "_IS_SQLITE", True)
+    monkeypatch.setattr(connection, "_SCHEMA_LOADED", False)
+    monkeypatch.setattr(room_manager, "_get_llm", lambda: None)
+    connection.init_db()
+
+
 @pytest.fixture
 def room_id():
     """Create a Caesar room with pre-assigned human player (no LLM calls)."""
-    import os
-
-    os.environ.setdefault("HISTRATEGY_ENGINE", "v2")
-
     from histrategy.server.room_manager import create_room
 
     result = create_room(
@@ -36,10 +47,6 @@ def room_id():
 @pytest.fixture
 def tk_room_id():
     """Create a Three Kingdoms room for backward compat testing."""
-    import os
-
-    os.environ.setdefault("HISTRATEGY_ENGINE", "v2")
-
     from histrategy.server.room_manager import create_room
 
     result = create_room(
