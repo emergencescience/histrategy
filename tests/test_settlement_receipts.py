@@ -19,11 +19,7 @@ from histrategy_engine.world import Army, Command, FactionState, Territory, Unit
 
 from histrategy.db import connection, init_db, models
 from histrategy.engine.quarterly_engine import QuarterlyEngine
-from histrategy.engine.quarterly_resolver import (
-    QuarterlyResolver,
-    _available_recruitment_population,
-    _consume_owned_population,
-)
+from histrategy.engine.quarterly_resolver import QuarterlyResolver
 from histrategy.engine.settlement_receipt import RECEIPT_KEY, build_settlement_receipt, receipt_narrative_facts
 from histrategy.engine.state_applier import StateApplier
 from histrategy.llm.narrative import NarrativeEngine
@@ -388,15 +384,6 @@ def test_v3_battle_override_receipt_uses_actual_army_losses():
     assert summary["troops_lost"] == 200
     assert receipt["battles"][0]["attacker_losses"] == 200
     assert receipt["battles"][0]["captured"] is False
-
-
-def test_npc_recruitment_consumes_city_population_not_a_temporary_faction_counter():
-    ws = _battle_world()
-    ws.territories["home"].population = 100000
-    assert _available_recruitment_population(ws, "attacker") == 99900
-    assert _consume_owned_population(ws, "attacker", 1000, "home") == 1000
-    assert ws.territories["home"].population == 99000
-    assert _available_recruitment_population(ws, "attacker") == 98900
 
 
 def test_synchronous_resolver_narrative_receives_frozen_receipt():

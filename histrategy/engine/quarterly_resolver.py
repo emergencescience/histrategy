@@ -1043,49 +1043,6 @@ def _settled_population(faction, ws, owned: list[str] | None = None) -> int:
         return int(getattr(faction, "population", 0) or 0)
 
 
-def _available_recruitment_population(ws, faction_id: str) -> int:
-    """Return manpower above the per-territory survival floor."""
-    return sum(
-        max(0, int(getattr(territory, "population", 0) or 0) - 100)
-        for territory in ws.territories.values()
-        if (getattr(territory, "owner_id", "") or "") == faction_id
-    )
-
-
-def _consume_owned_population(ws, faction_id: str, amount: int, territory_id: str = "") -> int:
-    """Move recruits out of owned city populations, which are the manpower source."""
-    remaining = max(0, int(amount))
-    owned = [
-        (tid, territory)
-        for tid, territory in ws.territories.items()
-        if (getattr(territory, "owner_id", "") or "") == faction_id
-    ]
-    owned.sort(key=lambda item: (item[0] != territory_id, -int(getattr(item[1], "population", 0) or 0), item[0]))
-    for _tid, territory in owned:
-        if remaining <= 0:
-            break
-        available = max(0, int(getattr(territory, "population", 0) or 0) - 100)
-        consumed = min(available, remaining)
-        territory.population -= consumed
-        remaining -= consumed
-    return max(0, int(amount)) - remaining
-
-
-def _return_population_to_territories(ws, faction_id: str, amount: int, territory_id: str = "") -> None:
-    """Return discharged soldiers to owned city populations."""
-    remaining = max(0, int(amount))
-    owned = [
-        (tid, territory)
-        for tid, territory in ws.territories.items()
-        if (getattr(territory, "owner_id", "") or "") == faction_id
-    ]
-    owned.sort(key=lambda item: (item[0] != territory_id, -int(getattr(item[1], "population", 0) or 0), item[0]))
-    if not owned:
-        return
-    per_territory, remainder = divmod(remaining, len(owned))
-    for index, (_tid, territory) in enumerate(owned):
-        territory.population += per_territory + (1 if index < remainder else 0)
-
 
 def _extract_state_changes(
     ws: WorldState,
