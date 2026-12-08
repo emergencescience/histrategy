@@ -1,5 +1,6 @@
 """Geographic evidence must gate losses and survive into narrative receipts."""
 
+import json
 from copy import deepcopy
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ from histrategy_engine.military.battle_orders import compile_battle_orders
 from histrategy_engine.world import Command, FactionState, Territory, WorldState
 
 from histrategy.engine.decision_bus import DecisionResult
+from histrategy.engine.macro_policy_engine import MacroPolicyEngine
 from histrategy.engine.quarterly_resolver import QuarterlyResolver
 from histrategy.engine.settlement_receipt import build_settlement_receipt, receipt_narrative_facts
 from histrategy.engine.state_applier import StateApplier
@@ -107,9 +109,11 @@ def test_impossible_battle_has_no_losses_or_capture(fault, reason):
 
 @pytest.mark.parametrize("connected", [True, False])
 @pytest.mark.parametrize("parser_kind", ["intent", "policy"])
-def test_confirmed_command_to_graph_settlement_delta_and_narrative(monkeypatch, connected, parser_kind):
+@pytest.mark.parametrize("command_kind", ["object", "dict"])
+def test_confirmed_command_to_graph_settlement_delta_and_narrative(monkeypatch, connected, parser_kind, command_kind):
     ws = world(connected)
     prompts = []
+    macro_prompts = []
 
     class RecordingLLM:
         is_available = True
@@ -118,27 +122,38 @@ def test_confirmed_command_to_graph_settlement_delta_and_narrative(monkeypatch, 
             prompts.append(messages)
             return "军师根据结算回执奏报。"
 
+        def chat_structured(self, messages, **kwargs):
+            macro_prompts.append(messages)
+            assert kwargs["metadata"]["category"] == "macro_sim"
+            return proposal()
+
+    llm = RecordingLLM()
     baseline = SimpleNamespace(battles=[], notable_events=[], resource_changes={})
     resolver = QuarterlyResolver(
         intent_parser=IntentParser(None) if parser_kind == "intent" else PolicyParser(None),
         turn_controller=SimpleNamespace(execute_multi_faction_turn=lambda *a, **kw: baseline),
-        macro_policy_engine=object(),
+        macro_policy_engine=MacroPolicyEngine(llm, scenario="three-kingdoms"),
         state_applier=StateApplier(),
-        narrative_engine=NarrativeEngine(RecordingLLM()),
+        narrative_engine=NarrativeEngine(llm),
     )
     monkeypatch.setattr("histrategy.db.models.get_active_policies", lambda *a: [])
 
-    def proposed_battle(state, commands, *args):
-        command = commands["cao"][0]
-        assert command.type == "attack" and command.params["target_territory"] == "city"
-        return proposal()
-
-    monkeypatch.setattr(resolver, "_run_macro_simulation", proposed_battle)
-    command = Command(faction_id="cao", type="attack", params={"target_territory": "city"})
-    room = SimpleNamespace(id="offline-graph-loop", scenario="three-kingdoms", quarter_number=0)
-    result = resolver.resolve(
-        room, ws, {"cao": DecisionResult("cao", "攻新野", [command], source="human")}, llm=object()
+    params = {"target_territory": "city", "source_territory": "home", "troops": 20000}
+    notes = "Confirmed council order"
+    command = (
+        {"faction_id": "cao", "type": "attack", "params": params, "notes": notes}
+        if command_kind == "dict"
+        else Command(faction_id="cao", type="attack", params=params, notes=notes)
     )
+    room = SimpleNamespace(
+        id="offline-graph-loop", scenario="three-kingdoms", quarter_number=0,
+        active_slots=lambda: [], turn_summaries=[],
+    )
+    result = resolver.resolve(
+        room, ws, {"cao": DecisionResult("cao", "攻新野", [command], source="human")}, llm=llm
+    )
+    assert len(macro_prompts) == 1
+    assert f'- attack: {json.dumps(params, ensure_ascii=False)}  // {notes}' in macro_prompts[0][1]["content"]
     receipt = result.settlement_receipt
     battle = receipt["battles"][0]
     assert battle["order_check"]["command_id"] == "offline-graph-loop:1:cao:0"

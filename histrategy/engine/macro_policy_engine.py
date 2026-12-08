@@ -199,10 +199,20 @@ class MacroPolicyEngine:
             for cmd in commands:
                 if isinstance(cmd, str):
                     lines.append(f"- {cmd}")
+                    continue
+
+                # Persisted council proposals are dictionaries; legacy parsers
+                # can still return Command or PolicyCommand objects.
+                if isinstance(cmd, dict):
+                    kind = cmd["type"]
+                    params = cmd.get("params", {})
+                    n = cmd.get("notes", "")
                 else:
+                    kind = cmd.type
+                    params = getattr(cmd, "params", {})
                     n = getattr(cmd, "notes", "")
-                    p = json.dumps(getattr(cmd, "params", {}), ensure_ascii=False)
-                    lines.append(f"- {cmd.type}: {p}" + (f"  // {n}" if n else ""))
+                p = json.dumps(params, ensure_ascii=False)
+                lines.append(f"- {kind}: {p}" + (f"  // {n}" if n else ""))
             lines.append("")
 
         # ── 财政危机警告：逐势力金兵比分析 ──
