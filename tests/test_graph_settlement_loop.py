@@ -169,8 +169,8 @@ def test_confirmed_command_to_graph_settlement_delta_and_narrative(monkeypatch, 
         assert "战斗未执行" in result.narratives["global"]
     assert len(prompts) == 1
     assert "INVENTED CAPTURE" not in str(prompts)
-    assert "attack_access_v1" in str(prompts)
-    assert "state_deltas" in str(prompts)
+    assert "attack_access_v1" not in str(prompts)
+    assert "兵力:" in str(prompts)
     frozen = deepcopy(receipt_narrative_facts(receipt, ws))
     ws.factions["cao"].strength_actual = 1
     assert receipt_narrative_facts(receipt, ws) == frozen

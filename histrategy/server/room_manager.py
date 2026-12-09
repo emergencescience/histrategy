@@ -1359,7 +1359,12 @@ def _resolve_v2_or_v3(room, ws, decisions, llm, mode, old_state, skip_narrative:
         resolver = QuarterlyResolver()
     else:
         if mode == EngineMode.V2:
-            resolver = QuarterlyResolver(intent_parser=engine.intent_parser, turn_controller=engine.turn_controller)
+            resolver = QuarterlyResolver(
+                intent_parser=engine.intent_parser, turn_controller=engine.turn_controller,
+                narrative_engine=engine.narrative_engine,
+            )
+            if resolver.narrative_engine:
+                resolver.narrative_engine.lang = getattr(room, "metadata", {}).get("lang", "zh")
         else:
             resolver = QuarterlyResolver(
                 intent_parser=engine._macro_parser,

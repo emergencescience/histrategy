@@ -50,8 +50,9 @@ def build_settlement_receipt(
             "attacker": attacker,
             "defender": defender,
             "captured": captured,
-            "status": "capture" if captured else "blocked",
+            "status": "capture" if captured else "fought_without_capture",
             "reason": "baseline_settlement",
+            "combat_result": getattr(getattr(combat, "result", None), "name", None),
             "attacker_losses": max(0, attacker_losses),
             "defender_losses": max(0, defender_losses),
         }
@@ -91,7 +92,9 @@ def build_settlement_receipt(
             "attacker": attacker,
             "defender": defender,
             "captured": captured,
-            "status": "capture" if captured else "blocked",
+            "status": "capture" if captured else (
+                "fought_without_capture" if reason in {"insufficient_power", "defense_held"} else "blocked"
+            ),
             "reason": reason,
             "attacker_losses": max(0, int(settled.get("attacker_losses", 0) or 0)),
             "defender_losses": max(0, int(settled.get("defender_losses", 0) or 0)),
@@ -123,6 +126,7 @@ def build_settlement_receipt(
             "treasury": getattr(faction, "treasury", 0),
             "food": getattr(faction, "food", 0),
             "morale": getattr(faction, "morale_actual", 50),
+            "population": getattr(faction, "population", 0),
         }
         for fid, faction in world_state.factions.items()
         if getattr(faction, "is_active", True)

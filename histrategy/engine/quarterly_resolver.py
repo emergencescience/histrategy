@@ -1213,7 +1213,7 @@ def _snapshot_factions(ws: WorldState) -> dict[str, dict]:
             "troops": getattr(faction, "strength_actual", 0) or 0,
             "food": getattr(faction, "food", 0) or 0,
             "treasury": getattr(faction, "treasury", 0) or 0,
-            "morale": getattr(faction, "morale_actual", 50) or 50,
+            "morale": getattr(faction, "morale_actual", 50),
             "population": getattr(faction, "population", 0) or 0,
             "territory_ids": terrs,
         }
@@ -1234,7 +1234,7 @@ def _compute_state_deltas(
             "troops": getattr(faction, "strength_actual", 0) or 0,
             "food": getattr(faction, "food", 0) or 0,
             "treasury": getattr(faction, "treasury", 0) or 0,
-            "morale": getattr(faction, "morale_actual", 50) or 50,
+            "morale": getattr(faction, "morale_actual", 50),
             "population": getattr(faction, "population", 0) or 0,
         }
         # H38d: Include territory changes to prevent narrative hallucination

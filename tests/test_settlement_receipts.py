@@ -150,6 +150,7 @@ def test_receipt_projection_is_shared_by_stream_and_saved_narrative(strength, ex
         )
     )
     assert saved == streamed
+    assert prompts[0] == prompts[1]
     assert expected in saved
     assert "captured city" not in str(prompts)
     assert "conquered" not in str(prompts)
@@ -447,3 +448,70 @@ def _persist_defend_proposal(room_id):
          json.dumps([{"type": "defend", "params": {"territory": "xinye"}}])),
     )
     return sid
+
+
+def test_v2_api_settlement_and_readable_narrative(client, monkeypatch):
+    from histrategy.llm.narrative_context import build_global_narrative_prompt
+
+    monkeypatch.setenv("HISTRATEGY_ENGINE", "v2")
+    room_id = _start(client)
+    _settle(client, room_id)
+    row = models.get_quarter_turns(room_id)[0]
+    delta = row["macro_delta"]
+    if isinstance(delta, str):
+        delta = json.loads(delta)
+    receipt = delta[RECEIPT_KEY]
+    assert receipt["quarter_turn"] == 1
+    assert "battle_results" not in delta
+    ws = models.load_room(room_id).world_state
+    prompt = build_global_narrative_prompt(ws, {"shu": "固守新野"}, None, receipt)
+    assert "策令（意图，不代表已执行）" in prompt
+    assert "最终归属" in prompt
+    assert "兵力:" in prompt
+    assert "graph_check" not in prompt
+    assert "command_id" not in prompt
+    assert "final_owners" not in prompt
+    assert receipt["final_owners"] == {
+        tid: territory.owner_id for tid, territory in ws.territories.items()
+    }
+    before = prompt
+    ws.factions["shu"].strength_actual += 99999
+    assert build_global_narrative_prompt(ws, {"shu": "固守新野"}, None, receipt) == before
+    with client.stream("GET", f"/api/rooms/{room_id}/narrative-live-stream", params={"quarter": 1}) as response:
+        assert response.status_code == 200
+        frames = [line[6:] for line in response.iter_lines() if line.startswith("data: ")]
+    assert frames.pop() == "[DONE]"
+    chronicle = "".join(json.loads(frame) for frame in frames)
+    assert "最终归属" in chronicle
+    assert "兵力" in chronicle
+    saved = models.get_quarter_turns(room_id, 1)[0]["narratives"]
+    if isinstance(saved, str):
+        saved = json.loads(saved)
+    assert saved["global"] == chronicle
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_frozen_narrative_survives_serialized_season_and_live_mutation(language):
+    from histrategy_engine.world import Season
+
+    from histrategy.llm.narrative_context import build_global_narrative_prompt
+
+    ws = _battle_world()
+    ws.factions["attacker"].morale_actual = 0
+    receipt = build_settlement_receipt(ws, 1, {"home": "attacker", "city": "defender"})
+    decisions = {"attacker": "Defend"}
+    engine = NarrativeEngine(llm_adapter=None, language=language)
+    kwargs = {"year": 200, "settlement_receipt": receipt}
+    before = engine.generate_global_narrative(ws, decisions, None, season=Season.SPRING, **kwargs)
+    ws.factions["attacker"].strength_actual += 99999
+    ws.factions["attacker"].morale_actual = 90
+    streamed = "".join(engine.generate_global_narrative_stream(ws, decisions, None, season="spring", **kwargs))
+    assert streamed == before
+    assert "199,999" not in streamed
+    assert ("民心0" if language == "zh" else "morale 0") in streamed
+    enum_prompt = build_global_narrative_prompt(
+        ws, decisions, None, receipt, season=Season.SPRING, is_en=language == "en"
+    )
+    assert enum_prompt == build_global_narrative_prompt(
+        ws, decisions, None, receipt, season="spring", is_en=language == "en"
+    )
