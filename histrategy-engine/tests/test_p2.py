@@ -873,17 +873,15 @@ class TestPersonalityProfiles:
 
 class TestThreatEvaluation:
     def test_high_threat(self, decision_engine, world_state, map_engine):
-        # cao has 8000 strength, wu has 4000 → ratio 0.5 (LOW threat to cao)
-        # Make wu stronger to test HIGH threat
-        world_state.factions["wu"].strength_actual = 15000
-        threats = decision_engine.evaluate_threats("cao", world_state, map_engine)
-        assert "wu" in threats
-        assert threats["wu"]["level"] == "HIGH"
+        world_state.armies["army_wu_1"].units = {UnitType.INFANTRY: 4000}
+        threat = decision_engine.evaluate_threats("cao", world_state, map_engine)["wu"]
+        assert threat["ratio"] == 1.6
+        assert threat["level"] == "HIGH"
 
     def test_low_threat(self, decision_engine, world_state, map_engine):
-        threats = decision_engine.evaluate_threats("cao", world_state, map_engine)
-        assert "wu" in threats
-        assert threats["wu"]["level"] == "LOW"  # wu 4000 vs cao 8000 = 0.5
+        threat = decision_engine.evaluate_threats("cao", world_state, map_engine)["wu"]
+        assert threat["ratio"] == 0.8
+        assert threat["level"] == "LOW"
 
     def test_no_faction_returns_empty(self, decision_engine, world_state, map_engine):
         threats = decision_engine.evaluate_threats("nonexistent", world_state, map_engine)
@@ -961,12 +959,16 @@ class TestCommandGeneration:
         assert len(cao_cmds) > 0
         assert len(liu_cmds) > 0
 
-    def test_low_food_triggers_develop(self, decision_engine, world_state, map_engine):
-        world_state.factions["cao"].food = 500  # very low
+    @pytest.mark.parametrize("aggression, expected", [(0.4, "develop"), (0.5, "attack")])
+    def test_low_food_response_depends_on_aggression(self, world_state, map_engine, aggression, expected):
+        decision_engine = DecisionEngine({"cao": {"aggression": aggression}})
+        world_state.factions["cao"].food = 500
+
         commands = decision_engine.generate_commands("cao", world_state, map_engine)
-        # With low food, should prefer develop over attack
-        types = [c.type for c in commands]
-        assert "develop" in types or "recruit" in types
+
+        assert [command.type for command in commands] == [expected]
+        if expected == "attack":
+            assert commands[0].params["target_territory"] == "t2"
 
     def test_inactive_faction_empty(self, decision_engine, world_state, map_engine):
         world_state.factions["cao"].is_active = False
@@ -1277,11 +1279,18 @@ class TestFullTurnIntegration:
 
     def test_multiple_turns_sequence(self, turn_controller, world_state):
         """Run multiple turns to ensure game state evolves correctly."""
-        for i in range(3):
+        for season in (Season.SUMMER, Season.AUTUMN, Season.WINTER, Season.SPRING):
+            year, turn = world_state.year, world_state.turn_number
             result = turn_controller.execute_turn(
-                world_state, player_commands=[], year=208, turn_number=i + 1
+                world_state, player_commands=[], year=year, turn_number=turn
             )
-            assert isinstance(result, TurnResult)
+            assert (result.year, result.turn_number) == (year, turn)
+            assert world_state.turn_number == turn + 1
+            assert world_state.season == season
+            assert world_state.year == year + (season == Season.SPRING)
+            for faction_id, faction in world_state.factions.items():
+                assert faction.food >= 0
+                assert result.faction_snapshots[faction_id].food == faction.food
 
     def test_battle_captures_territory(self, turn_controller, world_state):
         # Set up a scenario where cao attacks wu and wins decisively

@@ -7,6 +7,7 @@ Coverage target: >= 80%
 import json
 import os
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -447,6 +448,17 @@ def world_state():
 
 
 class TestHistoryEngineInit:
+    def test_three_kingdoms_timeline_averts_changban_and_blocks_red_cliffs(self, world_state):
+        knowledge = Path(__file__).resolve().parents[2] / "scenarios" / "three-kingdoms" / "knowledge"
+        history = HistoryEngine(str(knowledge))
+        assert history.event_count > 0
+
+        history.check_events(208, Season.WINTER, world_state)
+
+        assert "changban_208" in world_state.averted_events
+        assert "red_cliffs_208" in history._blocked_downstream
+        assert "red_cliffs_208" not in world_state.completed_events
+
     def test_loads_timeline(self, hist_engine):
         assert hist_engine.event_count == len(SAMPLE_TIMELINE["events"])
         assert hist_engine.event_count > 0

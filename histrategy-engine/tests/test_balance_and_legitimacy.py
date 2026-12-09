@@ -1,5 +1,7 @@
 import random
 
+import pytest
+
 from histrategy_engine import (
     Army,
     Character,
@@ -23,20 +25,13 @@ def test_food_consumption_calculation():
 
     t1 = Territory(id="t1", name="新野", population=30000)
 
-    # 1. 0 troops, normal season multiplier (1.0)
-    # civilian: 30000 * 0.02 = 600. troop: 0 * 0.5 * 1.0 = 0. total = 600.
-    assert dom_eng.calculate_food_consumption(t1, troops=0, supply_multiplier=1.0) == 600
-
-    # 2. 5000 troops, normal season multiplier (1.0)
-    # civilian: 600. troop: 5000 * 0.5 * 1.0 = 2500. total = 3100.
-    assert dom_eng.calculate_food_consumption(t1, troops=5000, supply_multiplier=1.0) == 3100
-
-    # 3. 5000 troops, winter season multiplier (1.5)
-    # civilian: 600. troop: 5000 * 0.5 * 1.5 = 3750. total = 4350.
-    assert dom_eng.calculate_food_consumption(t1, troops=5000, supply_multiplier=1.5) == 4350
+    assert dom_eng.calculate_food_consumption(t1, troops=0, supply_multiplier=1.0) == 300
+    assert dom_eng.calculate_food_consumption(t1, troops=5000, supply_multiplier=1.0) == 550
+    assert dom_eng.calculate_food_consumption(t1, troops=5000, supply_multiplier=1.5) == 675
 
 
-def test_turn_controller_famine_and_legitimacy():
+@pytest.mark.parametrize("opening_food, famine", [(1000, False), (650, True)])
+def test_turn_controller_famine_and_legitimacy(opening_food, famine):
     # Setup Engines
     map_eng = MapEngine()
     char_eng = CharacterEngine()
@@ -59,7 +54,7 @@ def test_turn_controller_famine_and_legitimacy():
             territories=["t1"],
             strength_actual=5000,
             treasury=3000,
-            food=1000,  # Not enough to cover winter deficit
+            food=opening_food,
             tax_rate=0.2,
             morale_actual=70,
             prestige=35,
@@ -77,7 +72,7 @@ def test_turn_controller_famine_and_legitimacy():
         year=207,
         season=Season.WINTER,
         turn_number=1,
-        scenario="207",
+        scenario="three-kingdoms",
         player_faction_id="shu",
         territories={"t1": t1},
         characters={},
@@ -85,21 +80,17 @@ def test_turn_controller_famine_and_legitimacy():
         armies=armies,
     )
 
-    # Run turn
-    # Winter production for xinye = 6 * 1000 * 1.25 * 0.05 (winter) = 375.
-    # Winter consumption = 30000 * 0.02 + 5000 * 0.5 * 1.5 = 600 + 3750 = 4350.
-    # Delta = 375 - 4350 = -3975.
-    # Food is 1000, so food becomes 1000 - 3975 = -2975 -> drops below 0 -> Famine!
-
     result = tc.execute_turn(world, player_commands=[], year=207, turn_number=1)
 
-    # Assert famine was triggered
-    assert world.factions["shu"].food == 0
-    assert world.factions["shu"].morale_actual == 70 - 5
-    assert world.factions["shu"].legitimacy == 50 - 10
-    # Population lost 5%: 30000 * 0.95 = 28500. Since calculate_population_growth runs, verify around 28500 (< 29000).
-    assert world.territories["t1"].population < 29000
-    assert result.resource_changes["shu"].get("famine_occurred") is True
+    faction = world.factions["shu"]
+    changes = result.resource_changes["shu"]
+    assert changes["food_delta"] == 18 - 675
+    assert faction.food == (0 if famine else 343)
+    assert changes.get("famine_occurred", False) is famine
+    assert faction.morale_actual == (63 if famine else 71)
+    assert faction.legitimacy == (38 if famine else 50)
+    assert world.territories["t1"].population == (27645 if famine else 29100)
+    assert world.armies["army_shu_1"].total_troops == (4250 if famine else 5000)
 
 
 def test_turn_controller_heavy_tax_legitimacy():

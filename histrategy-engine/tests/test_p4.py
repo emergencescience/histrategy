@@ -716,9 +716,10 @@ class TestKnowledgeLoader:
         sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
         from histrategy.engine.loader import build_world_state
 
-        ws = build_world_state("shu", "207")
+        ws = build_world_state("shu", "three-kingdoms")
         assert ws.player_faction_id == "shu"
-        assert ws.year == 207
+        assert ws.year == 208
+        assert ws.season == Season.SPRING
         assert len(ws.factions) >= 3
         assert "shu" in ws.factions
         assert "cao" in ws.factions
