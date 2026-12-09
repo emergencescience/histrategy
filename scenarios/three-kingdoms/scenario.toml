@@ -3,7 +3,6 @@
 
 [meta]
 id = "three-kingdoms"
-legacy_id = "207"                          # 向后兼容 GameRoom.scenario = "207"
 name = "三國志略"
 name_en = "Histrategy"
 era = "东汉末年至三国时期 (190-280)"

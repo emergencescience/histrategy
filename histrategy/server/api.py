@@ -1510,43 +1510,19 @@ def create_app(llm_provider: str | None = None) -> Any:
         from histrategy.engine.faction_slot import (
             FACTION_DISPLAY_TO_ID,
             FACTION_ID_TO_DISPLAY,
-            PLAYABLE_FACTIONS,
         )
         from histrategy.engine.scenario_loader import ScenarioLoader
-
-        # Known metadata for scenarios without scenario.toml
-        _BUILTIN_META = {
-            "three-kingdoms": {
-                "name": "三國志略",
-                "name_cn": "三國志略",
-                "period": "公元207年 东汉末年",
-                "start_year": 207,
-                "epoch": "",
-            },
-            "nanming": {
-                "name": "山河鼎革",
-                "name_cn": "山河鼎革",
-                "period": "公元1644年 明末清初",
-                "start_year": 1644,
-                "epoch": "",
-            },
-        }
 
         scenarios = []
         for sid in ScenarioLoader.list_scenarios():
             loader = ScenarioLoader(sid)
             cfg = loader._toml
             meta = cfg.get("meta", {})
-            builtin = _BUILTIN_META.get(sid, {})
 
             # Determine playable faction IDs per scenario
             toml_available = set(meta.get("available", cfg.get("factions", {}).get("available", [])))
             # Map display IDs to internal IDs for TK scenario
             toml_available = {FACTION_DISPLAY_TO_ID.get(f, f) for f in toml_available}
-            if not toml_available:
-                # Fallback for TK: use PLAYABLE_FACTIONS
-                toml_available = {FACTION_DISPLAY_TO_ID.get(f, f) for f in PLAYABLE_FACTIONS}
-
             factions_raw = loader.load_factions()
             faction_list = []
             for fname, fdata in factions_raw.items():
@@ -1579,13 +1555,11 @@ def create_app(llm_provider: str | None = None) -> Any:
             scenarios.append(
                 {
                     "id": sid,
-                    "name": meta.get("name") or builtin.get("name", sid),
-                    "name_cn": meta.get("name_cn")
-                    or meta.get("name")
-                    or builtin.get("name_cn", builtin.get("name", sid)),
-                    "period": meta.get("era") or builtin.get("period", ""),
-                    "start_year": meta.get("start_year") or builtin.get("start_year", 0),
-                    "epoch": meta.get("epoch") or builtin.get("epoch", ""),
+                    "name": meta.get("name", sid),
+                    "name_cn": meta.get("name_cn", meta.get("name", sid)),
+                    "period": meta.get("era", ""),
+                    "start_year": meta.get("start_year", 0),
+                    "epoch": meta.get("epoch", ""),
                     "factions": faction_list,
                 }
             )

@@ -40,16 +40,21 @@ class HistoryEngine:
 
     def _load_knowledge(self) -> None:
         """Load all knowledge files."""
-        # Load timeline
+        timeline_file = os.path.join(self.knowledge_path, "timeline.json")
         timeline_dir = os.path.join(self.knowledge_path, "timeline")
-        if os.path.isdir(timeline_dir):
-            for fname in sorted(os.listdir(timeline_dir)):
-                if fname.endswith(".json"):
-                    fpath = os.path.join(timeline_dir, fname)
-                    with open(fpath) as f:
-                        data = json.load(f)
-                        if "events" in data:
-                            self._timeline.extend(data["events"])
+        if os.path.isfile(timeline_file):
+            timeline_files = [timeline_file]
+        elif os.path.isdir(timeline_dir):
+            timeline_files = [
+                os.path.join(timeline_dir, name)
+                for name in sorted(os.listdir(timeline_dir))
+                if name.endswith(".json")
+            ]
+        else:
+            timeline_files = []
+        for path in timeline_files:
+            with open(path, encoding="utf-8") as stream:
+                self._timeline.extend(json.load(stream).get("events", []))
 
         # Build event index by id
         for evt in self._timeline:

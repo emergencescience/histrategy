@@ -11,3 +11,7 @@
 - Check `git branch --show-current` and `git status --short` before editing; use the branch requested for the task.
 - Never bypass hooks with `--no-verify`, a disabled hooksPath, or equivalent environment overrides. Fix failures or report the blocker.
 - `.githooks/pre-commit` runs Ruff without auto-fixing and the full pytest suite. Install with `git config core.hooksPath .githooks`. Existing failing tests block commits until fixed; do not remove or skip them merely to commit.
+
+## Referencing files and tests
+
+- Use exact repository-relative file paths and test names in reviews and reports. Avoid nicknames and invented abbreviations for files or test groups.
