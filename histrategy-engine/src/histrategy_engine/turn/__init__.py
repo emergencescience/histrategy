@@ -136,6 +136,15 @@ class TurnController:
         if player_commands:
             player_commands = [Command(**c) if isinstance(c, dict) else c for c in player_commands]
 
+        from ..policies import POLICY_ACTIONS, active_policy_ids, policy_modifiers, prepare_policies
+        from ..world import is_settled
+
+        policy_events = prepare_policies(world_state, player_commands or [], turn_number)
+        faction_policy_modifiers = {
+            fid: policy_modifiers(faction) for fid, faction in world_state.factions.items()
+            if faction.is_active and is_settled(world_state, fid)
+        }
+
         # ── Freeze non-settled factions (2026-10-04) ──
         # Factions outside `settled_faction_ids` (minor_npc / npc_only) must not
         # be economically settled: no tax, no food, no growth, no morale drift.
@@ -158,8 +167,6 @@ class TurnController:
                 territory_troops[army.location] += army.total_troops
 
         # Build tax_rates and tech_levels from factions
-        from ..world import is_settled
-
         tax_rates = {fid: f.tax_rate for fid, f in world_state.factions.items() if f.is_active}
         tech_levels = {fid: f.tech_levels for fid, f in world_state.factions.items() if f.is_active}
         faction_tax_factors = {
@@ -178,6 +185,7 @@ class TurnController:
             tech_levels=tech_levels,
             territory_troops=territory_troops,
             faction_tax_factors=faction_tax_factors,
+            faction_policy_modifiers=faction_policy_modifiers,
         )
 
         # Apply season results: update faction treasuries and food
@@ -190,6 +198,11 @@ class TurnController:
             faction = world_state.factions.get(fid)
             if not faction:
                 continue
+            if tr.policy_food_delta or tr.policy_tax_delta:
+                policy_events.append({
+                    "faction_id": fid, "territory_id": tr.territory_id, "status": "production",
+                    "food_delta": tr.policy_food_delta, "treasury_delta": tr.policy_tax_delta,
+                })
             faction.food += tr.food_delta
             faction.treasury += tr.tax_revenue
             faction.morale_actual = max(0, min(100, faction.morale_actual + tr.morale_change))
@@ -208,6 +221,17 @@ class TurnController:
             if fid not in resource_changes:
                 resource_changes[fid] = {"food_delta": 0, "tax_revenue": 0}
             resource_changes[fid]["faction_state_morale"] = effect
+
+        # Recurring policy morale is applied once per faction, including landless factions.
+        for fid, modifiers in faction_policy_modifiers.items():
+            faction = world_state.factions[fid]
+            before = faction.morale_actual
+            faction.morale_actual = max(0, min(100, before + modifiers["morale_per_turn"]))
+            if active_policy_ids(faction):
+                policy_events.append({
+                    "faction_id": fid, "status": "applied", "policy_ids": active_policy_ids(faction),
+                    "modifiers": modifiers, "morale_delta": faction.morale_actual - before,
+                })
 
         # ── Off-territory income (2026-10-04) ──
         # Family estates (patrimonium) + overseas trade. Declared per scenario,
@@ -296,7 +320,7 @@ class TurnController:
         # The old decision_engine.generate_commands() ran IN PARALLEL with
         # LLM NPC decisions, creating conflicting "second command system"
         # that overrode NPC strategy.
-        all_commands: list[Command] = list(player_commands or [])
+        all_commands: list[Command] = [c for c in (player_commands or []) if c.type not in POLICY_ACTIONS]
 
         # ── Step 4: Command validation ──
         valid_commands = self._validate_commands(all_commands, world_state)
@@ -487,6 +511,7 @@ class TurnController:
             battles=battles,
             diplomatic_events=diplomatic_events,
             command_outcomes=command_outcomes,
+            policy_events=policy_events,
             character_events=character_events,
             history_events=[],
             faction_snapshots=faction_snapshots,

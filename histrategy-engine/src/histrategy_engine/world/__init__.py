@@ -255,6 +255,7 @@ class FactionState:
     off_territory_food: float = 0.0  # food per quarter
     tax_rate: float = 0.3  # 0.1 - 0.5
     tech_levels: dict[str, int] = field(default_factory=dict)
+    policies: dict[str, dict] = field(default_factory=dict)
 
     # ── Diplomacy ──
     allies: list[str] = field(default_factory=list)
@@ -421,6 +422,7 @@ class TurnResult:
     battles: list[CombatResult] = field(default_factory=list)
     diplomatic_events: list[dict] = field(default_factory=list)
     command_outcomes: list[dict] = field(default_factory=list)
+    policy_events: list[dict] = field(default_factory=list)
     character_events: list[dict] = field(default_factory=list)
     history_events: list[dict] = field(default_factory=list)
 
@@ -642,6 +644,7 @@ def _worldstate_from_dict(self, data: dict) -> None:
             population=fd.get("population", 0),
             is_active=fd.get("is_active", True),
             tax_rate=fd.get("tax_rate", 0.3),
+            policies=fd.get("policies", {}),
             prestige=fd.get("prestige", 50),
             loyalty=fd.get("loyalty", 50),
             aggression=fd.get("aggression", fd.get("personality", {}).get("aggression", 0.5)),

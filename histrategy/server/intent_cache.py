@@ -9,7 +9,8 @@ instead of waiting 2-3s for synchronous intent_parse.
 Cache key: suggestion_id (unique per suggestion).
 Cache value: {parsed_commands, world_state_hash, expires_at}.
 
-Feature flag: HISTRATEGY_PRECOMPUTE_INTENT=true (disabled by default).
+Enabled by default; HISTRATEGY_PRECOMPUTE_INTENT=false disables legacy precompute.
+Persisted structured council proposals already contain executable commands.
 """
 
 from __future__ import annotations
@@ -32,9 +33,9 @@ _CACHE_TTL = int(os.environ.get("HISTRATEGY_PRECOMPUTE_CACHE_TTL", "300"))
 
 
 def _feature_enabled() -> bool:
-    """Check if precompute intent feature is enabled."""
-    return os.environ.get("HISTRATEGY_PRECOMPUTE_INTENT", "").strip() in (
-        "1", "true", "True", "yes",
+    """Enable legacy precompute by default while retaining an operational opt-out."""
+    return os.environ.get("HISTRATEGY_PRECOMPUTE_INTENT", "true").strip().lower() in (
+        "1", "true", "yes",
     )
 
 

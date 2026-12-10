@@ -198,6 +198,8 @@ class TerritoryResult:
     development_change: int
     morale_change: int
     climate_event: ClimateEvent
+    policy_food_delta: int = 0
+    policy_tax_delta: int = 0
 
 
 class DomesticEngine:
@@ -406,6 +408,7 @@ class DomesticEngine:
         tech_levels: dict[str, dict[str, int]] | None = None,
         territory_troops: dict[str, int] | None = None,
         faction_tax_factors: dict[str, float] | None = None,
+        faction_policy_modifiers: dict[str, dict] | None = None,
     ) -> list[TerritoryResult]:
         """
         Full seasonal processing for all territories.
@@ -443,6 +446,9 @@ class DomesticEngine:
             food_prod = self.calculate_food_production(
                 territory, season, climate, gov_pol, tech_agri
             )
+            modifiers = (faction_policy_modifiers or {}).get(owner_id, {})
+            policy_food_delta = int(food_prod * modifiers.get("food_multiplier", 1.0)) - food_prod
+            food_prod += policy_food_delta
             troops = territory_troops.get(tid, 0) if territory_troops else 0
             food_cons = self.calculate_food_consumption(territory, troops, season.supply_multiplier)
             food_delta = food_prod - food_cons
@@ -454,6 +460,8 @@ class DomesticEngine:
             tax_rev = self.calculate_tax_revenue(territory, tax_rate, gov_pol)
             if faction_tax_factors and owner_id in faction_tax_factors:
                 tax_rev = int(tax_rev * max(0.5, min(1.5, faction_tax_factors[owner_id])))
+            policy_tax_delta = int(tax_rev * modifiers.get("tax_multiplier", 1.0)) - tax_rev
+            tax_rev += policy_tax_delta
             morale_change = self.calculate_tax_morale_impact(tax_rate)
 
             # ── Positive morale sources (previously missing) ──
@@ -510,6 +518,8 @@ class DomesticEngine:
                 TerritoryResult(
                     territory_id=tid,
                     food_produced=food_prod,
+                    policy_food_delta=policy_food_delta,
+                    policy_tax_delta=policy_tax_delta,
                     food_consumed=food_cons,
                     food_delta=food_delta,
                     population_delta=pop_delta,

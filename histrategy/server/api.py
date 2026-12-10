@@ -930,7 +930,7 @@ def create_app(llm_provider: str | None = None) -> Any:
         When the user later clicks the suggestion and includes suggestion_id
         in the /command request, the cached parse is used for instant execution.
 
-        Feature flag: HISTRATEGY_PRECOMPUTE_INTENT=true (disabled by default).
+        Enabled by default; HISTRATEGY_PRECOMPUTE_INTENT=false disables legacy precompute.
         When disabled, returns 200 but does nothing.
         """
         from histrategy.server.intent_cache import (

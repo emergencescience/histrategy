@@ -311,7 +311,9 @@ class QuarterlyResolver:
                         existing = {}
                     for p in db_policies:
                         pname = p.get("policy_name", "")
-                        if pname and pname not in existing:
+                        from histrategy_engine.policies import POLICY_CATALOG
+
+                        if pname and pname not in existing and pname not in POLICY_CATALOG:
                             existing[pname] = {
                                 "type": p.get("policy_type", "law"),
                                 "level": p.get("policy_level", 1),

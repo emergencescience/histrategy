@@ -146,6 +146,7 @@ def build_settlement_receipt(
         "faction_owners": {fid: faction_owners[fid] for fid in sorted(faction_owners)},
         "faction_states": faction_states,
         "state_deltas": deepcopy(state_deltas or {}),
+        "policy_events": deepcopy(getattr(baseline, "policy_events", []) or []),
     }
 
 
@@ -161,6 +162,7 @@ def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None
         "faction_owners": {fid: list(owned) for fid, owned in receipt.get("faction_owners", {}).items()},
         "faction_states": {fid: dict(state) for fid, state in receipt.get("faction_states", {}).items()},
         "state_deltas": deepcopy(receipt.get("state_deltas", {})),
+        "policy_events": deepcopy(receipt.get("policy_events", [])),
     }
     if "narrative_evidence" in receipt:
         facts["narrative_evidence"] = deepcopy(receipt["narrative_evidence"])
@@ -251,6 +253,39 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
                 f"- 攻城未果：{faction_name(battle['attacker'])} 未能攻克 {territory_name(battle['location'])}，"
                 f"此地仍属{final_owner}（{battle['reason']}）。"
             )
+    policy_events = receipt.get("policy_events", [])
+    if policy_events:
+        from histrategy_engine.policies import POLICY_CATALOG
+
+        statuses = {
+            "enacted": ("颁行", "Enacted"), "revoked": ("废止", "Repealed"),
+            "expired": ("到期", "Expired"), "rejected": ("未执行", "Rejected"),
+            "production": ("政策产出", "Policy production"), "applied": ("政策生效", "Policy effects"),
+        }
+        reasons = {
+            "unknown_policy": ("没有此项政策", "Unknown policy"),
+            "insufficient_treasury": ("资金不足", "Insufficient treasury"),
+            "conflicting_policy_repeal_first": ("须先废止冲突政策", "Repeal the conflicting policy first"),
+            "policy_already_active": ("政策已生效", "Policy already active"),
+            "policy_not_active": ("政策尚未生效", "Policy is not active"),
+            "faction_not_settled": ("该势力不参与结算", "Faction does not participate in settlement"),
+            "policy_requires_territory": ("需要领地", "Requires territory"),
+            "policy_not_available_in_scenario": ("本剧本不适用", "Unavailable in this scenario"),
+            "invalid_policy_parameters": ("政策参数无效", "Invalid policy parameters"),
+        }
+        for event in policy_events:
+            definition = POLICY_CATALOG.get(event.get("policy_id", ""))
+            name = (definition.name_en if is_en else definition.name) if definition else ""
+            status = statuses.get(event.get("status"), ("政策", "Policy"))[int(is_en)]
+            details = []
+            for key, labels in (("food_delta", ("粮食", "Food")), ("treasury_delta", ("库金", "Treasury")),
+                                ("morale_delta", ("民心", "Morale"))):
+                if event.get(key):
+                    details.append(f"{labels[int(is_en)]} {event[key]:+,.0f}")
+            if event.get("reason") in reasons:
+                details.append(reasons[event["reason"]][int(is_en)])
+            lines.append(f"- {faction_name(event['faction_id'])}: {status} {name}" +
+                         (f" ({'; '.join(details)})" if details else ""))
     if not changes_only:
         for fid, owned in receipt.get("faction_owners", {}).items():
             names = ", ".join(territory_name(tid) for tid in owned)

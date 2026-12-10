@@ -97,6 +97,14 @@ def format_baseline_for_narrative(baseline, ws: WorldState | None = None) -> str
                     lines.append(f"- {fid}: {', '.join(parts)}")
         lines.append("")
 
+    policy_events = _safe_attr(baseline, "policy_events", [])
+    if policy_events:
+        import json
+
+        lines.append("### 政策结算 (Policy settlement — authoritative)")
+        lines.extend(json.dumps(event, ensure_ascii=False) for event in policy_events)
+        lines.append("")
+
     # ── Climate events ──
     climate = _safe_attr(baseline, "climate_events", [])
     if climate:
