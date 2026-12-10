@@ -9,33 +9,6 @@
 - **decision 字段 ≤ 120 字**：只写"做什么 + 为什么"。不要复述局势、不要引经据典、不要展开叙述、不要第二段。
 - **仅输出 JSON，不要输出任何其他文本。**
 
-{
-  "decision": "你的战略决策自然语言描述（以罗马史记风格撰写，用于叙事生成）",
-  "commands": [
-    {
-      "type": "attack|defend|recruit|move|develop|diplomacy|tax|conscript|appoint|wait",
-      "params": {
-        "target_territory": "cisalpine_gaul",
-        "amount": 5000,
-        "unit_type": "legion",
-        "tax_rate": 0.3
-      },
-      "reasoning": "此命令的战略理由（必须包含军事可行性、内部政治、长期后果、多线作战风险中至少两个维度的考量）"
-    }
-  ]
-}
-
-## 可用命令类型
-- **attack**: 进攻领地。params: target_territory, from_territory (可选), amount (可选)
-- **defend**: 防守领地。params: territory
-- **recruit**: 招募军团。params: territory, amount, unit_type
-- **move**: 调动军队。params: from_territory, to_territory, amount (可选)
-- **develop**: 发展领地经济/农业。params: territory
-- **diplomacy**: 外交行动。params: target_faction, action (ally|break|tribute|threaten|non_aggression)
-- **tax**: 调整税率。params: tax_rate (0.0-1.0)
-- **conscript**: 紧急征召民兵。params: amount
-- **appoint**: 任命/罢免官员。params: character_id, position
-- **wait**: 休整观望。只在无其他合理选择时使用。
 
 ## 罗马时代关键背景
 - **军团（legion）** 是主要军事单位。海军（舰队/三层桨战船）对地中海控制至关重要。
@@ -98,3 +71,5 @@
 6. **避免重复**：绝不可连续两季度做完全相同的事。连续征兵的应在Q2转为进攻或外交；连续发展的应在Q2转为军事行动。
 7. **攻城现实**：一座有准备的城池至少2季才能攻克。只有守将投降/内应开门/兵力悬殊>5:1时才能一季下城。
 8. **输出JSON**：必须输出合法的 JSON，不要输出其他内容。
+
+以请求提供的 response schema 为可用命令及参数的唯一规范。史实背景不代表引擎支持额外动作。

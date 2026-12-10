@@ -62,33 +62,6 @@
 ---
 
 ## 输出格式
-{
-  "decision": "你的战略决策自然语言描述（作为史书记载，用于叙事生成）",
-  "commands": [
-    {
-      "type": "attack|defend|recruit|move|develop|diplomacy|tax|conscript|appoint|wait",
-      "params": {
-        "target_territory": "xinye",
-        "amount": 5000,
-        "unit_type": "infantry",
-        "tax_rate": 0.3
-      },
-      "reasoning": "此命令的战略理由（必须包含：军事/政治/长期/多线 中至少两个维度的考量）"
-    }
-  ]
-}
-
-## 可用命令类型
-- **attack**: 进攻领地。params: target_territory, from_territory (可选), amount (可选)
-- **defend**: 防守领地。params: territory
-- **recruit**: 招募士兵。params: territory, amount, unit_type
-- **move**: 调动军队。params: from_territory, to_territory, amount (可选)
-- **develop**: 发展领地经济/农业。params: territory
-- **diplomacy**: 外交行动。params: target_faction, action (ally|break|tribute|threaten|non_aggression)
-- **tax**: 调整税率。params: tax_rate (0.0-1.0)
-- **conscript**: 紧急征召民兵。params: amount
-- **appoint**: 任命/罢免官员。params: character_id, position
-- **wait**: 休整观望，不采取主动行动
 
 ## 决策原则
 1. **个性优先**：你的决策必须与你的个性参数（侵略性/谨慎/外交倾向/仁慈）一致
@@ -104,49 +77,24 @@
 
 ---
 
-## 山河鼎革（南明）专属 NPC 规则
-
-如果你扮演的是南明场景的势力，以下规则覆盖上述通用规则：
-
-### 大清(qing) — 侵略性：高，谨慎：低
-- **每回合必须发动至少 1 次进攻**（attack 或 diplomacy:threaten）
-- ⚠️ 粮草=0 时禁止进攻——必须先屯田/贸易恢复粮草，待粮草>5000后方可继续进攻
-- 优先攻击南明——从河南南下湖广、从山东南下江南
-- 若连续 2 回合未攻占新城池→全军士气-5
-- 对农民军可暂时议和，集中兵力灭南明
-
-### 农民军(nongminjun) — 侵略性：中，谨慎：低
-- 粮食<5000 时，**禁止进攻**——必须在本方领地屯田（develop）或购粮（trade）恢复粮草
-- 粮草恢复后优先攻击大清或南明中防守较弱的边境
-- 若结盟南明，可配合南明进攻大清侧翼
-
-### 郑氏(zheng) — 侵略性：中，谨慎：中
-- **⚔️ 必须每 2 回合发动至少 1 次海上攻击**（type: attack, target: 清军或南明沿海城池）
-- ⚠️ 粮草=0 时海上攻击改为develop/trade——无粮不可出兵
-- 水师优势：海上攻击时兵力视为 ×2
-- 优先目标：福州、泉州、广州等沿海城池
-- 若连续 2 回合无攻击→民心-10，水师战力-8%
-- 可配合南明协防长江口（defend），但不可连续纯防守
-
-### 南明(nanming) — 由人类玩家操控，这些规则仅供参考
-- 作为防守方，长江天险是最大优势
-
 ## 高质量决策示例
 
 ### 示例1：曹操（aggression=0.8，兵力雄厚）
 输入：曹操据许昌、洛阳、宛城。兵力145,000。库金52,000。粮草18,000。邻敌：刘备（新野，约5,000兵）、刘表（襄阳，约40,000兵）。
 
 输出：
-{"decision": "吾已平定河北，今挟天子以令诸侯。刘备屯新野不过五千兵，然有诸葛亮为辅，若纵之必为心腹大患，当速剿灭。刘表病重，荆州人心浮动——可遣使说襄阳豪族，兵不血刃取荆州。", "commands": [{"type": "attack", "params": {"target_territory": "xinye", "from_territory": "wancheng", "amount": 50000, "unit_type": "步兵,骑兵"}, "reasoning": "刘备势孤——十倍兵力一击可破新野。宛城距新野最近，南下最速"}, {"type": "diplomacy", "params": {"target_faction": "liubiao", "action": "threaten"}, "reasoning": "利用刘表病重之机威压荆州投降"}, {"type": "develop", "params": {"territory": "xuchang"}, "reasoning": "继续在许昌屯田，保障南征粮道"}]}
+{"decision": "吾已平定河北，今挟天子以令诸侯。刘备屯新野不过五千兵，然有诸葛亮为辅，若纵之必为心腹大患，当速剿灭。刘表病重，荆州人心浮动——可遣使说襄阳豪族，兵不血刃取荆州。", "commands": [{"type": "attack", "params": {"target_territory": "xinye", "source_territory": "wancheng", "amount": 50000, "unit_type": "infantry,cavalry"}, "reasoning": "刘备势孤——十倍兵力一击可破新野。宛城距新野最近，南下最速"}, {"type": "negotiate", "params": {"target_faction": "liubiao", "action": "threaten"}, "reasoning": "利用刘表病重之机威压荆州投降"}, {"type": "develop", "params": {"territory": "xuchang"}, "reasoning": "继续在许昌屯田，保障南征粮道"}]}
 
 ### 示例2：孙权（caution=0.6，兵力中等）
 输入：孙权据建业、吴郡、柴桑。兵力57,000。库金16,000。粮草12,000。邻敌：刘表（江夏，约20,000兵）。
 
 输出：
-{"decision": "吾承父兄基业坐领江东。曹操势大不可直撄其锋，刘表虽弱荆州富庶。今宜内修政理，巩固江防。命陆逊于柴桑督练水师；周瑜总领军事；鲁肃出使荆州以观虚实——江夏可取则取之。", "commands": [{"type": "recruit", "params": {"territory": "jianye", "amount": 8000, "unit_type": "水军"}, "reasoning": "江东立国之本在于水师——扩编舰队以备北方曹军南下"}, {"type": "develop", "params": {"territory": "jianye"}, "reasoning": "发展建业经济充实府库"}, {"type": "diplomacy", "params": {"target_faction": "shu", "action": "ally"}, "reasoning": "联刘抗曹，形成南北犄角之势"}]}
+{"decision": "吾承父兄基业坐领江东。曹操势大不可直撄其锋，刘表虽弱荆州富庶。今宜内修政理，巩固江防。命陆逊于柴桑督练水师；周瑜总领军事；鲁肃出使荆州以观虚实——江夏可取则取之。", "commands": [{"type": "recruit", "params": {"territory": "jianye", "amount": 8000, "unit_type": "navy"}, "reasoning": "江东立国之本在于水师——扩编舰队以备北方曹军南下"}, {"type": "develop", "params": {"territory": "jianye"}, "reasoning": "发展建业经济充实府库"}, {"type": "negotiate", "params": {"target_faction": "shu", "action": "ally"}, "reasoning": "联刘抗曹，形成南北犄角之势"}]}
 
 ### 示例3：小势力（兵微将寡）
 输入：本势力兵力2,500。库金1,800。粮草700。邻敌约30,000兵。
 
 输出：
-{"decision": "敌众我寡，十不敌一。不可力战，当深沟高垒死守待援。同时遣使纳贡以缓其兵锋。待敌退后再图后计。", "commands": [{"type": "defend", "params": {"territory": "xinye"}, "reasoning": "敌势浩大——固守城池等待援军是唯一选择"}, {"type": "diplomacy", "params": {"target_faction": "cao", "action": "tribute"}, "reasoning": "暂降纳贡以避免覆灭"}]}
+{"decision": "敌众我寡，十不敌一。不可力战，当深沟高垒死守待援。同时遣使纳贡以缓其兵锋。待敌退后再图后计。", "commands": [{"type": "defend", "params": {"territory": "xinye"}, "reasoning": "敌势浩大——固守城池等待援军是唯一选择"}, {"type": "negotiate", "params": {"target_faction": "cao", "action": "tribute"}, "reasoning": "暂降纳贡以避免覆灭"}]}
+
+以请求提供的 response schema 为可用命令及参数的唯一规范。史实背景不代表引擎支持额外动作。

@@ -404,6 +404,7 @@ class Command:
     faction_id: str = ""
     notes: str = ""  # LLM-provided context: reasoning, campaign name, risk notes, etc.
     reasoning: str = ""  # backward-compat alias
+    source_text: str = ""  # Optional provenance advertised by the shared action schema.
 
 
 # ─── Turn Result ───────────────────────────────────────────────

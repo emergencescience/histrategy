@@ -314,7 +314,9 @@ class IntentParser:
 
         from histrategy_engine.policies import policy_context
 
-        lines = [policy_context(ws, faction_id, self.scenario)]
+        from histrategy.engine.strategy_context import military_decision_context
+
+        lines = [policy_context(ws, faction_id, self.scenario), military_decision_context(ws, faction_id)]
 
         # ── Player's territories ──
         player_faction = ws.factions.get(faction_id)
