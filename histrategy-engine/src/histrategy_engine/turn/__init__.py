@@ -319,7 +319,7 @@ class TurnController:
 
         # ── Step 4.5: Alliance Processing ──
         # Negotiate commands form/break alliances; alliance state grants bonuses
-        self._process_alliances(valid_commands, world_state)
+        diplomatic_events = self._process_alliances(valid_commands, world_state)
 
         # ── Step 5: Move resolution ──
         move_results = []
@@ -332,8 +332,11 @@ class TurnController:
         battles = self._resolve_all_battles(world_state)
 
         # ── Step 7: Domestic execution ──
+        command_outcomes = []
         for cmd in domestic_commands:
-            self._execute_domestic(cmd, world_state, resource_changes)
+            outcome = self._execute_domestic(cmd, world_state, resource_changes)
+            if outcome is not None:
+                command_outcomes.append(outcome)
 
         # ── Step 8: Character updates ──
         character_events: list[dict] = []
@@ -482,7 +485,8 @@ class TurnController:
             climate_events=climate_events,
             resource_changes=resource_changes,
             battles=battles,
-            diplomatic_events=[],
+            diplomatic_events=diplomatic_events,
+            command_outcomes=command_outcomes,
             character_events=character_events,
             history_events=[],
             faction_snapshots=faction_snapshots,
@@ -720,12 +724,13 @@ class TurnController:
 
     def _execute_domestic(
         self, cmd: Command, world_state: WorldState, resource_changes: dict
-    ) -> None:
+    ) -> dict | None:
         faction_id = cmd.faction_id
         faction = world_state.factions.get(faction_id)
         if not faction:
             return
 
+        record = {"faction": faction_id, "action": cmd.type}
         if cmd.type == "recruit":
             tid = cmd.params.get("territory", "")
             unit_type_str = cmd.params.get("unit_type", "infantry")
@@ -734,11 +739,11 @@ class TurnController:
             try:
                 unit_type = UnitType(unit_type_str)
             except ValueError:
-                return
+                return {**record, "status": "rejected", "reason": "invalid_unit_type"}
 
             territory = world_state.territories.get(tid)
             if not territory:
-                return
+                return {**record, "status": "rejected", "reason": "invalid_territory"}
 
             rec_result = self.military_engine.apply_territory_recruitment(
                 world_state, faction_id, tid, unit_type, amount,
@@ -749,11 +754,16 @@ class TurnController:
                 changes["treasury_spent"] = changes.get("treasury_spent",0)+rec_result.cost
                 changes["food_spent"] = changes.get("food_spent", 0) + rec_result.food_cost
 
+            return {**record, "territory": tid, "status": "applied" if rec_result.success else "rejected",
+                    "requested": amount, "amount": rec_result.amount if rec_result.success else 0,
+                    "treasury_delta": -rec_result.cost if rec_result.success else 0,
+                    "reason": rec_result.reason}
+
         elif cmd.type == "develop":
             tid = cmd.params.get("territory", "")
             territory = world_state.territories.get(tid)
             if not territory or territory.owner_id != faction_id:
-                return
+                return {**record, "territory": tid, "status": "rejected", "reason": "not_owned"}
 
             # Calculate development cost
             current_dev = territory.development
@@ -769,12 +779,19 @@ class TurnController:
                     resource_changes[faction_id].get("treasury_spent", 0) + cost
                 )
 
+                return {**record, "territory": tid, "status": "applied" if target_dev != current_dev else "unchanged", "before": current_dev,
+                        "after": target_dev, "treasury_delta": -cost}
+            return {**record, "territory": tid, "status": "rejected", "reason": "insufficient_treasury"}
+
         elif cmd.type == "tax":
             # H38d: 统一键名 (rate | tax_rate | new_rate), 区间与校验器一致 [0.05, 0.6]
             rate = cmd.params.get(
                 "rate", cmd.params.get("tax_rate", cmd.params.get("new_rate", 0.3))
             )
+            old_rate = faction.tax_rate
             faction.tax_rate = max(0.05, min(0.6, rate))
+            return {**record, "status": "applied" if old_rate != faction.tax_rate else "unchanged",
+                    "before": old_rate, "after": faction.tax_rate}
 
         # H38b: New domestic command handlers — deterministic portion only.
         # Full effects (diplomacy/reform consequences) are handled by MacroPolicyEngine.

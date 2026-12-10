@@ -4,12 +4,11 @@ Narrative Engine — read-only LLM narrative generation for 三國志略 v2.
 Consumes physics engine output (TurnResult) and produces 文白相间
 (classical/vernacular hybrid) historical chronicle text. Never modifies game state.
 
-Offline fallback returns deterministic text when no LLM key is available.
+Global chronicles are deterministic settlement reports.
 """
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -17,8 +16,7 @@ if TYPE_CHECKING:
 
     from .adapter import LLMAdapter
 
-from ..engine.settlement_receipt import render_receipt_section
-from .narrative_context import build_global_narrative_prompt, narrative_season_label
+from .narrative_context import build_global_narrative_prompt
 
 # ─── Narrative generation prompt (read-only, no state mutation) ──
 
@@ -32,7 +30,7 @@ class NarrativeEngine:
     Produces historical chronicle text from engine output
     without modifying game state.
 
-    Offline fallback generates deterministic text when no LLM key is available.
+    Global chronicles do not require an LLM.
     """
 
     def __init__(self, llm_adapter: LLMAdapter | None = None, language: str = "zh", scenario: str = ""):
@@ -61,30 +59,6 @@ class NarrativeEngine:
     def scenario(self, value: str):
         self._scenario = value
 
-    def _get_global_narrative_system_prompt(self, is_en: bool = False) -> str:
-        """Load the global narrative system prompt, preferring a scenario-specific one."""
-        from .prompt_loader import GLOBAL_NARRATIVE_SYSTEM, GLOBAL_NARRATIVE_SYSTEM_EN
-
-        scenario = self._scenario
-        if scenario:
-            candidates = []
-            if is_en:
-                candidates = [
-                    Path(f"scenarios/{scenario}/prompts/global_narrative_en.md"),
-                    Path(f"scenarios/{scenario}/prompts/global_narrative.md"),
-                ]
-            else:
-                candidates = [
-                    Path(f"scenarios/{scenario}/prompts/global_narrative.md"),
-                ]
-            for p in candidates:
-                if p.is_file():
-                    return p.read_text(encoding="utf-8")
-
-        if is_en:
-            return GLOBAL_NARRATIVE_SYSTEM_EN if GLOBAL_NARRATIVE_SYSTEM_EN else GLOBAL_NARRATIVE_SYSTEM
-        return GLOBAL_NARRATIVE_SYSTEM
-
     def generate_global_narrative(
         self,
         ws,
@@ -99,55 +73,12 @@ class NarrativeEngine:
         season=None,
         settlement_receipt: dict | None = None,
     ) -> str:
-        """Generate a single global narrative covering ALL factions for the quarter.
-
-        year/season: optional OVERRIDES for the PROCESSED quarter. Without them
-        the narrative uses ws.year/ws.season — which are POST-advance after the
-        TurnController runs (H39c), causing the era line to be one season ahead
-        of what the baseline actually simulated.
-        """
-        receipt_section = render_receipt_section(settlement_receipt, ws, is_en=self._language == "en")
-        if not self.llm_available or not self.llm:
-            return "\n\n".join(
-                part
-                for part in (
-                    receipt_section,
-                    self._offline_global_narrative(ws, faction_decisions, year=year, season=season, receipt=settlement_receipt),
-                )
-                if part
-            )
-
-        is_en = self._language == "en"
-        system_prompt = self._get_global_narrative_system_prompt(is_en)
-
-        user_prompt = build_global_narrative_prompt(
+        """Render the settled quarter directly, without an LLM call."""
+        return build_global_narrative_prompt(
             ws, faction_decisions, baseline, settlement_receipt,
-            scenario=scenario, year=year, season=season, history_events=history_events,
-            is_en=is_en,
+            scenario=scenario or self._scenario, year=year, season=season,
+            history_events=history_events, is_en=self._language == "en",
         )
-
-        try:
-            result = self.llm.chat(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-                temperature=0.7,
-                max_tokens=3072,
-                metadata={
-                    "category": "global_narrative",
-                    "room_id": room_id,
-                    "scenario": scenario,
-                },
-            )
-            prose = result.strip()
-            return "\n\n".join(part for part in (receipt_section, prose) if part)
-        except Exception:
-            return "\n\n".join(
-                part
-                for part in (
-                    receipt_section,
-                    self._offline_global_narrative(ws, faction_decisions, year=year, season=season, receipt=settlement_receipt),
-                )
-                if part
-            )
 
     def generate_global_narrative_stream(
         self,
@@ -162,150 +93,12 @@ class NarrativeEngine:
         season=None,
         settlement_receipt: dict | None = None,
     ):
-        """Stream global narrative via SSE, yielding chunks as they arrive.
-
-        Yields each text chunk. On LLM failure, yields the offline fallback
-        as a single chunk.
-
-        year/season: optional PROCESSED-quarter overrides (H39c) — see
-        generate_global_narrative.
-        """
-        receipt_section = render_receipt_section(settlement_receipt, ws, is_en=self._language == "en")
-        if receipt_section:
-            yield receipt_section + "\n\n"
-        if not self.llm_available or not self.llm:
-            yield self._offline_global_narrative(ws, faction_decisions, year=year, season=season, receipt=settlement_receipt)
-            return
-
-        is_en = self._language == "en"
-        system_prompt = self._get_global_narrative_system_prompt(is_en)
-
-        user_prompt = build_global_narrative_prompt(
-            ws, faction_decisions, baseline, settlement_receipt,
-            scenario=scenario, year=year, season=season, history_events=history_events,
-            is_en=is_en,
+        """Yield the same report as the synchronous API."""
+        yield self.generate_global_narrative(
+            ws, faction_decisions, baseline, macro_delta=macro_delta,
+            history_events=history_events, room_id=room_id, scenario=scenario,
+            year=year, season=season, settlement_receipt=settlement_receipt,
         )
-
-        import logging
-
-        _logger = logging.getLogger("histrategy.narrative_stream")
-
-        try:
-            chunk_count = 0
-            for chunk in self.llm.chat_stream(
-                [{"role": "system", "content": system_prompt}, {"role": "user", "content": user_prompt}],
-                temperature=0.7,
-                max_tokens=3072,
-                stream_timeout=45.0,  # Fall back to offline after 45s instead of hanging
-                metadata={
-                    "category": "global_narrative",
-                    "room_id": room_id,
-                    "scenario": scenario,
-                },
-            ):
-                chunk_count += 1
-                yield chunk
-            _logger.info(
-                "[room=%s] Global narrative stream: %d chunks from LLM",
-                room_id,
-                chunk_count,
-            )
-        except Exception as e:
-            _logger.error(
-                "[room=%s] Global narrative LLM stream FAILED, falling back to offline: %s",
-                room_id,
-                str(e)[:200],
-            )
-            yield self._offline_global_narrative(ws, faction_decisions, year=year, season=season, receipt=settlement_receipt)
-
-    def _offline_global_narrative(
-        self, ws, faction_decisions: dict[str, str], year: int | None = None, season=None, receipt=None
-    ) -> str:
-        """Deterministic fallback when LLM is unavailable.
-
-        Produces a readable chronicle summary instead of dumping raw decision text.
-        Raw player commands are never suitable as public-facing narrative —
-        they contain typos, informal language, and private tactical intent.
-
-        year/season: optional PROCESSED-quarter overrides (H39c).
-        """
-        is_en = self._language == "en"
-        year = year if year is not None else ws.year
-        season = (
-            season
-            if season is not None
-            else (getattr(ws.season, "cn", str(ws.season)) if hasattr(ws, "season") else "?")
-        )
-        season = narrative_season_label(season, is_en)
-        season_label = f"{season} {year}" if is_en else f"{year}年{season}"
-
-        # Era line for immersion
-        era_info = self._ERA_MAP.get(self._scenario)
-        if era_info and not is_en:
-            reign_name, base_year = era_info
-            era_year = year - base_year + 1
-            if era_year < 1:
-                era_str = f"{reign_name}前{abs(era_year - 1)}年"
-            elif era_year == 1:
-                era_str = f"{reign_name}元年"
-            else:
-                era_str = f"{reign_name}{self._number_to_chinese(era_year)}年"
-            era_line = f"{era_str}{season}，天下纷争未休。"
-        else:
-            era_line = (
-                f"Year {year}, {season} — the realm remains in turmoil."
-                if is_en
-                else f"{year}年{season}，天下纷争未休。"
-            )
-
-        lines = []
-        header = f"### {season_label} · {'Annals' if is_en else '大事纪'}"
-        lines.append(header)
-        lines.append("")
-        lines.append(era_line)
-        lines.append("")
-
-        # Per-faction status summaries (decision content replaced with intent summary)
-        for fid in (receipt.get("faction_states", {}) if receipt else faction_decisions):
-            faction = ws.factions.get(fid)
-            if not faction:
-                continue
-            fname = getattr(faction, "name_en", "") if (is_en and getattr(faction, "name_en", "")) else faction.name
-            troops = getattr(faction, "strength_actual", 0)
-            treasury = int(getattr(faction, "treasury", 0) or 0)
-            food = int(getattr(faction, "food", 0) or 0)
-            morale = getattr(faction, "morale_actual", 50)
-            territories = list(getattr(faction, "territories", []) or [])
-            terr_count = len(territories)
-            if receipt:
-                state = receipt["faction_states"][fid]
-                troops = state["strength"]
-                treasury = state["treasury"]
-                food = state["food"]
-                morale = state["morale"]
-                terr_count = len(receipt.get("faction_owners", {}).get(fid, []))
-
-            # Summarize faction status without exposing raw decision text
-            if is_en:
-                lines.append(
-                    f"**{fname}**: {troops:,} troops, {treasury:,} gold, "
-                    f"{food:,} grain, morale {morale}, {terr_count} cities."
-                )
-            else:
-                lines.append(
-                    f"**{fname}**：兵力{troops:,}，府库{treasury:,}，存粮{food:,}，民心{morale}，城池{terr_count}座。"
-                )
-
-        lines.append("")
-        if is_en:
-            lines.append(
-                "_The court chronicler records this quarter's events. "
-                "Detailed narratives will be generated in the next turn._"
-            )
-        else:
-            lines.append("_史官如实记录本季度各势力概况。详细的战报叙事将在下一回合中生成。_")
-
-        return "\n".join(lines)
 
     def _build_narrative_context(
         self,
@@ -454,22 +247,3 @@ class NarrativeEngine:
 
 
         return "\n".join(lines)
-
-    # Era definitions for known scenarios: (reign_name, base_year)
-    _ERA_MAP: dict[str, tuple[str, int]] = {
-        "three-kingdoms": ("建安", 196),
-        "nanming": ("弘光", 1645),
-    }
-
-    @staticmethod
-    def _number_to_chinese(n: int) -> str:
-        """Convert a number below 100 to Chinese numerals."""
-        if n < 1 or n >= 100:
-            return str(n)
-        digits = ["", "一", "二", "三", "四", "五", "六", "七", "八", "九"]
-        tens_digit = ["", "十", "二十", "三十", "四十", "五十", "六十", "七十", "八十", "九十"]
-        if n < 10:
-            return digits[n]
-        t = n // 10
-        u = n % 10
-        return tens_digit[t] + digits[u]

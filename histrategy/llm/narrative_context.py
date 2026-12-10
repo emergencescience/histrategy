@@ -195,11 +195,17 @@ def build_global_narrative_prompt(
     year = ws.year if year is None else year
     season = ws.season if season is None else season
     season = narrative_season_label(season, is_en)
-    lines = [f"Year: {year} | Season: {season} | Scenario: {scenario}"]
+    lines = [f"## {season.title()} {year} · Settlement report" if is_en else f"## {year}年{season} · 本季战报"]
     lines.append("## Intended orders (not execution evidence)" if is_en else "## 各势力策令（意图，不代表已执行）")
     for fid, decision in decisions.items():
-        lines.append(f"- {faction(fid)}: {decision}")
+        # Treat submitted orders as plain text, not executable HTML or Markdown.
+        plain = " ".join(str(decision).split())
+        plain = "".join(f"&#{ord(c)};" if c in r"&<>[]()!\`*_~" else c for c in plain)
+        lines.append(f"- {faction(fid)}: {plain}")
     if receipt:
+        from histrategy.llm.narrative_evidence import render_evidence
+
+        lines.extend(render_evidence(receipt.get("narrative_evidence", {}), ws, faction, territory, is_en))
         lines.append(render_receipt_section(receipt, ws, is_en=is_en, changes_only=True))
         losses = []
         for battle in receipt.get("battles", []):

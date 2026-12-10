@@ -162,6 +162,8 @@ def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None
         "faction_states": {fid: dict(state) for fid, state in receipt.get("faction_states", {}).items()},
         "state_deltas": deepcopy(receipt.get("state_deltas", {})),
     }
+    if "narrative_evidence" in receipt:
+        facts["narrative_evidence"] = deepcopy(receipt["narrative_evidence"])
     if world_state is not None:
         for fid, faction in world_state.factions.items():
             if not getattr(faction, "is_active", True):

@@ -8,7 +8,7 @@ QuarterlyResolver — 对称多 faction 季度引擎。
 2. 确定性基线 (TurnController multi-faction)
 3. 黑天鹅事件注入 (BlackSwanInjector)
 4. LLM 宏观模拟 (MacroPolicyEngine with all decisions)
-5. Per-faction 叙事生成 (parallel NarrativeEngine)
+5. Deterministic settlement report (NarrativeEngine)
 6. 状态持久化 (SQL)
 """
 
@@ -73,7 +73,7 @@ def _build_conclusion(room, ws) -> dict:
     }
 
 
-def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline, rules=None) -> int:
+def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline, rules=None, *, outcomes=None) -> int:
     """Select NPC actors and delegate recruitment to the domain engine.
 
     Return the number of factions with accepted actions. No automatic fallback.
@@ -91,6 +91,10 @@ def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline,
             "type": getattr(cmd, "type", ""), "params": getattr(cmd, "params", {})
         } for cmd in (commands or [])]
         results = apply_recruitment_commands(world_state, fid, structured, rules)
+        if outcomes is not None:
+            outcomes.extend({"faction": fid, "action": r.kind, "status": "applied" if r.accepted else "rejected",
+                             "amount": r.amount, "treasury_delta": r.treasury_delta, "reason": r.reason}
+                            for r in results)
         accepted = [result for result in results if result.accepted]
         affected += bool(accepted)
         if events is not None:
@@ -160,7 +164,7 @@ class QuarterlyResolver:
             world_state: 当前世界状态（会被原地修改）
             decisions: 所有 faction 的决策 {faction_id: DecisionResult}
             llm: LLM 适配器
-            skip_narrative: 流式模式下跳过第⑥步叙事生成（~22s）。状态在第⑤步
+            skip_narrative: 流式模式下延后第⑥步战报渲染。状态在第⑤步
                 已完全定型，叙事纯文案。跳过后把生成叙事所需的上下文（baseline /
                 macro_delta / history_events / all_decisions）存入
                 results.narrative_context，供 narrative-live-stream 端点稍后
@@ -195,8 +199,16 @@ class QuarterlyResolver:
 
         # Capture authoritative ownership before every settlement path. The receipt
         # compares this map with post-StateApplier ownership, not model claims.
+        from . import narrative_evidence
         from .settlement_receipt import RECEIPT_KEY, build_settlement_receipt, ownership_snapshot
 
+        evidence_before = narrative_evidence.snapshot(world_state)
+        development_before = {tid: t.development for tid, t in world_state.territories.items()}
+        try:
+            prior_evidence = narrative_evidence.continuity(room.id, room.quarter_number + 1)
+        except Exception:
+            logger.warning("Unable to load previous settlement receipts", exc_info=True)
+            prior_evidence = []
         previous_territories = dict(world_state.territories)
         _before_owners = ownership_snapshot(world_state)
         _before_snapshots = _snapshot_factions(world_state)
@@ -328,16 +340,20 @@ class QuarterlyResolver:
         _log_faction_troops(world_state, "post-baseline", room.id)
 
         # Step 2.5: apply structured NPC actions through the domain boundary.
-        _apply_npc_structured_recruitment(world_state, all_commands, baseline, recruitment_rules)
+        npc_outcomes = []
+        _apply_npc_structured_recruitment(world_state, all_commands, baseline, recruitment_rules, outcomes=npc_outcomes)
         _log_faction_troops(world_state, "post-npc-recruit", room.id)
 
         # ── Step 2.6: Treasury starvation penalties ──
         # H35z3: Factions with 0 treasury suffer progressive morale loss,
         # desertion, and eventual collapse. Also handles food=0 starvation.
+        morale_threshold = None
+        penalty_plans = {}
         try:
             from histrategy_engine.economy import QuarterlyEngine as QE2
             _qe2 = QE2(scenario=getattr(room, "scenario", None))
-            _qe2.execute_treasury_penalties(world_state, baseline, apply_to_player=True)
+            morale_threshold = _qe2.penalty_rules.collapse_morale_threshold
+            penalty_plans = _qe2.execute_treasury_penalties(world_state, baseline, apply_to_player=True)
         except Exception as e:
             logger.warning("[room=%s] Treasury penalties failed: %s", room.id, e)
 
@@ -521,21 +537,25 @@ class QuarterlyResolver:
             applied_summary,
             state_deltas=_compute_state_deltas(_before_snapshots, world_state),
         )
+        settlement_receipt["narrative_evidence"] = narrative_evidence.collect(
+            world_state, evidence_before, _before_owners, baseline, morale_threshold=morale_threshold,
+            prior=prior_evidence, npc_outcomes=npc_outcomes, development_before=development_before,
+            penalty_plans=penalty_plans,
+        )
         macro_delta = dict(macro_delta or {})
         macro_delta[RECEIPT_KEY] = settlement_receipt
         results.macro_delta = macro_delta
         results.settlement_receipt = settlement_receipt
 
         # ── Step 6: Per-faction 叙事生成 ──
-        # Streaming mode: skip the ~22s narrative LLM call here and stash the
-        # context so narrative-live-stream can generate + stream it afterward.
+        # Streaming mode: stash the settled context for the report renderer.
         if skip_narrative:
             results.narrative_context = {
                 "all_decisions": all_decisions,
                 "baseline": baseline,
                 "macro_delta": macro_delta,
                 "settlement_receipt": settlement_receipt,
-                "history_events": getattr(self, "_last_history_events", None),
+                "history_events": results.history_events,
                 # H39c: the turn's PROCESSED season/year (pre-advance), so the
                 # SSE narrative-live-stream regenerates with the correct era.
                 "processed_year": _year_at_start,
@@ -558,6 +578,7 @@ class QuarterlyResolver:
                     state_deltas=_state_deltas,
                     processed_year=_year_at_start,
                     processed_season=_season_at_start,
+                    history_events=results.history_events,
                 )
                 print(f"⏱ [room={room.id}] narrative {time.time() - _t_narr:.1f}s", flush=True)
             except Exception as e:
@@ -732,10 +753,11 @@ class QuarterlyResolver:
         state_deltas: dict | None = None,
         processed_year: int | None = None,
         processed_season=None,
+        history_events=None,
     ) -> dict[str, str]:
         """Generate a single global narrative covering all factions.
 
-        Replaces the old per-faction ThreadPoolExecutor approach with ONE LLM call.
+        Renders the settled facts without an LLM call.
         All factions receive the same global narrative (with backward-compat dict keys).
         """
         narratives: dict[str, str] = {}
@@ -748,7 +770,7 @@ class QuarterlyResolver:
             faction_decisions=all_decisions,
             baseline=baseline,
             macro_delta=macro_delta,
-            history_events=getattr(self, "_last_history_events", None),
+            history_events=history_events,
             room_id=room.id,
             scenario=getattr(room, "scenario", ""),
             state_deltas=state_deltas,
@@ -756,9 +778,6 @@ class QuarterlyResolver:
             season=processed_season,
             settlement_receipt=(macro_delta or {}).get("settlement_receipt"),
         )
-
-        if not global_narrative or not global_narrative.strip():
-            global_narrative = self.narrative_engine._offline_global_narrative(ws, all_decisions)
 
         # Store under "global" key + backward-compat per-faction keys
         narratives["global"] = global_narrative

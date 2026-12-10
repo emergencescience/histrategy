@@ -420,6 +420,7 @@ class TurnResult:
     resource_changes: dict = field(default_factory=dict)
     battles: list[CombatResult] = field(default_factory=list)
     diplomatic_events: list[dict] = field(default_factory=list)
+    command_outcomes: list[dict] = field(default_factory=list)
     character_events: list[dict] = field(default_factory=list)
     history_events: list[dict] = field(default_factory=list)
 
