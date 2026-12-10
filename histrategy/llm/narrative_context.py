@@ -200,18 +200,21 @@ def build_global_narrative_prompt(
     for fid, decision in decisions.items():
         lines.append(f"- {faction(fid)}: {decision}")
     if receipt:
-        lines.append(render_receipt_section(receipt, ws, is_en=is_en))
-        lines.append("## Recorded battle losses" if is_en else "## 已记录战损")
+        lines.append(render_receipt_section(receipt, ws, is_en=is_en, changes_only=True))
+        losses = []
         for battle in receipt.get("battles", []):
             if battle.get("status") in {"capture", "fought_without_capture"} or (
                 battle.get("attacker_losses") or battle.get("defender_losses")
             ):
-                lines.append(
+                losses.append(
                     f"- {territory(battle['location'])}: "
                     f"{faction(battle['attacker'])} -{battle['attacker_losses']:,}; "
                     f"{faction(battle['defender'])} -{battle['defender_losses']:,}"
                 )
-        lines.append("## Final faction resources and changes" if is_en else "## 势力最终资源与变化")
+        if losses:
+            lines.append("## Recorded battle losses" if is_en else "## 已记录战损")
+            lines.extend(losses)
+        significant = []
         labels = {
             "strength": ("troops", "兵力"), "treasury": ("treasury", "府库"),
             "food": ("food", "粮草"), "morale": ("morale", "民心"),
@@ -223,12 +226,21 @@ def build_global_narrative_prompt(
             for key, names in labels.items():
                 d = changes.get("troops" if key == "strength" else key)
                 label = names[0 if is_en else 1]
-                if d and "old_value" in d and "new_value" in d:
-                    final = state.get(key, d["new_value"])
-                    parts.append(f"{label}: {d['old_value']:,} → {final:,} ({final - d['old_value']:+,})")
-                elif key in state:
-                    parts.append(f"{label}: {state[key]:,}")
-            lines.append(f"- {faction(fid)}: " + "; ".join(parts))
+                if not d or "old_value" not in d or "new_value" not in d:
+                    continue
+                old = d["old_value"]
+                final = state.get(key, d["new_value"])
+                delta = final - old
+                # A nonzero change from zero is significant; exactly 20% is not.
+                if abs(delta) <= abs(old) * 0.2:
+                    continue
+                percentage = f", {delta / abs(old):+.1%}" if old else ""
+                parts.append(f"{label}: {old:,} → {final:,} ({delta:+,}{percentage})")
+            if parts:
+                significant.append(f"- {faction(fid)}: " + "; ".join(parts))
+        if significant:
+            lines.append("## Significant resource changes (>20%)" if is_en else "## 势力显著资源变化（超过20%）")
+            lines.extend(significant)
     else:
         lines.append("## Legacy baseline (partial evidence)")
         lines.append(format_baseline_for_narrative(baseline, ws))
@@ -237,10 +249,6 @@ def build_global_narrative_prompt(
         for event in history_events:
             if isinstance(event, dict):
                 lines.append(f"- {event.get('title', '')}: {event.get('description', '')}")
-    lines.append(
-        "Report only recorded facts. An intended order is not proof of execution; missing evidence is not a no-op."
-        if is_en else "仅叙述已记录事实。策令不等于执行；缺少证据不等于未发生。不得虚构战事或因果。"
-    )
     return "\n\n".join(lines)
 
 

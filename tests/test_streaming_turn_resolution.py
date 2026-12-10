@@ -230,9 +230,82 @@ def test_read_only_question_has_no_proposals_or_world_changes(client, monkeypatc
     monkeypatch.setattr("histrategy.llm.adapter.LLMAdapter", lambda: SimpleNamespace(is_available=True))
     monkeypatch.setattr("histrategy.llm.advisor.StrategicAdvisor.advise_player_stream",
                         lambda *args, **kwargs: iter(["粮草充足，可先休养。可以问策后再决定。" ]))
-    frames = client.get(f"/api/rooms/{room_id}/advisor-stream", params={
+    frames = client.post(f"/api/rooms/{room_id}/advisor-stream", json={
         "faction_id": "shu", "mode": "query", "goal": "粮草够吗？",
     }).text
     assert "粮草充足" in frames and "[DONE]" in frames
     assert not connection.execute("SELECT * FROM council_proposal WHERE room_id=?", (room_id,))
     assert state_hash(room_manager._get_room(room_id)) == before
+
+
+def test_sun_quan_council_to_chronicle(client, monkeypatch):
+    """Exercise the documented POST workflow with deterministic model output."""
+    from types import SimpleNamespace
+
+    goal = "稳固江东，发展农业，暂不主动出兵"
+    plans = [
+        {"tier": tier, "title": title, "decision": decision,
+         "commands": [{"type": action, "params": {"territory": "jianye"}}]}
+        for tier, title, decision, action in [
+            ("top", "务农", "在建业发展农业", "develop"),
+            ("bottom", "固守", "固守建业", "defend"),
+            ("custom", "安民", "在建业发展农业", "develop"),
+        ]
+    ]
+    payload = {"analysis_markdown": "江东宜休养生息。", "plans": plans}
+    monkeypatch.setattr(
+        "histrategy.llm.adapter.LLMAdapter",
+        lambda: SimpleNamespace(is_available=True, chat_stream=lambda *a, **kw: iter([json.dumps(payload)])),
+    )
+    room = client.post("/api/single-player/start", json={
+        "scenario": "three-kingdoms", "faction": "wu", "lang": "zh",
+    }).json()["game_id"]
+    path = f"/api/rooms/{room}/advisor-stream"
+    assert client.get(path).status_code == 405
+    assert client.get(f"/api/rooms/{room}/advisor").status_code == 405
+    response = client.post(path, json={"faction_id": "wu", "goal": goal, "lang": "zh"})
+    frames = [line[6:] for line in response.text.splitlines() if line.startswith("data: ")]
+    assert frames.pop() == "[DONE]"
+    events = [json.loads(frame) for frame in frames]
+    council = next(e for e in events if isinstance(e, dict) and e.get("type") == "strategies")
+    assert council["custom"]
+    plan = council["strategies"][0]
+    result = client.post(f"/api/single-player/{room}/command", json={
+        "decision": plan["command"], "suggestion_id": plan["suggestion_id"], "option": "top", "lang": "zh",
+    }).json()
+    assert result["ok"] and result["turn"] == 1
+    narrative = _read_stream(client, room, 1)
+    assert narrative
+    assert json.loads(models.get_quarter_turns(room, 1)[0]["narratives"])["global"] == narrative
+
+
+def test_json_and_sse_advisor_share_model_prompts_and_persist_proposals(client, monkeypatch):
+    from types import SimpleNamespace
+
+    calls = []
+    payload = {"analysis_markdown": "Hold the line.", "plans": [
+        {"tier": tier, "title": tier, "decision": "Defend Xinye",
+         "commands": [{"type": "defend", "params": {"territory": "xinye"}}]}
+        for tier in ("top", "bottom", "custom")
+    ]}
+
+    def chat_stream(messages, **kwargs):
+        calls.append((messages, kwargs))
+        yield json.dumps(payload)
+
+    monkeypatch.setattr("histrategy.llm.adapter.LLMAdapter",
+                        lambda: SimpleNamespace(is_available=True, chat_stream=chat_stream))
+    room = _start(client)
+    body = {"lang": "en", "goal": "Defend"}
+    result = client.post(f"/api/rooms/{room}/advisor", json=body).json()
+    assert result["ok"] and result["custom"]
+    assert result["suggestions"] == result["strategies"]
+    response = client.post(f"/api/rooms/{room}/advisor-stream", json=body)
+    frames = [json.loads(line[6:]) for line in response.text.splitlines()
+              if line.startswith("data: ") and line != "data: [DONE]"]
+    frame = next(e for e in frames if isinstance(e, dict) and e.get("type") == "strategies")
+    assert calls[0] == calls[1]
+    assert result["analysis"] == frame["analysis"] == "Hold the line."
+    assert result["strategies"][0]["command"] == frame["strategies"][0]["command"]
+    assert result["strategies"][0]["suggestion_id"] != frame["strategies"][0]["suggestion_id"]
+    assert len(connection.execute("SELECT * FROM council_proposal WHERE room_id=?", (room,))) == 6

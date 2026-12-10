@@ -77,9 +77,9 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
     try:
         with TestClient(create_app()) as client:
             with client.stream(
-                "GET",
+                "POST",
                 "/api/rooms/advisor-test/advisor-stream",
-                params={
+                json={
                     "faction_id": "shu",
                     "lang": "zh",
                     "goal": goal,

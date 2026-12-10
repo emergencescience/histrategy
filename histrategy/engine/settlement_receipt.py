@@ -178,8 +178,9 @@ def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None
     return deepcopy(facts)
 
 
-def render_receipt_section(receipt: dict | None, world_state: WorldState | None = None, is_en: bool = False) -> str:
-    """Render a deterministic chronicle section shared by streamed and saved narratives."""
+def render_receipt_section(receipt: dict | None, world_state: WorldState | None = None, is_en: bool = False,
+                           *, changes_only: bool = False) -> str:
+    """Render settled events; optionally omit the full ownership inventory for prompts."""
     if not receipt:
         return ""
     from ..llm.narrative_names import faction_display_name, territory_display_name
@@ -191,17 +192,30 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
         return territory_display_name(tid, world_state, is_en)
 
     lines = ["## Settlement receipt (authoritative)" if is_en else "## 本季结算实录（权威）"]
-    for capture in receipt.get("captures", []):
-        if is_en:
-            lines.append(
-                f"- CAPTURE: {faction_name(capture['attacker'])} took {territory_name(capture['territory'])} "
-                f"from {faction_name(capture['defender']) or 'unknown'}."
-            )
-        else:
-            lines.append(
-                f"- 攻城：{faction_name(capture['attacker'])} 攻克 {territory_name(capture['territory'])}，"
-                f"原属{faction_name(capture['defender']) or '未知'}。"
-            )
+    if changes_only:
+        before = receipt.get("before_owners", {})
+        after = receipt.get("final_owners", {})
+        changes = [(tid, before[tid], owner) for tid, owner in sorted(after.items())
+                   if tid in before and before[tid] != owner]
+        for tid, old, new in changes:
+            old_name = faction_name(old) if old else ("unowned" if is_en else "无主")
+            new_name = faction_name(new) if new else ("unowned" if is_en else "无主")
+            label = "Ownership changed" if is_en else "归属变更"
+            lines.append(f"- {label}: {territory_name(tid)}: {old_name} → {new_name}")
+        if not changes and before and after and before.keys() == after.keys():
+            lines.append("- No ownership changes." if is_en else "- 本季无城池归属变更。")
+    else:
+        for capture in receipt.get("captures", []):
+            if is_en:
+                lines.append(
+                    f"- CAPTURE: {faction_name(capture['attacker'])} took {territory_name(capture['territory'])} "
+                    f"from {faction_name(capture['defender']) or 'unknown'}."
+                )
+            else:
+                lines.append(
+                    f"- 攻城：{faction_name(capture['attacker'])} 攻克 {territory_name(capture['territory'])}，"
+                    f"原属{faction_name(capture['defender']) or '未知'}。"
+                )
     for battle in receipt.get("failed_captures", []):
         access_failures = {
             "no_confirmed_attack": ("没有匹配的已提交进攻命令", "no matching submitted attack order"),
@@ -235,10 +249,11 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
                 f"- 攻城未果：{faction_name(battle['attacker'])} 未能攻克 {territory_name(battle['location'])}，"
                 f"此地仍属{final_owner}（{battle['reason']}）。"
             )
-    for fid, owned in receipt.get("faction_owners", {}).items():
-        names = ", ".join(territory_name(tid) for tid in owned)
-        if is_en:
-            lines.append(f"- FINAL OWNERSHIP: {faction_name(fid)}: {names or 'no territories'}.")
-        else:
-            lines.append(f"- 最终归属：{faction_name(fid)}：{names or '无领地'}。")
+    if not changes_only:
+        for fid, owned in receipt.get("faction_owners", {}).items():
+            names = ", ".join(territory_name(tid) for tid in owned)
+            if is_en:
+                lines.append(f"- FINAL OWNERSHIP: {faction_name(fid)}: {names or 'no territories'}.")
+            else:
+                lines.append(f"- 最终归属：{faction_name(fid)}：{names or '无领地'}。")
     return "\n".join(lines)

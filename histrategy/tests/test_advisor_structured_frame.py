@@ -179,10 +179,10 @@ def test_prompts_require_the_fourth_block():
         assert kw in en, f"英文 prompt 缺少: {kw}"
 
 
-def test_user_instruction_asks_for_the_fourth_block():
-    src = (REPO / "histrategy" / "server" / "api.py").read_text(encoding="utf-8")
-    assert "【玩家决策解析】〈一句话说出你如何理解主公的原话" in src
-    assert "【Your Plan】<one line: how you interpreted the commander" in src
+def test_council_contract_requests_custom_plan_only_for_goal():
+    src = (REPO / "histrategy" / "server" / "council.py").read_text(encoding="utf-8")
+    assert "exactly one custom plan only if the player" in src
+    assert "provided a goal" in src
 
 
 def _frontend_parser_js(tmp: Path) -> str | None:

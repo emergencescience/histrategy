@@ -35,25 +35,54 @@ source .venv/bin/activate
 python -m pip install -e ./histrategy-engine -e '.[web]'
 
 # Set a provider key to enable LLM-powered gameplay.
-export DEEPSEEK_API_KEY="your-key"
+export OPENAI_API_KEY="your-key"
+export OPENAI_API_MODEL="gpt-4o-mini"
 export HISTRATEGY_DATA_DIR="$PWD/.histrategy-data"
 python -m uvicorn histrategy.server.api:create_app --factory --host 127.0.0.1 --port 8080
 ```
 
 Open [the local game room UI](http://127.0.0.1:8080/mp) or [the API docs](http://127.0.0.1:8080/docs). The server stores rooms in `.histrategy-data/histrategy.db` with the command above. Without a model key, you can test the local server with deterministic settlement and fallback chronicles.
 
-- To use an OpenAI-compatible endpoint, set `LLM_API_BASE`, `LLM_API_KEY`, and `LLM_MODEL` in the server environment.
+- To use an OpenAI-compatible endpoint, set `OPENAI_API_BASE`, `OPENAI_API_KEY`, and `OPENAI_API_MODEL` in the server environment.
 - To enable Southern Ming for self-hosting, set `HISTRATEGY_ALLOW_RETIRED_SCENARIOS=1` before starting the server.
 - To use PostgreSQL, install with `'.[web,db]'` in place of `'.[web]'` and set `HISTRATEGY_DATABASE_URL` to the connection URL.
 
 ### Run with Docker Compose
 
 ```bash
-export DEEPSEEK_API_KEY="your-key"
+export OPENAI_API_KEY="your-key"
+export OPENAI_API_MODEL="gpt-4o-mini"
 docker compose up --build -d
 ```
 
 Open [the local game room UI](http://localhost:8080/mp). Compose mounts `.histrategy-data/` for SQLite.
+
+## Integration smoke test: Sun Quan's council and chronicle
+
+Before starting the server, load local credentials with `set -a; source .env; set +a`. Use a separate test database to avoid modifying real saves. The following requires curl, jq, and a model supporting streamed JSON Schema responses. Both advisor endpoints accept POST JSON bodies (`faction_id`, `goal`, `lang`). Both return the same validated, persisted council proposals; `/advisor` returns JSON and `/advisor-stream` streams SSE. Both require an available LLM.
+
+```bash
+BASE=http://127.0.0.1:8080
+ROOM=$(curl -fsS "$BASE/api/single-player/start" \
+  -H 'Content-Type: application/json' \
+  -d '{"scenario":"three-kingdoms","faction":"wu","lang":"zh"}' | jq -er .game_id)
+
+curl -fsSN "$BASE/api/rooms/$ROOM/advisor-stream" \
+  -H 'Content-Type: application/json' \
+  -d '{"faction_id":"wu","lang":"zh","goal":"稳固江东，发展农业，暂不主动出兵"}' \
+  | tee /tmp/histrategy-advice.sse
+
+PLAN=$(sed -n 's/^data: //p' /tmp/histrategy-advice.sse \
+  | jq -Rce 'fromjson? | objects | select(.type=="strategies") | .strategies[0]')
+RESULT=$(curl -fsS "$BASE/api/single-player/$ROOM/command" \
+  -H 'Content-Type: application/json' \
+  -d "$(jq -cn --argjson p "$PLAN" '{decision:$p.command,suggestion_id:$p.suggestion_id,option:"top",lang:"zh"}')")
+echo "$RESULT" | jq -e '.ok == true'
+TURN=$(echo "$RESULT" | jq -er .turn)
+curl -fsSN "$BASE/api/rooms/$ROOM/narrative-live-stream?quarter=$TURN"
+```
+
+Verify both streams end with `data: [DONE]`, contain no error frames, and the chronicle describes the settled turn.
 
 ## Engines
 
@@ -87,7 +116,7 @@ The FastAPI server uses `histrategy-engine` and persists rooms in SQLite or Post
 
 An OpenClaw, Feishu, or other chat agent can host a game by starting this HTTP
 server, creating a room with the REST API, and forwarding each player
-command to `/api/games/{game_id}/command`. Keep the mapping between chat
+command to `/api/rooms/{room_id}/decide`. Keep the mapping between chat
 users and factions in the agent, not in a local SDK.
 
 ## Documentation

@@ -4,11 +4,11 @@
 #
 # 用法：
 #   1) 在仓库根目录创建 .env（不会被提交），至少填一个 LLM key：
-#        DEEPSEEK_API_KEY=sk-xxxxxxxx
+#        OPENAI_API_KEY=sk-xxxxxxxx
 #      也可以用任意 OpenAI 兼容端点：
-#        LLM_API_BASE=https://api.openai.com/v1
-#        LLM_API_KEY=sk-xxxxxxxx
-#        LLM_MODEL=gpt-4o-mini
+#        OPENAI_API_BASE=https://api.openai.com/v1
+#        OPENAI_API_KEY=sk-xxxxxxxx
+#        OPENAI_API_MODEL=gpt-4o-mini
 #   2) docker compose up -d --build
 #   3) 打开 http://localhost:8080
 #
@@ -24,16 +24,9 @@ services:
     ports:
       - "${HISTRATEGY_PORT:-8080}:8080"
     environment:
-      # ── LLM Provider（三选一）─────────────────────────────
-      # Path 1: provider 专用 key（URL/model 自动识别）
-      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
-      - TONGYI_API_KEY=${TONGYI_API_KEY:-}
-      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-      # Path 2: 任意 OpenAI 兼容端点（完全自控）
-      - LLM_API_BASE=${LLM_API_BASE:-}
-      - LLM_API_KEY=${LLM_API_KEY:-}
-      - LLM_MODEL=${LLM_MODEL:-deepseek-v4-flash}
+      - OPENAI_API_BASE=${OPENAI_API_BASE:-https://api.openai.com/v1}
+      - OPENAI_API_MODEL=${OPENAI_API_MODEL:-}
 
       # ── 引擎 ──────────────────────────────────────────────
       # v3 = 确定性基线 + LLM 非线性层（生产使用的引擎）

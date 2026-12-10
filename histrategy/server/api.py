@@ -25,6 +25,8 @@ import time as _time
 import uuid
 from typing import Any
 
+from histrategy.server.advisor_service import AdvisorRequest, advise_json, stream_advice
+
 _log = _std_logging.getLogger("histrategy.sse")
 
 # ── SSE lifecycle counters (per process) ────────────────────────────────────
@@ -57,55 +59,6 @@ def _sse_device(room) -> str:
 # ─── Shared Helpers ──────────────────────────────────────────────
 
 
-# ── advisor 灰度（设计文档 §2/§6）─────────────────────────────────────────
-# 默认：只对白名单剧本开启。环境变量可覆盖，好处是**不用重新部署前端**就能关：
-#   HISTRATEGY_ADVISOR_FIRST=0  → 全局关闭（回滚到现状）
-#   HISTRATEGY_ADVISOR_FIRST=1  → 全局开启（本地联调/全量）
-# 未设置             → 只对 ADVISOR_FIRST_SCENARIOS 里的剧本开启
-#
-# ⚠️ 这个开关只决定「要不要向模型索要第 4 块：玩家决策解析（Your Plan）」——
-#    它**不**决定前端是否隐藏「发送」按钮（那是前端 ADVISOR_FIRST_SCENARIOS 的事）。
-#    three-kingdoms 2026-10-12 起进入 3 周灰度（至 2026-11-02）：前端**保留**
-#    「发送」按钮，这里开放第 4 块，让自由文本也能先看到结构化解析预览 +
-#    提交后回显 chips —— 目标是消灭 ~11% 的「0 命令回合」沉默失败。
-#    实验记录：emergence-meta/internal/design/2026-10-12-three-kingdoms-advisor-gray.md
-ADVISOR_FIRST_SCENARIOS = {"rome-triumvirate", "three-kingdoms"}
-
-
-def _advisor_first_enabled(scenario: str) -> bool:
-    """本轮是否走 advisor-first（决定要不要向模型索要第 4 块「玩家决策解析」）。
-
-    关闭时**不索要第 4 块** —— 这既是回滚开关，也是一根省 token 的杠杆。
-    """
-    import os
-
-    raw = (os.environ.get("HISTRATEGY_ADVISOR_FIRST") or "").strip().lower()
-    if raw in ("0", "false", "off", "no"):
-        return False
-    if raw in ("1", "true", "on", "yes"):
-        return True
-    return (scenario or "").strip() in ADVISOR_FIRST_SCENARIOS
-
-
-def _resolve_advisor_lang(query_lang: str, room) -> str:
-    """决定军师用哪种语言说话。
-
-    优先级：**页面传来的 lang > 房间 metadata.lang > "zh"**。
-
-    为什么需要页面优先：房间创建时写入的 metadata.lang 可能缺失或与当前页面不一致，
-    旧实现只认它、且端点未接收 lang 参数（前端的 &lang=en 被 FastAPI 忽略），
-    结果就是"英文页面上的军师说中文"。
-    """
-    q = (query_lang or "").strip().lower()
-    if q:
-        return q
-    meta = getattr(room, "metadata", None) or {}
-    try:
-        return str(meta.get("lang") or "zh")
-    except AttributeError:
-        return "zh"
-
-
 def _sse_error(message: str):
     """Yield an SSE error event."""
     import json
@@ -124,28 +77,6 @@ def _safe_json_loads(value: str | None, default: Any = None) -> Any:
         return _json.loads(value)
     except (TypeError, ValueError):
         return default
-
-
-def _faction_is_border(ws: Any, faction_id: str, other_id: str) -> bool:
-    """基于 territory.neighbors 判断 other 势力是否与 faction 接壤。
-
-    两个势力接壤 ⟺ 存在一对 (我方城池, 对方城池) 直接相邻。
-    """
-    faction = ws.factions.get(faction_id)
-    other = ws.factions.get(other_id)
-    if not faction or not other:
-        return False
-    my_terrs = set(getattr(faction, "territories", []) or [])
-    other_terrs = set(getattr(other, "territories", []) or [])
-    territories = getattr(ws, "territories", {}) or {}
-    for tid in my_terrs:
-        t = territories.get(tid)
-        if not t:
-            continue
-        for nid in getattr(t, "neighbors", []) or []:
-            if nid in other_terrs:
-                return True
-    return False
 
 
 # ─── FastAPI App ─────────────────────────────────────────────────
@@ -640,359 +571,23 @@ def create_app(llm_provider: str | None = None) -> Any:
             },
         )
 
-    @app.get("/api/rooms/{room_id}/advisor")
-    def api_advisor(room_id: str, faction_id: str = "", goal: str = "", lang: str = ""):
-        """Return structured strategic advice as JSON.
+    @app.post("/api/rooms/{room_id}/advisor")
+    def api_advisor(room_id: str, body: AdvisorRequest):
+        """Return validated council advice or a read-only answer as JSON."""
+        return advise_json(room_id, body)
 
-        Manual trigger via 军师 button. Returns:
-          {ok, analysis, suggestions: [{title, description, command}]}
-
-        The 'command' field in each suggestion is a ready-to-execute
-        decree that bypasses keyword parsing — the player can send it
-        directly as their /decide input.
-
-        Optional `goal` query param: the player's stated strategic goal from
-        the input box. When provided, the advisor evaluates its feasibility
-        and tailors (or rejects) the three strategies accordingly.
-        """
-        from histrategy.llm.adapter import LLMAdapter
-        from histrategy.server.room_manager import _get_room
-
-        try:
-            room = _get_room(room_id)
-        except Exception:
-            return {"ok": False, "error": "Room not found"}
-
-        if not room:
-            return {"ok": False, "error": "Room not found"}
-
-        fid = faction_id
-        if not fid:
-            human_slots = list(room.human_slots())
-            fid = human_slots[0].faction_id if human_slots else ""
-
-        if not fid:
-            return {"ok": False, "error": "No faction found"}
-
-        ws = room.world_state
-        if not ws:
-            return {"ok": False, "error": "Failed to load game state"}
-
-        faction = ws.factions.get(fid)
-        if not faction:
-            return {"ok": False, "error": f"Faction {fid} not found"}
-
-        # Build context (same as advisor-stream)
-        turn_summaries = getattr(room, "turn_summaries", [])[-6:]
-        chronicle = []
-        for ts in turn_summaries:
-            outcome = ts.get("outcome_summary", "")
-            chronicle.append(outcome[:300])
-
-        # ── Previous advisor suggestions (avoid repetition) ──
-        prev_suggestions = getattr(room, "_last_advisor_suggestions", None)
-        prev_titles = [s.get("title", "") for s in (prev_suggestions or [])]
-
-        perceived = {}
-        for ofid, of in ws.factions.items():
-            if ofid == fid or not getattr(of, "is_active", True):
-                continue
-            perceived[ofid] = {
-                "name": of.name,
-                "strength": getattr(of, "strength_actual", 0),
-                "territories": len(list(getattr(of, "territories", []))),
-                "is_border": _faction_is_border(ws, fid, ofid),
-                "is_allied": getattr(of, "relations", {}).get(fid, 0) >= 50,
-            }
-
-        terr_names = []
-        for tid in list(getattr(faction, "territories", [])):
-            t = ws.territories.get(tid) if hasattr(ws, "territories") else None
-            terr_names.append(getattr(t, "name", tid) if t else tid)
-
-        local_state = {
-            "turn": ws.turn_number,
-            "year": ws.year,
-            "season": getattr(ws.season, "cn", str(ws.season)),
-            "faction_id": fid,
-            "scenario": getattr(room, "scenario", ""),
-            "my": {
-                "strength": getattr(faction, "strength_actual", 0),
-                "treasury": faction.treasury,
-                "food": faction.food,
-                "morale": getattr(faction, "morale_actual", 50),
-                "territories": terr_names,
-                "population": getattr(faction, "population", 0),
-                "tax_rate": getattr(faction, "tax_rate", 0.3),
-            },
-            "perceived": perceived,
-            "chronicle": chronicle,
-            "previous_suggestions": prev_titles,
-        }
-        personality = {
-            "name": faction.name,
-            "aggression": getattr(faction, "aggression", 0.5),
-            "caution": getattr(faction, "caution", 0.5),
-        }
-
-        try:
-            llm = LLMAdapter()
-        except Exception:
-            llm = None
-
-        if not llm or not llm.is_available:
-            from histrategy.llm.advisor import StrategicAdvisor
-
-            lang_meta = _resolve_advisor_lang(lang, room)
-            advisor = StrategicAdvisor(llm, language=lang_meta, scenario=room.scenario)
-            result = advisor._offline_structured(local_state, personality)
-            result["ok"] = True
-            return result
-
-        from histrategy.llm.advisor import StrategicAdvisor
-
-        lang_meta = getattr(room, "metadata", {}).get("lang", "zh")
-        if hasattr(llm, "set_room_context"):
-            llm.set_room_context(room.id, room.quarter_number + 1, room.scenario, lang=lang_meta)
-        advisor = StrategicAdvisor(llm, language=lang_meta, scenario=room.scenario)
-        result = advisor.advise_player_structured(local_state, personality=personality, goal=goal)
-        result["ok"] = True
-
-        # ── Store suggestions to avoid repetition next call ──
-        room._last_advisor_suggestions = result.get("suggestions", [])
-
-        return result
-
-    @app.get("/api/rooms/{room_id}/advisor-stream")
-    def api_advisor_stream(room_id: str, faction_id: str = "", goal: str = "", lang: str = "", mode: str = "council"):
-        """Stream AI advisor advice (军师进言) via SSE.
-
-        Uses recent 3-4 turn_summaries + current faction state to generate
-        strategic advice. Streams via SSE for typewriter rendering.
-        Rate-limited: client should throttle (once per turn recommended).
-        """
+    @app.post("/api/rooms/{room_id}/advisor-stream")
+    def api_advisor_stream(room_id: str, body: AdvisorRequest):
+        """Stream council proposals or read-only advice via SSE."""
         from fastapi.responses import StreamingResponse
 
-        from histrategy.llm.adapter import LLMAdapter
-        from histrategy.server.room_manager import _get_room
-
-        try:
-            room = _get_room(room_id)
-        except Exception:
-            return StreamingResponse(
-                _sse_error("Room not found"),
-                media_type="text/event-stream",
-            )
-
-        if not room:
-            return StreamingResponse(
-                _sse_error("Room not found"),
-                media_type="text/event-stream",
-            )
-
-        # Determine faction — default to first human slot
-        fid = faction_id
-        if not fid:
-            human_slots = list(room.human_slots())
-            fid = human_slots[0].faction_id if human_slots else ""
-
-        if not fid:
-            return StreamingResponse(
-                _sse_error("No faction found"),
-                media_type="text/event-stream",
-            )
-
-        # Get world state and faction info
-        ws = room.world_state
-        if not ws:
-            return StreamingResponse(
-                _sse_error("Failed to load game state"),
-                media_type="text/event-stream",
-            )
-
-        faction = ws.factions.get(fid)
-        if not faction:
-            return StreamingResponse(
-                _sse_error(f"Faction {fid} not found"),
-                media_type="text/event-stream",
-            )
-
-        # Build context from recent turn summaries → chronicle (what _build_context reads)
-        turn_summaries = getattr(room, "turn_summaries", [])[-4:]
-        chronicle = []
-        for ts in turn_summaries:
-            year = ts.get("year", "?")
-            season = ts.get("season", "?")
-            outcome = ts.get("outcome_summary", "")
-            decision = ts.get("decision", "")
-            chronicle.append(f"{year}年{season}: {decision[:60]} → {outcome}"[:180])
-
-        # Perceived rival factions (schema consumed by StrategicAdvisor._build_context)
-        perceived = {}
-        for ofid, of in ws.factions.items():
-            if ofid == fid or not getattr(of, "is_active", True):
-                continue
-            perceived[ofid] = {
-                "name": of.name,
-                "strength": getattr(of, "strength_actual", 0),
-                "territories": len(list(getattr(of, "territories", []))),
-                "is_border": _faction_is_border(ws, fid, ofid),
-                "is_allied": getattr(of, "relations", {}).get(fid, 0) >= 50,
-            }
-
-        # Map territory ids → names
-        terr_names = []
-        for tid in list(getattr(faction, "territories", [])):
-            t = ws.territories.get(tid) if hasattr(ws, "territories") else None
-            terr_names.append(getattr(t, "name", tid) if t else tid)
-
-        local_state = {
-            "turn": ws.turn_number,
-            "year": ws.year,
-            "season": getattr(ws.season, "cn", str(ws.season)),
-            "faction_id": fid,
-            "scenario": getattr(room, "scenario", ""),
-            "my": {
-                "strength": getattr(faction, "strength_actual", 0),
-                "treasury": faction.treasury,
-                "food": faction.food,
-                "morale": getattr(faction, "morale_actual", 50),
-                "territories": terr_names,
-                "population": getattr(faction, "population", 0),
-                "tax_rate": getattr(faction, "tax_rate", 0.3),
-            },
-            "perceived": perceived,
-            "chronicle": chronicle,
-        }
-        personality = {
-            "name": faction.name,
-            "aggression": getattr(faction, "aggression", 0.5),
-            "caution": getattr(faction, "caution", 0.5),
-        }
-
-        # Get LLM adapter
-        try:
-            llm = LLMAdapter()
-        except Exception:
-            llm = None
-
-        if not llm or not llm.is_available:
-            return StreamingResponse(
-                _sse_error("LLM not available"),
-                media_type="text/event-stream",
-            )
-
-        from histrategy.llm.advisor import StrategicAdvisor
-
-        # 语言优先级：页面传来的 lang > 房间 metadata.lang > zh。
-        # 旧实现只读房间 metadata 且**根本没接收 lang 参数**，前端发的 &lang=en 被
-        # FastAPI 静默忽略 —— 于是"英文页面上的军师说中文"，且房间元数据一旦缺失
-        # 就没有任何纠正手段。
-        lang_meta = _resolve_advisor_lang(lang, room)
-
-        if hasattr(llm, "set_room_context"):
-            llm.set_room_context(room.id, room.quarter_number + 1, room.scenario, lang=lang_meta)
-        advisor = StrategicAdvisor(llm, language=lang_meta, scenario=room.scenario)
-
-        # Sync generator (runs in FastAPI's threadpool — does NOT block the event
-        # loop like an async def wrapping a blocking LLM stream would). This mirrors
-        # the narrative-live-stream endpoint and prevents bursty/truncated flushing
-        # through the orchestrator SSE proxy.
-        def _stream_advice():
-            import json as _json_adv
-
-            # Structured 三策/Three Strategies format so the frontend can parse
-            # the stream into clickable option cards (click → fill the input box).
-            is_en = lang_meta.startswith("en")
-            # ── 注入玩家目标（玩家在输入框写的文字）──
-            goal_prefix = ""
-            if goal and goal.strip():
-                if is_en:
-                    goal_prefix = (
-                        f'The commander has stated this goal: "{goal.strip()}".\n'
-                        "Evaluate its FEASIBILITY first — if it targets a city/faction "
-                        "that does not exist on this map, or is wildly beyond our strength, "
-                        "say so plainly and do NOT invent a path to an impossible goal. "
-                        "If feasible, tailor all three strategies around it.\n\n"
-                    )
-                else:
-                    goal_prefix = (
-                        f"主公当前提出的目标是：「{goal.strip()}」。\n"
-                        "请先评估此目标的可行性。若该目标指向的城池/势力根本不存在于当前地图，"
-                        "或远超我方当前实力，必须明确点破，切勿为不可能的目标编造实现路径。"
-                        "若目标可行，则三条建议应围绕该目标展开。\n\n"
-                    )
-            # ← 必须在 if/else 之外求值：中文分支同样要用它
-            # 只有玩家**确实写了东西**才索要第 4 块 —— 输入框为空时没有"原话"可解析，
-            # 让模型凭空编一个"你的决策"反而会削弱这一块的可信度（也更费 token）。
-            custom_block = _advisor_first_enabled(room.scenario) and bool(goal and goal.strip())
-            if is_en:
-                base = (
-                    f"Advise me as the war councilor of {faction.name}: first, analyze "
-                    f"the current strategic situation in 2-3 sentences of vivid prose, "
-                    f"then provide two actionable strategies (one bold, one cautious) considering relative "
-                    f"strength and recent developments.\n"
-                    f"Output STRICTLY in this format (one blank line between strategies), "
-                    f"where 'Decree:' is a single executable command the player can "
-                    f"copy-paste and send directly:\n\n"
-                    # PRD D1: two council plans (Upper/Lower) + the player's own plan block.
-                    f"【Upper Strategy】<title, max 8 words>\nDecree: <one executable command>\n\n"
-                    f"【Lower Strategy】<title, max 8 words>\nDecree: <one executable command>\n"
-                    f"LANGUAGE: write the analysis, the titles AND every Decree in English. "
-                    f"Do not output Chinese characters anywhere."
-                )
-                extra = (
-                    "\n【Your Plan】<one line: how you interpreted the commander, naming any "
-                    "ambiguity>\nDecree: <concrete decree 1>\nDecree: <concrete decree 2, may be multiple>"
-                    if custom_block
-                    else ""
-                )
-            else:
-                base = (
-                    f"请以我（{faction.name}）的军师身份进言：先用2-3句文言简析当前形势，"
-                    f"再给出两条可执行的策略（一进取、一稳健），务必兼顾敌我实力对比与近期战况。\n"
-                    f"严格按以下格式输出（每条策略之间空一行），"
-                    f"其中「策令：」后必须是一句玩家可直接照抄发送的具体政令：\n\n"
-                    # PRD §D1：军师给**两条**方案（上策/下策），第三条选项是"玩家决策解析"。
-                    # 不再要中策 —— 选项过多反而增加决策负担，且与已批准设计不符。
-                    f"【上策】〈不超过8字的标题〉\n策令：〈一句可直接执行的政令〉\n\n"
-                    f"【下策】〈不超过8字的标题〉\n策令：〈一句可直接执行的政令〉"
-                )
-                extra = (
-                    "\n\n【玩家决策解析】〈一句话说出你如何理解主公的原话，把模糊之处说破〉\n"
-                    "策令：〈具体政令一〉\n策令：〈具体政令二，可多行〉"
-                    if custom_block
-                    else ""
-                )
-            query = goal_prefix + base + extra
-
-            # JSON-encode each chunk so newlines in the structured format survive
-            # SSE framing (the frontend does JSON.parse then concatenates). Same
-            # robust framing as narrative-live-stream.
-            from histrategy.server.text_stream import buffered_text
-
-            try:
-                if mode == "query":
-                    question = (goal.strip() or "Explain the current situation") + (
-                        "\nAnswer this question only. Do not issue orders or produce selectable strategies. "
-                        "This conversation cannot change world state."
-                    )
-                    for chunk in buffered_text(advisor.advise_player_stream(local_state, personality, question)):
-                        yield f"data: {_json_adv.dumps(chunk, ensure_ascii=False)}\n\n"
-                else:
-                    from histrategy.server.council import generate_proposals
-                    from histrategy.server.text_stream import buffered_events
-
-                    events = generate_proposals(advisor, room, fid, local_state, personality, query, goal)
-                    for event in buffered_events(events):
-                        yield f"data: {_json_adv.dumps(event, ensure_ascii=False)}\n\n"
-                yield "data: [DONE]\n\n"
-            except Exception:
-                _log.exception("Council proposal generation failed")
-                yield from _sse_error("Council unavailable or proposal invalid; please ask again")
+        def events():
+            for event in stream_advice(room_id, body):
+                yield f"data: {_json.dumps(event, ensure_ascii=False)}\n\n"
+            yield "data: [DONE]\n\n"
 
         return StreamingResponse(
-            _stream_advice(),
+            events(),
             media_type="text/event-stream",
             headers={
                 "Cache-Control": "no-cache",

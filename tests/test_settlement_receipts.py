@@ -466,8 +466,8 @@ def test_v2_api_settlement_and_readable_narrative(client, monkeypatch):
     ws = models.load_room(room_id).world_state
     prompt = build_global_narrative_prompt(ws, {"shu": "固守新野"}, None, receipt)
     assert "策令（意图，不代表已执行）" in prompt
-    assert "最终归属" in prompt
-    assert "兵力:" in prompt
+    assert "最终归属" not in prompt
+    assert "本季无城池归属变更" in prompt
     assert "graph_check" not in prompt
     assert "command_id" not in prompt
     assert "final_owners" not in prompt
@@ -515,3 +515,30 @@ def test_frozen_narrative_survives_serialized_season_and_live_mutation(language)
     assert enum_prompt == build_global_narrative_prompt(
         ws, decisions, None, receipt, season="spring", is_en=language == "en"
     )
+
+
+@pytest.mark.parametrize("is_en", [False, True])
+def test_prompt_only_includes_ownership_and_significant_resource_changes(is_en):
+    from histrategy.llm.narrative_context import build_global_narrative_prompt
+
+    ws = _battle_world()
+    ws.territories["city"].owner_id = "attacker"
+    receipt = build_settlement_receipt(ws, 1, {"home": "attacker", "city": "defender"})
+    receipt["faction_states"]["attacker"].update(strength=120, treasury=79, food=1, morale=80, population=100)
+    receipt["state_deltas"]["attacker"] = [
+        {"delta_type": key, "old_value": old, "new_value": new}
+        for key, old, new in [
+            ("troops", 100, 120), ("treasury", 100, 79), ("food", 0, 1),
+            ("morale", 80, 80), ("population", 100, 100),
+        ]
+    ]
+    prompt = build_global_narrative_prompt(ws, {}, None, receipt, is_en=is_en)
+    assert "city: defender → attacker" in prompt
+    assert "home" not in prompt
+    assert "100 → 79 (-21, -21.0%)" in prompt
+    assert "0 → 1 (+1)" in prompt
+    assert "100 → 120" not in prompt
+    assert "80 → 80" not in prompt
+    assert "population:" not in prompt and "人口:" not in prompt
+    assert "FINAL OWNERSHIP" not in prompt and "最终归属" not in prompt
+    assert "Report only recorded facts." not in prompt
