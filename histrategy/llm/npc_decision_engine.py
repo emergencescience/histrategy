@@ -195,7 +195,47 @@ NPC_COMMAND_TYPES = [
     "disband",
     "appoint",
     "wait",
+    "enact_policy",
+    "repeal_policy",
 ]
+
+
+def _npc_response_format() -> dict:
+    """Constrain policy IDs while preserving the existing NPC tactical contract."""
+    from histrategy_engine.policies import POLICY_ACTIONS, POLICY_CATALOG
+
+    from histrategy.parser.territory_catalog import json_schema_response_format
+
+    variants = [{
+        "type": "object",
+        "properties": {
+            "type": {"type": "string", "enum": [t for t in NPC_COMMAND_TYPES if t not in POLICY_ACTIONS]},
+            "params": {"type": "object"},
+            "reasoning": {"type": "string"},
+        },
+        "required": ["type", "params"],
+        "additionalProperties": False,
+    }]
+    for action in sorted(POLICY_ACTIONS):
+        variants.append({
+            "type": "object",
+            "properties": {
+                "type": {"type": "string", "enum": [action]},
+                "params": {
+                    "type": "object",
+                    "properties": {"policy_id": {"type": "string", "enum": sorted(POLICY_CATALOG)}},
+                    "required": ["policy_id"], "additionalProperties": False,
+                },
+                "reasoning": {"type": "string"},
+            },
+            "required": ["type", "params"], "additionalProperties": False,
+        })
+    return json_schema_response_format("npc_decision", {
+        "type": "object", "properties": {
+            "decision": {"type": "string"},
+            "commands": {"type": "array", "items": {"anyOf": variants}, "maxItems": 12},
+        }, "required": ["decision", "commands"], "additionalProperties": False,
+    })
 
 
 def _resolve_border(ws: WorldState, faction_id: str, neighbor_id: str) -> str | None:
@@ -335,10 +375,19 @@ class NPCDecisionEngine:
         scenario: str | None = None,
     ) -> tuple[str, list]:
         """LLM-generated decision."""
+        from histrategy_engine.policies import policy_context
+
         context = self._build_context(ws, faction_id, faction, turn_memory)
+        context += policy_context(ws, faction_id, scenario or self.scenario)
 
         temperature = slot.ai_temperature if slot else 0.7
         system_prompt = _load_npc_prompt(scenario or self.scenario, self.language)
+        system_prompt += (
+            "\nThe response schema also permits enact_policy and repeal_policy. "
+            "Use the authoritative policy catalog in the state context to select helpful policies; "
+            "do not invent laws, policy IDs, or effect coefficients. "
+            "These policy actions are available alongside the tactical commands described above."
+        )
 
         messages = [
             {"role": "system", "content": system_prompt},
@@ -347,7 +396,7 @@ class NPCDecisionEngine:
 
         response = self.llm.chat_structured(
             messages,
-            response_format={"type": "json_object"},
+            response_format=_npc_response_format(),
             temperature=temperature,
             max_tokens=800,
             metadata={
@@ -369,6 +418,15 @@ class NPCDecisionEngine:
 
         # Normalize commands to canonical format
         commands = self._normalize_commands(raw_commands, faction_id)
+        from histrategy_engine.policies import POLICY_ACTIONS
+
+        from histrategy.parser.intent import IntentParser
+
+        policy_commands = [c for c in commands if c["type"] in POLICY_ACTIONS]
+        valid_policies = IntentParser(None, scenario=scenario or self.scenario).revalidate(
+            policy_commands, faction_id, ws,
+        )
+        commands = [c for c in commands if c["type"] not in POLICY_ACTIONS or c in valid_policies]
 
         # Note: LLMAdapter already logs the call to llm_call_log via _log_to_db.
         # No separate log_llm_call needed here.
@@ -889,7 +947,7 @@ class NPCDecisionEngine:
             if not isinstance(item, dict):
                 continue
             cmd_type = item.get("type", "")
-            if cmd_type not in NPC_COMMAND_TYPES:
+            if cmd_type not in NPC_COMMAND_TYPES or not isinstance(item.get("params", {}), dict):
                 continue
             commands.append(
                 {

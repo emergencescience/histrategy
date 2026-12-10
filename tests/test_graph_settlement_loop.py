@@ -167,10 +167,17 @@ def test_confirmed_command_to_graph_settlement_delta_and_narrative(monkeypatch, 
     assert troop_delta["delta"] < 0 if connected else troop_delta["delta"] == 0
     if not connected:
         assert "战斗未执行" in result.narratives["global"]
-    assert len(prompts) == 1
-    assert "INVENTED CAPTURE" not in str(prompts)
-    assert "attack_access_v1" in str(prompts)
-    assert "state_deltas" in str(prompts)
+    assert prompts == []
+    report = result.narratives["global"]
+    assert "INVENTED CAPTURE" not in report
+    assert "attack_access_v1" not in report
+    significant_troops = any(
+        abs(d["delta"]) > 0.2 * abs(d["old_value"])
+        for changes in receipt["state_deltas"].values() for d in changes if d["delta_type"] == "troops"
+    )
+    assert ("兵力:" in report) == significant_troops
+    if not connected:
+        assert "战斗未执行" in report
     frozen = deepcopy(receipt_narrative_facts(receipt, ws))
     ws.factions["cao"].strength_actual = 1
     assert receipt_narrative_facts(receipt, ws) == frozen

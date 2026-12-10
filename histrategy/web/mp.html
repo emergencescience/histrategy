@@ -603,7 +603,7 @@ async function doAdvise() {
   btn.classList.add('loading');
 
   try {
-    const r = await api('GET', `/api/rooms/${roomId}/advisor?faction_id=${myFaction}`);
+    const r = await api('POST', `/api/rooms/${roomId}/advisor`, { faction_id: myFaction });
     if (!r.ok) { alert(r.error || '军师暂时无法进言'); return; }
 
     // Analysis

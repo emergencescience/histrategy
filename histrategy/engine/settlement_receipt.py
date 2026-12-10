@@ -50,8 +50,9 @@ def build_settlement_receipt(
             "attacker": attacker,
             "defender": defender,
             "captured": captured,
-            "status": "capture" if captured else "blocked",
+            "status": "capture" if captured else "fought_without_capture",
             "reason": "baseline_settlement",
+            "combat_result": getattr(getattr(combat, "result", None), "name", None),
             "attacker_losses": max(0, attacker_losses),
             "defender_losses": max(0, defender_losses),
         }
@@ -91,7 +92,9 @@ def build_settlement_receipt(
             "attacker": attacker,
             "defender": defender,
             "captured": captured,
-            "status": "capture" if captured else "blocked",
+            "status": "capture" if captured else (
+                "fought_without_capture" if reason in {"insufficient_power", "defense_held"} else "blocked"
+            ),
             "reason": reason,
             "attacker_losses": max(0, int(settled.get("attacker_losses", 0) or 0)),
             "defender_losses": max(0, int(settled.get("defender_losses", 0) or 0)),
@@ -123,6 +126,7 @@ def build_settlement_receipt(
             "treasury": getattr(faction, "treasury", 0),
             "food": getattr(faction, "food", 0),
             "morale": getattr(faction, "morale_actual", 50),
+            "population": getattr(faction, "population", 0),
         }
         for fid, faction in world_state.factions.items()
         if getattr(faction, "is_active", True)
@@ -142,6 +146,7 @@ def build_settlement_receipt(
         "faction_owners": {fid: faction_owners[fid] for fid in sorted(faction_owners)},
         "faction_states": faction_states,
         "state_deltas": deepcopy(state_deltas or {}),
+        "policy_events": deepcopy(getattr(baseline, "policy_events", []) or []),
     }
 
 
@@ -157,7 +162,10 @@ def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None
         "faction_owners": {fid: list(owned) for fid, owned in receipt.get("faction_owners", {}).items()},
         "faction_states": {fid: dict(state) for fid, state in receipt.get("faction_states", {}).items()},
         "state_deltas": deepcopy(receipt.get("state_deltas", {})),
+        "policy_events": deepcopy(receipt.get("policy_events", [])),
     }
+    if "narrative_evidence" in receipt:
+        facts["narrative_evidence"] = deepcopy(receipt["narrative_evidence"])
     if world_state is not None:
         for fid, faction in world_state.factions.items():
             if not getattr(faction, "is_active", True):
@@ -174,8 +182,9 @@ def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None
     return deepcopy(facts)
 
 
-def render_receipt_section(receipt: dict | None, world_state: WorldState | None = None, is_en: bool = False) -> str:
-    """Render a deterministic chronicle section shared by streamed and saved narratives."""
+def render_receipt_section(receipt: dict | None, world_state: WorldState | None = None, is_en: bool = False,
+                           *, changes_only: bool = False) -> str:
+    """Render settled events; optionally omit the full ownership inventory for prompts."""
     if not receipt:
         return ""
     from ..llm.narrative_names import faction_display_name, territory_display_name
@@ -187,17 +196,30 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
         return territory_display_name(tid, world_state, is_en)
 
     lines = ["## Settlement receipt (authoritative)" if is_en else "## 本季结算实录（权威）"]
-    for capture in receipt.get("captures", []):
-        if is_en:
-            lines.append(
-                f"- CAPTURE: {faction_name(capture['attacker'])} took {territory_name(capture['territory'])} "
-                f"from {faction_name(capture['defender']) or 'unknown'}."
-            )
-        else:
-            lines.append(
-                f"- 攻城：{faction_name(capture['attacker'])} 攻克 {territory_name(capture['territory'])}，"
-                f"原属{faction_name(capture['defender']) or '未知'}。"
-            )
+    if changes_only:
+        before = receipt.get("before_owners", {})
+        after = receipt.get("final_owners", {})
+        changes = [(tid, before[tid], owner) for tid, owner in sorted(after.items())
+                   if tid in before and before[tid] != owner]
+        for tid, old, new in changes:
+            old_name = faction_name(old) if old else ("unowned" if is_en else "无主")
+            new_name = faction_name(new) if new else ("unowned" if is_en else "无主")
+            label = "Ownership changed" if is_en else "归属变更"
+            lines.append(f"- {label}: {territory_name(tid)}: {old_name} → {new_name}")
+        if not changes and before and after and before.keys() == after.keys():
+            lines.append("- No ownership changes." if is_en else "- 本季无城池归属变更。")
+    else:
+        for capture in receipt.get("captures", []):
+            if is_en:
+                lines.append(
+                    f"- CAPTURE: {faction_name(capture['attacker'])} took {territory_name(capture['territory'])} "
+                    f"from {faction_name(capture['defender']) or 'unknown'}."
+                )
+            else:
+                lines.append(
+                    f"- 攻城：{faction_name(capture['attacker'])} 攻克 {territory_name(capture['territory'])}，"
+                    f"原属{faction_name(capture['defender']) or '未知'}。"
+                )
     for battle in receipt.get("failed_captures", []):
         access_failures = {
             "no_confirmed_attack": ("没有匹配的已提交进攻命令", "no matching submitted attack order"),
@@ -231,10 +253,44 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
                 f"- 攻城未果：{faction_name(battle['attacker'])} 未能攻克 {territory_name(battle['location'])}，"
                 f"此地仍属{final_owner}（{battle['reason']}）。"
             )
-    for fid, owned in receipt.get("faction_owners", {}).items():
-        names = ", ".join(territory_name(tid) for tid in owned)
-        if is_en:
-            lines.append(f"- FINAL OWNERSHIP: {faction_name(fid)}: {names or 'no territories'}.")
-        else:
-            lines.append(f"- 最终归属：{faction_name(fid)}：{names or '无领地'}。")
+    policy_events = receipt.get("policy_events", [])
+    if policy_events:
+        from histrategy_engine.policies import POLICY_CATALOG
+
+        statuses = {
+            "enacted": ("颁行", "Enacted"), "revoked": ("废止", "Repealed"),
+            "expired": ("到期", "Expired"), "rejected": ("未执行", "Rejected"),
+            "production": ("政策产出", "Policy production"), "applied": ("政策生效", "Policy effects"),
+        }
+        reasons = {
+            "unknown_policy": ("没有此项政策", "Unknown policy"),
+            "insufficient_treasury": ("资金不足", "Insufficient treasury"),
+            "conflicting_policy_repeal_first": ("须先废止冲突政策", "Repeal the conflicting policy first"),
+            "policy_already_active": ("政策已生效", "Policy already active"),
+            "policy_not_active": ("政策尚未生效", "Policy is not active"),
+            "faction_not_settled": ("该势力不参与结算", "Faction does not participate in settlement"),
+            "policy_requires_territory": ("需要领地", "Requires territory"),
+            "policy_not_available_in_scenario": ("本剧本不适用", "Unavailable in this scenario"),
+            "invalid_policy_parameters": ("政策参数无效", "Invalid policy parameters"),
+        }
+        for event in policy_events:
+            definition = POLICY_CATALOG.get(event.get("policy_id", ""))
+            name = (definition.name_en if is_en else definition.name) if definition else ""
+            status = statuses.get(event.get("status"), ("政策", "Policy"))[int(is_en)]
+            details = []
+            for key, labels in (("food_delta", ("粮食", "Food")), ("treasury_delta", ("库金", "Treasury")),
+                                ("morale_delta", ("民心", "Morale"))):
+                if event.get(key):
+                    details.append(f"{labels[int(is_en)]} {event[key]:+,.0f}")
+            if event.get("reason") in reasons:
+                details.append(reasons[event["reason"]][int(is_en)])
+            lines.append(f"- {faction_name(event['faction_id'])}: {status} {name}" +
+                         (f" ({'; '.join(details)})" if details else ""))
+    if not changes_only:
+        for fid, owned in receipt.get("faction_owners", {}).items():
+            names = ", ".join(territory_name(tid) for tid in owned)
+            if is_en:
+                lines.append(f"- FINAL OWNERSHIP: {faction_name(fid)}: {names or 'no territories'}.")
+            else:
+                lines.append(f"- 最终归属：{faction_name(fid)}：{names or '无领地'}。")
     return "\n".join(lines)

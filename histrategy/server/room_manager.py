@@ -1128,9 +1128,7 @@ def _resolve_and_advance(room: GameRoom, skip_narrative: bool = False):
     # ── Persist the CURRENT turn's results synchronously (no LLM here) ──
     ws_dict = _serialize_world_state(ws)
 
-    # ── Streaming mode: generate a deterministic offline narrative NOW,
-    #    before saving to DB. Without this, the shared page shows empty
-    #    narratives until (and unless) the SSE endpoint runs.
+    # Render the report before saving so the share page and SSE agree.
     if skip_narrative:
         _ensure_narrative_fallback(room, decisions, result)
 
@@ -1359,7 +1357,12 @@ def _resolve_v2_or_v3(room, ws, decisions, llm, mode, old_state, skip_narrative:
         resolver = QuarterlyResolver()
     else:
         if mode == EngineMode.V2:
-            resolver = QuarterlyResolver(intent_parser=engine.intent_parser, turn_controller=engine.turn_controller)
+            resolver = QuarterlyResolver(
+                intent_parser=engine.intent_parser, turn_controller=engine.turn_controller,
+                narrative_engine=engine.narrative_engine,
+            )
+            if resolver.narrative_engine:
+                resolver.narrative_engine.lang = getattr(room, "metadata", {}).get("lang", "zh")
         else:
             resolver = QuarterlyResolver(
                 intent_parser=engine._macro_parser,
@@ -1816,25 +1819,24 @@ def _save_quarter(room, decisions, result):
 
 
 def _ensure_narrative_fallback(room, decisions, result):
-    """Save a chronicle the share page can read while the model is working."""
-    from histrategy.engine.settlement_receipt import render_receipt_section
+    """Persist the same deterministic report used by the live stream."""
     from histrategy.llm.narrative import NarrativeEngine
 
     engine = NarrativeEngine(
-        llm_adapter=None, language=getattr(room, "metadata", {}).get("lang", "zh"), scenario=room.scenario
+        language=getattr(room, "metadata", {}).get("lang", "zh"), scenario=room.scenario
     )
-    receipt_section = render_receipt_section(
-        getattr(result, "settlement_receipt", None),
+    context = result.narrative_context or {}
+    report = engine.generate_global_narrative(
         room.world_state,
-        is_en=getattr(room, "metadata", {}).get("lang", "zh") == "en",
-    )
-    offline = engine._offline_global_narrative(
-        room.world_state,
-        {fid: decision.decision_text for fid, decision in decisions.items()},
+        context.get("all_decisions", {fid: decision.decision_text for fid, decision in decisions.items()}),
+        context.get("baseline"),
+        history_events=result.history_events,
         year=result.processed_year,
         season=result.processed_season,
+        settlement_receipt=result.settlement_receipt,
     )
-    result.narratives["global"] = "\n\n".join(part for part in (receipt_section, offline) if part)
+    result.narratives.update(dict.fromkeys(decisions, report))
+    result.narratives["global"] = report
 
 
 def _collect_quarter_tokens(room_id: str, quarter_number: int) -> dict | None:

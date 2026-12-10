@@ -135,13 +135,13 @@ class TestIntentCache:
 class TestFeatureFlag:
     """Tests for HISTRATEGY_PRECOMPUTE_INTENT feature flag."""
 
-    def test_feature_disabled_by_default(self):
-        """Feature should be disabled when env var is not set."""
+    def test_feature_enabled_by_default(self):
+        """Feature should be enabled when env var is not set."""
         from histrategy.server.intent_cache import _feature_enabled
 
         # Ensure env var is not set
         with mock.patch.dict(os.environ, {}, clear=True):
-            assert not _feature_enabled()
+            assert _feature_enabled()
 
     def test_feature_enabled_with_true(self):
         """Feature should be enabled when env var is 'true'."""
@@ -270,8 +270,9 @@ class TestPrecomputeEndpoint:
         assert not data["ok"]
         assert "suggestion_id" in data["error"]
 
-    def test_precompute_disabled_by_default(self, client):
+    def test_precompute_explicitly_disabled(self, client, monkeypatch):
         """Precompute returns feature_disabled when flag is off."""
+        monkeypatch.setenv("HISTRATEGY_PRECOMPUTE_INTENT", "false")
         resp = client.post(
             "/api/intent/precompute",
             json={

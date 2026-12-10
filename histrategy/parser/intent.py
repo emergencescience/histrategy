@@ -47,6 +47,8 @@ _INTENT_COMMAND_TYPES = (
     "research",
     "defend",
     "military_posture",
+    "enact_policy",
+    "repeal_policy",
 )
 
 
@@ -90,6 +92,10 @@ def _intent_orders_schema(catalog: TerritoryCatalog) -> dict:
             ("stance",),
         ),
     }
+    from histrategy_engine.policies import POLICY_ACTIONS, POLICY_CATALOG
+
+    for action in POLICY_ACTIONS:
+        fields[action] = ({"policy_id": {"type": "string", "enum": sorted(POLICY_CATALOG)}}, ("policy_id",))
     return build_orders_schema(
         catalog,
         {
@@ -306,7 +312,9 @@ class IntentParser:
         if ws is None:
             return ""
 
-        lines = []
+        from histrategy_engine.policies import policy_context
+
+        lines = [policy_context(ws, faction_id, self.scenario)]
 
         # ── Player's territories ──
         player_faction = ws.factions.get(faction_id)
@@ -449,9 +457,33 @@ class IntentParser:
             sorted(owned_territories),
         )
 
+        from copy import deepcopy
+
+        from histrategy_engine.policies import POLICY_ACTIONS, prepare_policies
+        from histrategy_engine.world import Command
+
+        policy_state = deepcopy(ws) if any(
+            (c.get("type") if isinstance(c, dict) else c.type) in POLICY_ACTIONS for c in commands
+        ) else None
         validated = []
         for cmd in commands:
             cmd_type = getattr(cmd, "type", "") if hasattr(cmd, "type") else cmd.get("type", "")
+            if cmd_type in POLICY_ACTIONS:
+                # Bind execution to the submitting faction, including cached commands.
+                cmd = deepcopy(cmd)
+                if isinstance(cmd, dict):
+                    if "faction_id" in cmd:
+                        cmd["faction_id"] = faction_id
+                else:
+                    cmd.faction_id = faction_id
+                policy_params = cmd.params if hasattr(cmd, "params") else cmd.get("params", {})
+                events = prepare_policies(policy_state, [Command(
+                    type=cmd_type, params=policy_params, faction_id=faction_id,
+                )], getattr(ws, "turn", 1))
+                failure = next((e for e in events if e["status"] == "rejected"), None)
+                if failure:
+                    self._validation_warnings.append(f"{cmd_type}: {failure['reason']}")
+                    continue
             tid = None
             if hasattr(cmd, "params"):
                 tid = cmd.params.get("territory", "") or cmd.params.get("target_territory", "")

@@ -97,6 +97,14 @@ def format_baseline_for_narrative(baseline, ws: WorldState | None = None) -> str
                     lines.append(f"- {fid}: {', '.join(parts)}")
         lines.append("")
 
+    policy_events = _safe_attr(baseline, "policy_events", [])
+    if policy_events:
+        import json
+
+        lines.append("### 政策结算 (Policy settlement — authoritative)")
+        lines.extend(json.dumps(event, ensure_ascii=False) for event in policy_events)
+        lines.append("")
+
     # ── Climate events ──
     climate = _safe_attr(baseline, "climate_events", [])
     if climate:
@@ -177,3 +185,91 @@ def _battle_result_cn(result_str: str) -> str:
         "5": "大败",
     }
     return mapping.get(result_str, result_str)
+
+
+def build_global_narrative_prompt(
+    ws, decisions, baseline, receipt, *, scenario="", year=None, season=None, history_events=None, is_en=False,
+):
+    """Render settled facts once; never expose model proposals or audit internals."""
+    from histrategy.engine.settlement_receipt import render_receipt_section
+    from histrategy.llm.narrative_names import faction_display_name, territory_display_name
+
+    def faction(fid):
+        return faction_display_name(fid, ws, is_en)
+
+    def territory(tid):
+        return territory_display_name(tid, ws, is_en)
+
+    year = ws.year if year is None else year
+    season = ws.season if season is None else season
+    season = narrative_season_label(season, is_en)
+    lines = [f"## {season.title()} {year} · Settlement report" if is_en else f"## {year}年{season} · 本季战报"]
+    lines.append("## Intended orders (not execution evidence)" if is_en else "## 各势力策令（意图，不代表已执行）")
+    for fid, decision in decisions.items():
+        # Treat submitted orders as plain text, not executable HTML or Markdown.
+        plain = " ".join(str(decision).split())
+        plain = "".join(f"&#{ord(c)};" if c in r"&<>[]()!\`*_~" else c for c in plain)
+        lines.append(f"- {faction(fid)}: {plain}")
+    if receipt:
+        from histrategy.llm.narrative_evidence import render_evidence
+
+        lines.extend(render_evidence(receipt.get("narrative_evidence", {}), ws, faction, territory, is_en))
+        lines.append(render_receipt_section(receipt, ws, is_en=is_en, changes_only=True))
+        losses = []
+        for battle in receipt.get("battles", []):
+            if battle.get("status") in {"capture", "fought_without_capture"} or (
+                battle.get("attacker_losses") or battle.get("defender_losses")
+            ):
+                losses.append(
+                    f"- {territory(battle['location'])}: "
+                    f"{faction(battle['attacker'])} -{battle['attacker_losses']:,}; "
+                    f"{faction(battle['defender'])} -{battle['defender_losses']:,}"
+                )
+        if losses:
+            lines.append("## Recorded battle losses" if is_en else "## 已记录战损")
+            lines.extend(losses)
+        significant = []
+        labels = {
+            "strength": ("troops", "兵力"), "treasury": ("treasury", "府库"),
+            "food": ("food", "粮草"), "morale": ("morale", "民心"),
+            "population": ("population", "人口"),
+        }
+        for fid, state in receipt.get("faction_states", {}).items():
+            changes = {d["delta_type"]: d for d in receipt.get("state_deltas", {}).get(fid, [])}
+            parts = []
+            for key, names in labels.items():
+                d = changes.get("troops" if key == "strength" else key)
+                label = names[0 if is_en else 1]
+                if not d or "old_value" not in d or "new_value" not in d:
+                    continue
+                old = d["old_value"]
+                final = state.get(key, d["new_value"])
+                delta = final - old
+                # A nonzero change from zero is significant; exactly 20% is not.
+                if abs(delta) <= abs(old) * 0.2:
+                    continue
+                percentage = f", {delta / abs(old):+.1%}" if old else ""
+                parts.append(f"{label}: {old:,} → {final:,} ({delta:+,}{percentage})")
+            if parts:
+                significant.append(f"- {faction(fid)}: " + "; ".join(parts))
+        if significant:
+            lines.append("## Significant resource changes (>20%)" if is_en else "## 势力显著资源变化（超过20%）")
+            lines.extend(significant)
+    else:
+        lines.append("## Legacy baseline (partial evidence)")
+        lines.append(format_baseline_for_narrative(baseline, ws))
+    if history_events:
+        lines.append("## Recorded historical events" if is_en else "## 已触发历史事件")
+        for event in history_events:
+            if isinstance(event, dict):
+                lines.append(f"- {event.get('title', '')}: {event.get('description', '')}")
+    return "\n\n".join(lines)
+
+
+def narrative_season_label(season, is_en=False):
+    """Normalize the enum and the serialized SSE season identically."""
+    names = {"spring": "春", "summer": "夏", "autumn": "秋", "winter": "冬"}
+    value = getattr(season, "value", season)
+    if is_en:
+        return next((key for key, label in names.items() if value == label), value)
+    return names.get(value, value)

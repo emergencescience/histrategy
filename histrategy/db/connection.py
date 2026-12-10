@@ -152,6 +152,9 @@ _transaction_connection: ContextVar[Any] = ContextVar("transaction_connection", 
 @contextmanager
 def transaction():
     """Commit a group of model writes on one connection or roll them back together."""
+    if _transaction_connection.get() is not None:
+        yield
+        return
     conn = get_connection()
     token = _transaction_connection.set(conn)
     try:

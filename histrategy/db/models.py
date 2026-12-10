@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
-from .connection import _IS_SQLITE, execute, execute_one, execute_write, json_dumps, json_loads
+from .connection import _IS_SQLITE, execute, execute_one, execute_write, json_dumps, json_loads, transaction
 
 
 def _engine_version() -> str:
@@ -796,6 +796,28 @@ def save_policy_state(
     params: dict | None = None,
     status: str = "active",
 ) -> str:
+    """Project catalog state atomically; history remains in quarterly snapshots."""
+    with transaction():
+        if policy_type == "catalog":
+            execute_write(
+                "DELETE FROM policy_state WHERE room_id=? AND faction_id=? AND policy_name=?",
+                (room_id, faction_id, policy_name),
+            )
+        return _save_policy_state(
+            room_id, quarter_number, faction_id, policy_type, policy_name, policy_level, params, status,
+        )
+
+
+def _save_policy_state(
+    room_id: str,
+    quarter_number: int,
+    faction_id: str,
+    policy_type: str,
+    policy_name: str,
+    policy_level: int = 1,
+    params: dict | None = None,
+    status: str = "active",
+) -> str:
     """Save a policy/tech state. Returns the policy ID.
 
     Sets activated_at to now when status='active'. Revoked policies
@@ -922,7 +944,12 @@ def advance_policies(room_id: str, current_quarter: int) -> int:
     now = datetime.now(timezone.utc).isoformat()
     expired_count = 0
 
+    from histrategy_engine.policies import POLICY_CATALOG
+
     for p in active_policies:
+        # Catalog expiry is settled by the engine using its persisted activation turn.
+        if p["policy_name"] in POLICY_CATALOG:
+            continue
         activated_q = p.get("quarter_number", 0)
         age = current_quarter - activated_q
         if age > DEFAULT_POLICY_DURATION:

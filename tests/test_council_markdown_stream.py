@@ -120,3 +120,29 @@ def test_world_change_after_preview_rejects_all_choices(council):
     with pytest.raises(ValueError, match="World changed"):
         next(events)
     assert not connection.execute("SELECT * FROM council_proposal")
+
+
+def test_player_goal_varies_only_the_user_message(council):
+    room, base_data = council
+    captured = []
+
+    def chat_stream(messages, **kwargs):
+        captured.append((messages, kwargs["response_format"]))
+        data = json.loads(json.dumps(base_data))
+        if "custom_marker" in messages[1]["content"]:
+            data["plans"].append({
+                "tier": "custom", "title": "Custom", "decision": "Rest",
+                "commands": [{"type": "rest", "params": {}}],
+            })
+        return iter([json.dumps(data)])
+
+    advisor = SimpleNamespace(_language="zh", _system_prompt="Council", _build_context=lambda *args: "State",
+                              _llm=SimpleNamespace(chat_stream=chat_stream))
+    for goal in ("", "  custom_marker: improve food  ", "   "):
+        list(generate_proposals(advisor, room, "shu", {}, {}, "Advise me", goal))
+    assert captured[0][0][0] == captured[1][0][0] == captured[2][0][0]
+    assert captured[0][1] == captured[1][1] == captured[2][1]
+    assert "custom_marker" not in captured[1][0][0]["content"]
+    assert captured[1][0][1]["content"].endswith('"custom_marker: improve food"')
+    assert captured[0][0][1]["content"].endswith("null")
+    assert captured[2][0][1]["content"].endswith("null")
