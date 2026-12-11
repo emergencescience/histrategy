@@ -84,13 +84,22 @@ def test_turn_controller_famine_and_legitimacy(opening_food, famine):
 
     faction = world.factions["shu"]
     changes = result.resource_changes["shu"]
-    assert changes["food_delta"] == 18 - 675
+    assert changes["food_delta"] == (-650 if famine else 18 - 675)
     assert faction.food == (0 if famine else 343)
     assert changes.get("famine_occurred", False) is famine
-    assert faction.morale_actual == (63 if famine else 71)
-    assert faction.legitimacy == (38 if famine else 50)
-    assert world.territories["t1"].population == (27645 if famine else 29100)
-    assert world.armies["army_shu_1"].total_troops == (4250 if famine else 5000)
+    assert changes["food_unmet"] == (7 if famine else 0)
+    # Population uses actual rations; military penalties run later, exactly once.
+    assert faction.morale_actual == 71
+    assert faction.legitimacy == 50
+    assert world.territories["t1"].population == (29991 if famine else 30150)
+    assert world.armies["army_shu_1"].total_troops == 5000
+
+    from histrategy_engine.economy import QuarterlyEngine
+
+    QuarterlyEngine().execute_treasury_penalties(world, result, apply_to_player=True)
+    expected_troops = 4998 if famine else 5000
+    assert faction.strength_actual == expected_troops
+    assert world.armies["army_shu_1"].total_troops == expected_troops
 
 
 def test_turn_controller_heavy_tax_legitimacy():

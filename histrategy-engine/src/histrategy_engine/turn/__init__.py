@@ -101,6 +101,7 @@ class TurnController:
         decision_engine: DecisionEngine,
     ):
         self._territory_recruitment_budgets = {}
+        self._mobilization_budgets = {}
         self.map_engine = map_engine
         self.char_engine = char_engine
         self.domestic_engine = domestic_engine
@@ -130,6 +131,7 @@ class TurnController:
         10. Return TurnResult
         """
         self._territory_recruitment_budgets = {}
+        self._mobilization_budgets = {}
         season = world_state.season
         self.map_engine.load_territories(world_state.territories)
         self.char_engine.load_characters(world_state.characters)
@@ -177,6 +179,7 @@ class TurnController:
             if f.is_active and is_settled(world_state, fid)
         }
 
+        opening_population = {tid: t.population for tid, t in world_state.territories.items()}
         territory_results = self.domestic_engine.process_season(
             world_state.territories,
             season,
@@ -188,10 +191,15 @@ class TurnController:
             territory_troops=territory_troops,
             faction_tax_factors=faction_tax_factors,
             faction_policy_modifiers=faction_policy_modifiers,
+            faction_food={fid: f.food + (getattr(f, "off_territory_food", 0) or 0)
+                          for fid, f in world_state.factions.items()},
+            faction_morale={fid: f.morale_actual for fid, f in world_state.factions.items()},
         )
 
         # Apply season results: update faction treasuries and food
         resource_changes: dict[str, dict] = {}
+        local_morale = {}
+        opening_food = {fid: f.food for fid, f in world_state.factions.items()}
         for tr in territory_results:
             territory = world_state.territories.get(tr.territory_id)
             if not territory or not territory.owner_id:
@@ -207,12 +215,25 @@ class TurnController:
                 })
             faction.food += tr.food_delta
             faction.treasury += tr.tax_revenue
-            faction.morale_actual = max(0, min(100, faction.morale_actual + tr.morale_change))
+            weighted, weight = local_morale.get(fid, (0, 0))
+            population = max(1, opening_population[tr.territory_id])
+            local_morale[fid] = (weighted + tr.morale_change * population, weight + population)
 
             if fid not in resource_changes:
                 resource_changes[fid] = {"food_delta": 0, "tax_revenue": 0}
             resource_changes[fid]["food_delta"] += tr.food_delta
             resource_changes[fid]["tax_revenue"] += tr.tax_revenue
+            resource_changes[fid]["food_demand"] = resource_changes[fid].get("food_demand", 0) + tr.food_consumed
+            resource_changes[fid]["food_produced"] = resource_changes[fid].get("food_produced", 0) + tr.food_produced
+
+        for fid, (weighted, weight) in local_morale.items():
+            if not is_settled(world_state, fid):
+                continue
+            faction = world_state.factions[fid]
+            delta = round(weighted / weight)
+            before = faction.morale_actual
+            faction.morale_actual = max(0, min(100, before + delta))
+            resource_changes[fid]["domestic_morale"] = faction.morale_actual - before
 
         # Apply faction-state morale drift once per faction, not once per territory.
         for fid, faction in world_state.factions.items():
@@ -256,44 +277,6 @@ class TurnController:
             resource_changes[fid]["off_territory_income"] = off_gold
             resource_changes[fid]["off_territory_food"] = off_food
 
-        # Check for famine across all active factions
-        for fid, faction in world_state.factions.items():
-            if not faction.is_active:
-                continue
-            if faction.food <= 0:
-                if faction.food < 0:
-                    faction.food = 0
-
-                # Starvation attrition: troops desert or die when food runs out.
-                # Each quarter at food=0: lose 15% of deployed troops.
-                deployed = sum(
-                    a.total_troops for a in world_state.armies.values() if a.faction_id == fid
-                )
-                if deployed > 0:
-                    starve_loss = max(200, int(deployed * 0.15))
-                    # Apply to armies proportionally
-                    for a in world_state.armies.values():
-                        if a.faction_id == fid and a.total_troops > 0:
-                            for unit_type in list(a.units.keys()):
-                                if a.units[unit_type] > 0:
-                                    loss = max(1, int(a.units[unit_type] * 0.15))
-                                    a.units[unit_type] = max(0, a.units[unit_type] - loss)
-                    faction.strength_actual = max(0, faction.strength_actual - starve_loss)
-
-                # Famine effects
-                faction.morale_actual = max(0, faction.morale_actual - 8)
-                faction.legitimacy = max(0, faction.legitimacy - 12)
-                # Population in all territories of this faction drops by 5%
-                for tid in list(faction.territories):
-                    t = world_state.territories.get(tid)
-                    if t:
-                        pop_loss = int(t.population * 0.05)
-                        t.population = max(100, t.population - pop_loss)
-                # Log famine in resource changes
-                if fid not in resource_changes:
-                    resource_changes[fid] = {"food_delta": 0, "tax_revenue": 0}
-                resource_changes[fid]["famine_occurred"] = True
-
         # ── Landless faction upkeep ──
         # Factions with troops but no territories still consume food.
         # Each 100 troops consume 1 food per quarter (base maintenance).
@@ -306,13 +289,32 @@ class TurnController:
             if troops <= 0:
                 continue
             upkeep = max(1, troops // 100)  # At least 1 food for any troop presence
-            faction.food = max(0, faction.food - upkeep)
+            faction.food -= upkeep
             if fid not in resource_changes:
                 resource_changes[fid] = {"food_delta": 0, "tax_revenue": 0}
             resource_changes[fid]["food_delta"] -= upkeep
+            resource_changes[fid]["food_demand"] = resource_changes[fid].get("food_demand", 0) + upkeep
+
+        # Record actual unmet rations. Troop/morale penalties are owned by the
+        # quarterly penalty phase; civilian mortality was calculated from rations.
+        for fid, faction in world_state.factions.items():
+            if not faction.is_active or not is_settled(world_state, fid):
+                continue
+            changes = resource_changes.setdefault(fid, {"food_delta": 0, "tax_revenue": 0})
+            unmet = max(0, -faction.food)
+            changes["economic_applied"] = True
+            changes["food_opening"] = opening_food[fid]
+            changes["food_unmet"] = unmet
+            changes["food_consumed"] = changes.get("food_demand", 0) - unmet
+            changes["famine_occurred"] = unmet > 0
+            faction.food = max(0, faction.food)
+            changes["food_delta"] = faction.food - opening_food[fid]
 
         # ── End of economic settlement: unfreeze the scenery factions ──
         _restore_unsettled(world_state, _frozen)
+        for fid in _frozen:
+            # Trial production must not masquerade as applied economic income.
+            resource_changes[fid] = {"economic_applied": False, "food_delta": 0, "tax_revenue": 0}
 
         # ── Step 3: Collect commands ──
         # H36q: NPC commands come from LLM structured decisions (via
@@ -334,13 +336,11 @@ class TurnController:
 
         # Separate commands by type
         move_commands = [c for c in valid_commands if c.type in ("move", "attack", "defend")]
-        # H36q: NPC recruit commands now flow through from LLM structured decisions.
-        # The old block that filtered NPC recruit is removed — NPC recruitment
-        # is handled by _apply_npc_structured_recruitment() in quarterly_resolver.
+        # Recruitment shares one executor and one set of quarter budgets for all actors.
         domestic_commands = [
             c
             for c in valid_commands
-            if c.type in ("recruit", "develop", "tax", "trade", "negotiate")
+            if c.type in ("recruit", "conscript", "disband", "develop", "tax", "trade", "negotiate")
         ]
 
         # ── Step 4.5: Alliance Processing ──
@@ -703,6 +703,8 @@ class TurnController:
         # H38b: Accept policy/economic/diplomacy commands — these are handled
         # by MacroPolicyEngine, not the deterministic baseline.
         return cmd_type in (
+            "conscript",
+            "disband",
             "train",
             "fortify",
             "reward",
@@ -732,6 +734,9 @@ class TurnController:
 
         outcome = {"command_type": cmd.type, "faction_id": faction_id, "to": target,
                    "params": dict(cmd.params), "success": False}
+        owner = world_state.territories.get(target)
+        if cmd.type == "attack" and owner and self._are_allies(world_state, faction_id, owner.owner_id):
+            return {**outcome, "reason": "allied_target"}
         source = cmd.params.get("source_territory") or cmd.params.get("from_territory")
         if source and (source not in world_state.territories or
                        world_state.territories[source].owner_id != faction_id):
@@ -833,7 +838,26 @@ class TurnController:
             return {**record, "territory": tid, "status": "applied" if rec_result.success else "rejected",
                     "requested": amount, "amount": rec_result.amount if rec_result.success else 0,
                     "treasury_delta": -rec_result.cost if rec_result.success else 0,
+                    "food_delta": -rec_result.food_cost if rec_result.success else 0,
                     "reason": rec_result.reason}
+
+        elif cmd.type in ("conscript", "disband"):
+            from ..military.recruitment import apply_recruitment_commands
+
+            rules = self.military_engine.recruitment_rules
+            budgets = self._mobilization_budgets.setdefault(faction_id, {})
+            results = apply_recruitment_commands(
+                world_state, faction_id, [{"type": cmd.type, "params": cmd.params}], rules, budgets=budgets
+            )
+            if not results:
+                return {**record, "status": "rejected", "reason": "invalid_amount"}
+            result = results[0]
+            changes = resource_changes.setdefault(faction_id, {"food_delta": 0, "tax_revenue": 0})
+            changes["treasury_spent"] = changes.get("treasury_spent", 0) - result.treasury_delta
+            changes["food_spent"] = changes.get("food_spent", 0) - result.food_delta
+            return {**record, "status": "applied" if result.accepted else "rejected",
+                    "amount": result.amount, "treasury_delta": result.treasury_delta,
+                    "food_delta": result.food_delta, "morale_delta": result.morale_delta, "reason": result.reason}
 
         elif cmd.type == "develop":
             tid = cmd.params.get("territory", "")
@@ -906,6 +930,12 @@ class TurnController:
                 faction.food -= cost_food
                 faction.morale_actual = min(100, getattr(faction, "morale_actual", 50) + 3)
 
+    @staticmethod
+    def _are_allies(world_state: WorldState, first: str, second: str) -> bool:
+        """Honor either side of an alliance, including asymmetric legacy saves."""
+        a, b = world_state.factions.get(first), world_state.factions.get(second)
+        return bool(a and b and (second in a.allies or first in b.allies))
+
     def _resolve_all_battles(self, world_state: WorldState) -> list:
         """Find all territories with armies from different factions and resolve battles."""
         battles = []
@@ -928,7 +958,8 @@ class TurnController:
 
             for i, army_a in enumerate(armies):
                 for army_b in armies[i + 1 :]:
-                    if army_a.faction_id == army_b.faction_id:
+                    if (army_a.faction_id == army_b.faction_id
+                            or self._are_allies(world_state, army_a.faction_id, army_b.faction_id)):
                         continue
                     pair = tuple(sorted([army_a.faction_id, army_b.faction_id]))
                     if pair in resolved_pairs:

@@ -300,17 +300,24 @@ class DomesticEngine:
         territory: Territory,
         food_surplus: int,
         morale: int = 50,
+        ration_ratio: float | None = None,
     ) -> int:
         """
         Calculate population change for one season.
 
-        surplus > 0: positive growth
-        surplus < 0: famine → population decline
-
-        Rate constants loaded from rules/economy.yaml.
+        Actual ration shortfalls drive mortality. A fully supplied population
+        can use stored grain through a low-yield season without starving.
+        Without a ration ratio, retain the standalone surplus-based calculation.
+        Rate constants are loaded from rules/economy.yaml.
         """
+        if ration_ratio is not None:
+            if ration_ratio < 1:
+                rate = self._rules.get_constant("population_growth.rate_famine")
+                return int(territory.population * rate * (1 - max(0.0, ration_ratio)))
+            # Stored grain covers a seasonal production deficit.
+            food_surplus = max(0, food_surplus)
         consumption = self.calculate_food_consumption(territory)
-        total_food = food_surplus + consumption  # approximate
+        total_food = food_surplus + consumption
 
         if total_food > consumption * self._rules.get_constant(
             "population_growth.surplus_threshold_high"
@@ -324,7 +331,7 @@ class DomesticEngine:
                     "development": territory.development,
                 },
             )
-        elif total_food > consumption:
+        elif total_food >= consumption:
             rate = self._rules.get_constant("population_growth.rate_slow")
         elif total_food > 0:
             rate = self._rules.get_constant("population_growth.rate_shortage")
@@ -409,6 +416,8 @@ class DomesticEngine:
         territory_troops: dict[str, int] | None = None,
         faction_tax_factors: dict[str, float] | None = None,
         faction_policy_modifiers: dict[str, dict] | None = None,
+        faction_food: dict[str, float] | None = None,
+        faction_morale: dict[str, float] | None = None,
     ) -> list[TerritoryResult]:
         """
         Full seasonal processing for all territories.
@@ -423,6 +432,26 @@ class DomesticEngine:
         climate_events = self._climate.roll_all(territories, season, year, turn)
         results: list[TerritoryResult] = []
 
+        production = {}
+        consumption = {}
+        supplies = dict(faction_food or {})
+        demand = {}
+        for tid, territory in territories.items():
+            owner = territory.owner_id
+            governor = int((char_engine.get_governor_bonus(tid, owner) - 1.0) * 200) if char_engine and owner else 0
+            agriculture = (tech_levels or {}).get(owner, {}).get("agriculture", 0)
+            raw = self.calculate_food_production(
+                territory, season, climate_events.get(tid, ClimateEvent.NORMAL), governor, agriculture
+            )
+            multiplier = (faction_policy_modifiers or {}).get(owner, {}).get("food_multiplier", 1.0)
+            production[tid] = (int(raw * multiplier), int(raw * multiplier) - raw)
+            consumption[tid] = self.calculate_food_consumption(
+                territory, (territory_troops or {}).get(tid, 0), season.supply_multiplier
+            )
+            supplies[owner] = supplies.get(owner, 0) + production[tid][0]
+            demand[owner] = demand.get(owner, 0) + consumption[tid]
+        ratios = {owner: min(1.0, max(0.0, supplies[owner]) / max(1, need)) for owner, need in demand.items()}
+
         for tid, territory in territories.items():
             climate = climate_events.get(tid, ClimateEvent.NORMAL)
             owner_id = territory.owner_id
@@ -432,31 +461,20 @@ class DomesticEngine:
             if char_engine and owner_id:
                 gov_pol = int((char_engine.get_governor_bonus(tid, owner_id) - 1.0) * 200)
 
-            # Tech level
-            tech_agri = 0
-            if tech_levels and owner_id:
-                tech_agri = tech_levels.get(owner_id, {}).get("agriculture", 0)
-
             # Tax rate
             tax_rate = 0.3
             if tax_rates and owner_id:
                 tax_rate = tax_rates.get(owner_id, 0.3)
 
-            # Calculate
-            food_prod = self.calculate_food_production(
-                territory, season, climate, gov_pol, tech_agri
-            )
-            modifiers = (faction_policy_modifiers or {}).get(owner_id, {})
-            policy_food_delta = int(food_prod * modifiers.get("food_multiplier", 1.0)) - food_prod
-            food_prod += policy_food_delta
-            troops = territory_troops.get(tid, 0) if territory_troops else 0
-            food_cons = self.calculate_food_consumption(territory, troops, season.supply_multiplier)
+            food_prod, policy_food_delta = production[tid]
+            food_cons = consumption[tid]
             food_delta = food_prod - food_cons
             pop_delta = self.calculate_population_growth(
-                territory,
-                food_delta,
-                morale=50,  # default, caller can override
+                territory, food_delta,
+                morale=(faction_morale or {}).get(owner_id, 50),
+                ration_ratio=ratios[owner_id],
             )
+            modifiers = (faction_policy_modifiers or {}).get(owner_id, {})
             tax_rev = self.calculate_tax_revenue(territory, tax_rate, gov_pol)
             if faction_tax_factors and owner_id in faction_tax_factors:
                 tax_rev = int(tax_rev * max(0.5, min(1.5, faction_tax_factors[owner_id])))
@@ -476,7 +494,7 @@ class DomesticEngine:
                 morale_change += 1
 
             # Calculate unrest and fortification changes
-            food_ratio = min(1.0, max(0.0, food_prod / max(1.0, food_cons)))
+            food_ratio = ratios[owner_id]
             unrest_delta = int(
                 self._rules.evaluate(
                     "unrest.formula",

@@ -61,7 +61,7 @@ def _intent_orders_schema(catalog: TerritoryCatalog) -> dict:
         "description": "infantry, cavalry, archer, navy, all, or a comma-separated combination",
     }
     fields = {
-        "recruit": ({"territory": city, "unit_type": unit, "amount": amount}, ()),
+        "recruit": ({"territory": city, "unit_type": unit, "amount": amount}, ("territory",)),
         "move": (
             {"destination": city, "source_territory": city, "amount": amount, "unit_type": unit},
             ("destination",),

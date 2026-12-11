@@ -215,7 +215,7 @@ def _npc_response_format(scenario: str | None = None, ws=None) -> dict:
     from copy import deepcopy
 
     recruitment = next(v for v in variants if v["properties"]["type"]["enum"] == ["recruit"])
-    # NPC recruitment's domain phase also supports levies and demobilization.
+    # The shared deterministic command executor also supports levies and demobilization.
     for action in ("conscript", "disband"):
         variant = deepcopy(recruitment)
         variant["properties"]["type"]["enum"] = [action]

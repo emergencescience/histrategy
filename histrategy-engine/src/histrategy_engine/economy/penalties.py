@@ -90,7 +90,7 @@ class PenaltyPlan:
     reconciled_units: int = 0
 
 
-def plan_penalties(*, treasury, food, strength, morale, rules):
+def plan_penalties(*, treasury, food, strength, morale, rules, starvation_fraction=None):
     """Loss branches compose on remaining troops; bankruptcy suppresses rout."""
     if any(
         isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0
@@ -111,7 +111,16 @@ def plan_penalties(*, treasury, food, strength, morale, rules):
         if actual:
             losses.append((label, actual))
 
-    broke, starving = treasury <= 0, food <= 0
+    broke = treasury <= 0
+    if starvation_fraction is not None and (
+        isinstance(starvation_fraction, bool)
+        or not isinstance(starvation_fraction, (int, float))
+        or not math.isfinite(starvation_fraction)
+        or not 0 <= starvation_fraction <= 1
+    ):
+        raise ValueError("Invalid ration shortfall")
+    fraction = float(food <= 0) if starvation_fraction is None else starvation_fraction
+    starving = fraction > 0
     if broke:
         morale_delta -= rules.bankruptcy_morale_loss
         rate = next(
@@ -128,8 +137,8 @@ def plan_penalties(*, treasury, food, strength, morale, rules):
         ratio = treasury / max(strength, 1)
         morale_delta += next((delta for limit, delta in rules.morale_bands if ratio > limit), 0)
     if starving and remaining > rules.food_strength_threshold:
-        lose("缺粮减员", max(rules.food_minimum_loss, int(remaining * rules.food_loss_rate)))
-        morale_delta -= rules.food_morale_loss
+        lose("缺粮减员", int(max(rules.food_minimum_loss, int(remaining * rules.food_loss_rate)) * fraction))
+        morale_delta -= round(rules.food_morale_loss * fraction)
     # Do not add a third bankruptcy death spiral or overwrite earlier losses.
     if (
         not broke
@@ -155,12 +164,16 @@ def apply_treasury_penalties(world_state, rules, result=None, apply_to_player=Fa
             or (not apply_to_player and fid == getattr(world_state, "player_faction_id", None))
         ):
             continue
+        changes = (getattr(result, "resource_changes", {}) or {}).get(fid, {})
+        fraction = None
+        if "food_unmet" in changes:
+            fraction = changes["food_unmet"] / max(1, changes.get("food_demand", 0))
         plan = plan_penalties(
             treasury=faction.treasury,
             food=faction.food,
             strength=faction.strength_actual,
             morale=faction.morale_actual,
-            rules=rules,
+            rules=rules, starvation_fraction=fraction,
         )
         armies = getattr(world_state, "armies", {})
         deployed = sum(a.total_troops for a in armies.values() if a.faction_id == fid)
