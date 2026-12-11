@@ -182,7 +182,7 @@ def _load_npc_prompt(scenario: str | None, language: str = "zh") -> str:
     return NPC_DECISION_SYSTEM
 
 
-# Available command types (must match IntentParser)
+# Legacy types remain readable for saved NPC decisions and repository presets.
 NPC_COMMAND_TYPES = [
     "attack",
     "defend",
@@ -200,42 +200,32 @@ NPC_COMMAND_TYPES = [
 ]
 
 
-def _npc_response_format() -> dict:
-    """Constrain policy IDs while preserving the existing NPC tactical contract."""
-    from histrategy_engine.policies import POLICY_ACTIONS, POLICY_CATALOG
+from histrategy.parser.intent import _INTENT_COMMAND_TYPES
 
-    from histrategy.parser.territory_catalog import json_schema_response_format
+NPC_COMMAND_TYPES = list(dict.fromkeys([*NPC_COMMAND_TYPES, *_INTENT_COMMAND_TYPES]))
 
-    variants = [{
-        "type": "object",
-        "properties": {
-            "type": {"type": "string", "enum": [t for t in NPC_COMMAND_TYPES if t not in POLICY_ACTIONS]},
-            "params": {"type": "object"},
-            "reasoning": {"type": "string"},
-        },
-        "required": ["type", "params"],
-        "additionalProperties": False,
-    }]
-    for action in sorted(POLICY_ACTIONS):
-        variants.append({
-            "type": "object",
-            "properties": {
-                "type": {"type": "string", "enum": [action]},
-                "params": {
-                    "type": "object",
-                    "properties": {"policy_id": {"type": "string", "enum": sorted(POLICY_CATALOG)}},
-                    "required": ["policy_id"], "additionalProperties": False,
-                },
-                "reasoning": {"type": "string"},
-            },
-            "required": ["type", "params"], "additionalProperties": False,
-        })
-    return json_schema_response_format("npc_decision", {
-        "type": "object", "properties": {
-            "decision": {"type": "string"},
-            "commands": {"type": "array", "items": {"anyOf": variants}, "maxItems": 12},
-        }, "required": ["decision", "commands"], "additionalProperties": False,
-    })
+
+def _npc_response_format(scenario: str | None = None, ws=None) -> dict:
+    """Share the advisor's action grammar and scenario enums; add NPC reasoning."""
+    from histrategy.parser.intent import _intent_orders_schema
+    from histrategy.parser.territory_catalog import json_schema_response_format, load_territory_catalog
+
+    orders = _intent_orders_schema(load_territory_catalog(scenario, ws))
+    variants = orders["properties"]["commands"]["items"]["anyOf"]
+    from copy import deepcopy
+
+    recruitment = next(v for v in variants if v["properties"]["type"]["enum"] == ["recruit"])
+    # NPC recruitment's domain phase also supports levies and demobilization.
+    for action in ("conscript", "disband"):
+        variant = deepcopy(recruitment)
+        variant["properties"]["type"]["enum"] = [action]
+        variants.append(variant)
+    for variant in variants:
+        variant["properties"]["reasoning"] = {"type": "string"}
+    orders["properties"]["commands"]["maxItems"] = 12
+    orders["properties"]["decision"] = {"type": "string"}
+    orders["required"].append("decision")
+    return json_schema_response_format("npc_decision", orders)
 
 
 def _resolve_border(ws: WorldState, faction_id: str, neighbor_id: str) -> str | None:
@@ -375,6 +365,7 @@ class NPCDecisionEngine:
         scenario: str | None = None,
     ) -> tuple[str, list]:
         """LLM-generated decision."""
+        scenario = scenario or self.scenario or getattr(ws, "scenario", None) or "three-kingdoms"
         from histrategy_engine.policies import policy_context
 
         context = self._build_context(ws, faction_id, faction, turn_memory)
@@ -386,7 +377,7 @@ class NPCDecisionEngine:
             "\nThe response schema also permits enact_policy and repeal_policy. "
             "Use the authoritative policy catalog in the state context to select helpful policies; "
             "do not invent laws, policy IDs, or effect coefficients. "
-            "These policy actions are available alongside the tactical commands described above."
+            "The supplied response schema is the authoritative action and parameter contract."
         )
 
         messages = [
@@ -394,11 +385,12 @@ class NPCDecisionEngine:
             {"role": "user", "content": context},
         ]
 
+        response_format = _npc_response_format(scenario or self.scenario, ws)
         response = self.llm.chat_structured(
             messages,
-            response_format=_npc_response_format(),
+            response_format=response_format,
             temperature=temperature,
-            max_tokens=800,
+            max_tokens=1600,
             metadata={
                 "category": "npc_decision",
                 "faction_id": faction_id,
@@ -411,6 +403,9 @@ class NPCDecisionEngine:
         if isinstance(response, str):
             response = self._extract_json(response)
 
+        from jsonschema import validate
+
+        validate(response, response_format["json_schema"]["schema"])
         decision = response.get(
             "decision", "观望待机" if self.language == "zh" else "Watching and waiting for the right moment."
         )
@@ -418,15 +413,12 @@ class NPCDecisionEngine:
 
         # Normalize commands to canonical format
         commands = self._normalize_commands(raw_commands, faction_id)
-        from histrategy_engine.policies import POLICY_ACTIONS
-
         from histrategy.parser.intent import IntentParser
 
-        policy_commands = [c for c in commands if c["type"] in POLICY_ACTIONS]
-        valid_policies = IntentParser(None, scenario=scenario or self.scenario).revalidate(
-            policy_commands, faction_id, ws,
+        # Resolve schema-advertised aliases and apply live ownership checks to every action.
+        commands = IntentParser(None, scenario=scenario or self.scenario).revalidate(
+            commands, faction_id, ws,
         )
-        commands = [c for c in commands if c["type"] not in POLICY_ACTIONS or c in valid_policies]
 
         # Note: LLMAdapter already logs the call to llm_call_log via _log_to_db.
         # No separate log_llm_call needed here.
@@ -933,6 +925,9 @@ class NPCDecisionEngine:
                 lines.append(L["failed_attack"].format(target=last_attack_target))
                 lines.append("")
 
+        from histrategy.engine.strategy_context import military_decision_context
+
+        lines.append(military_decision_context(ws, faction_id))
         # Instructions
         lines.append(f"## {L['make_decision']}")
         lines.append(L["decision_instruction"])

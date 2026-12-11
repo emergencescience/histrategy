@@ -147,6 +147,7 @@ def build_settlement_receipt(
         "faction_states": faction_states,
         "state_deltas": deepcopy(state_deltas or {}),
         "policy_events": deepcopy(getattr(baseline, "policy_events", []) or []),
+        "command_outcomes": deepcopy(getattr(baseline, "command_outcomes", []) or []),
     }
 
 
@@ -163,6 +164,7 @@ def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None
         "faction_states": {fid: dict(state) for fid, state in receipt.get("faction_states", {}).items()},
         "state_deltas": deepcopy(receipt.get("state_deltas", {})),
         "policy_events": deepcopy(receipt.get("policy_events", [])),
+        "command_outcomes": deepcopy(receipt.get("command_outcomes", [])),
     }
     if "narrative_evidence" in receipt:
         facts["narrative_evidence"] = deepcopy(receipt["narrative_evidence"])
@@ -253,6 +255,22 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
                 f"- 攻城未果：{faction_name(battle['attacker'])} 未能攻克 {territory_name(battle['location'])}，"
                 f"此地仍属{final_owner}（{battle['reason']}）。"
             )
+    failures = {
+        "invalid_source": ("出发地不属己方", "Source is not owned"),
+        "no_army_at_source": ("出发地没有可用部队", "No troops at source"),
+        "insufficient_troops": ("指定兵力不足", "Insufficient troops"),
+        "invalid_amount": ("调兵数量无效", "Invalid troop amount"),
+        "invalid_unit_type": ("兵种无效", "Invalid unit type"),
+        "invalid_command": ("命令校验失败", "Invalid command"),
+        "无法到达目的地": ("无法到达目的地", "No route to destination"),
+    }
+    for outcome in receipt.get("command_outcomes", []):
+        if outcome.get("success") is False:
+            reason = outcome.get("reason", "invalid_command")
+            why = failures.get(reason, (reason, reason))[int(is_en)]
+            action = outcome.get("command_type", "")
+            label = "Order rejected" if is_en else "命令未执行"
+            lines.append(f"- {label}: {faction_name(outcome.get('faction_id', ''))} {action}: {why}")
     policy_events = receipt.get("policy_events", [])
     if policy_events:
         from histrategy_engine.policies import POLICY_CATALOG

@@ -14,11 +14,15 @@ def render_evidence(evidence, ws, faction, territory, is_en):
     def label(en, zh):
         return en if is_en else zh
 
-    action_names = {"recruit": "征兵", "conscript": "强征", "disband": "遣散", "develop": "建设", "tax": "税率调整"}
+    action_names = {"recruit": "征兵", "conscript": "强征", "disband": "遣散", "develop": "建设", "tax": "税率调整",
+                    "attack": "进攻", "move": "调兵", "defend": "防守"}
     states = {"applied": "已执行", "rejected": "未执行", "unchanged": "数值未变"}
     reasons = {"invalid_unit_type": "兵种无效", "invalid_territory": "城池无效", "not_owned": "非己方领地",
                "insufficient_treasury": "府库不足", "below_minimum_or_budget": "低于最低执行量或超出预算",
-               "inconsistent_deployed_strength": "军队台账不一致", "invalid_state": "状态无效"}
+               "inconsistent_deployed_strength": "军队台账不一致", "invalid_state": "状态无效",
+               "invalid_source": "出发地不属己方",
+               "no_army_at_source": "出发地没有可用部队", "insufficient_troops": "指定兵力不足",
+               "invalid_amount": "调兵数量无效", "invalid_command": "命令校验失败"}
     commands = []
     for entry in evidence.get("commands", []):
         action = entry["action"]

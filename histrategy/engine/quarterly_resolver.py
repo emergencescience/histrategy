@@ -503,13 +503,9 @@ class QuarterlyResolver:
 
             _sync_faction_territories(world_state)
 
-        # ── Step 5.7: Guardrail clamp BEFORE narrative (H39b) ──
-        # Production previously applied _clamp_extreme_changes AFTER resolve
-        # returned, so the narrative (generated inside resolve) never saw the
-        # clamped numbers — Q1 narrative said "粮-20,180" while the saved delta
-        # was -18,000. Run the same guardrail here, before Step 6, so narrative,
-        # state_changes and turn_delta all reflect the final values.
-        if guardrail_pre_state is not None:
+        # Bound LLM macro adjustments before freezing narrative facts. Deterministic
+        # v2 food consumption and combat losses must never be replaced by stock floors.
+        if guardrail_pre_state is not None and self.macro_policy_engine and macro_delta:
             try:
                 from histrategy.server.room_manager import _clamp_extreme_changes
 

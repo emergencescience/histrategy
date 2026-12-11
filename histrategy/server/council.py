@@ -53,7 +53,8 @@ def checked_commands(commands, room, faction_id):
     parser = IntentParser(None, scenario=room.scenario)
     result = parser.revalidate(copy.deepcopy(commands), faction_id, room.world_state)
     if not result or len(result) != len(commands) or parser._validation_warnings:
-        raise ValueError("Council proposal contains invalid or unauthorized commands")
+        details = "; ".join(getattr(parser, "_validation_warnings", [])) or "missing or empty commands"
+        raise ValueError(f"Council proposal contains invalid or unauthorized commands: {details}")
     return result
 
 
@@ -113,14 +114,60 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
     if decoder.started and "".join(preview) != analysis:
         raise ValueError("Streamed council analysis differs from the final response")
     expected = ["top", "bottom"] + (["custom"] if goal.strip() else [])
-    if sorted(p["tier"] for p in data["plans"]) != sorted(expected):
-        raise ValueError("Council response is missing or duplicating a strategy")
+    returned = [p["tier"] for p in data["plans"]]
+    if len(set(returned)) != len(returned) or set(returned) - set(expected):
+        raise ValueError("Council response is duplicating or adding an unexpected strategy")
+    for tier in expected:
+        if tier not in returned:
+            data["plans"].append({
+                "tier": tier, "title": "Missing required choice", "decision": goal or query, "commands": [],
+            })
     if room.quarter_number != quarter or state_hash(room) != snapshot:
         raise ValueError("World changed while the council was deliberating; ask again")
-    plans = []
+    # Repair only invalid choices once; already valid choices and streamed analysis stay unchanged.
+    verified = {}
+    invalid = []
     for p in data["plans"]:
-        plans.append({**p, "commands": checked_commands(p["commands"], room, faction_id),
-                      "suggestion_id": str(uuid.uuid4())})
+        try:
+            verified[p["tier"]] = checked_commands(p["commands"], room, faction_id)
+        except ValueError as exc:
+            invalid.append({"plan": p, "validation_error": str(exc)})
+    if invalid:
+        repair = getattr(advisor._llm, "chat_structured", None)
+        if not callable(repair):
+            raise ValueError(invalid[0]["validation_error"])
+        repair_schema = {
+            "type": "object", "properties": {
+                "plans": {**schema["properties"]["plans"], "minItems": len(invalid), "maxItems": len(invalid)},
+            }, "required": ["plans"], "additionalProperties": False, "$defs": schema["$defs"],
+        }
+        fixed = repair(
+            [{"role": "system", "content": (
+                "Repair only the invalid council choices listed in the user message. "
+                "Return exactly their original tiers. Use the supplied action schema and current state. "
+                "Omit enact_policy for policies already active; explain that they continue in effect. "
+                "Never invent effects or silently replace the player's goal. decision must describe all commands. "
+                "Do not reproduce analysis or valid choices. This response cannot enact any orders."
+            )}, {"role": "user", "content": context + "\nInvalid choices:\n" +
+                 json.dumps(invalid, ensure_ascii=False)}],
+            response_format=json_schema_response_format("council_repair", repair_schema),
+            temperature=0.2, max_tokens=2000,
+            metadata={"category": "advisor_repair", "faction_id": faction_id},
+        )
+        if isinstance(fixed, str):
+            fixed = json.loads(fixed, object_pairs_hook=unique_json_object)
+        validate(fixed, repair_schema)
+        needed = sorted(item["plan"]["tier"] for item in invalid)
+        if sorted(p["tier"] for p in fixed["plans"]) != needed:
+            raise ValueError("Repair duplicated or changed council tiers")
+        for p in fixed["plans"]:
+            verified[p["tier"]] = checked_commands(p["commands"], room, faction_id)
+        replacements = {p["tier"]: p for p in fixed["plans"]}
+        data["plans"] = [replacements.get(p["tier"], p) for p in data["plans"]]
+    if room.quarter_number != quarter or state_hash(room) != snapshot:
+        raise ValueError("World changed while the council was deliberating; ask again")
+    plans = [{**p, "commands": verified[p["tier"]], "suggestion_id": str(uuid.uuid4())}
+             for p in data["plans"]]
     with transaction():
         for p in plans:
             execute_write(
