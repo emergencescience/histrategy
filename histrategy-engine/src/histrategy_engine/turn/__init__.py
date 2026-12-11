@@ -131,6 +131,8 @@ class TurnController:
         """
         self._territory_recruitment_budgets = {}
         season = world_state.season
+        self.map_engine.load_territories(world_state.territories)
+        self.char_engine.load_characters(world_state.characters)
 
         # ── Normalize commands: dict → Command objects ──
         if player_commands:
@@ -350,13 +352,21 @@ class TurnController:
         for cmd in move_commands:
             result = self._execute_move(cmd, world_state)
             if result:
+                result.update({"faction": cmd.faction_id, "action": cmd.type,
+                               "territory": result.get("to", ""),
+                               "status": "applied" if result["success"] else "rejected"})
                 move_results.append(result)
 
         # ── Step 6: Battle resolution ──
         battles = self._resolve_all_battles(world_state)
 
         # ── Step 7: Domestic execution ──
-        command_outcomes = []
+        command_outcomes = list(move_results)
+        command_outcomes.extend({
+            "command_type": c.type, "faction_id": c.faction_id,
+            "success": False, "reason": "invalid_command", "params": dict(c.params),
+            "faction": c.faction_id, "action": c.type, "status": "rejected",
+        } for c in all_commands if c not in valid_commands)
         for cmd in domestic_commands:
             outcome = self._execute_domestic(cmd, world_state, resource_changes)
             if outcome is not None:
@@ -718,34 +728,75 @@ class TurnController:
             or cmd.params.get("territory", "")
         )
 
-        # For defend: check if already have army at target → no-op
-        if cmd.type == "defend":
-            existing = self._find_faction_army_at(faction_id, target, world_state)
-            if existing:
-                return {
-                    "command_type": "defend",
-                    "faction_id": faction_id,
-                    "army_id": existing.id,
-                    "location": target,
-                    "success": True,
-                    "reason": "已有驻军防守",
-                }
+        from copy import deepcopy
 
-        # Find an army belonging to this faction
-        army = self._find_faction_army(faction_id, world_state, prefer_border=True)
-        if not army:
-            return None
-
-        result = self.military_engine.move_army(army, target, self.map_engine)
-        return {
-            "command_type": cmd.type,
-            "faction_id": faction_id,
-            "army_id": army.id,
-            "from": result.from_location,
-            "to": result.to_location,
-            "success": result.success,
-            "reason": result.reason,
-        }
+        outcome = {"command_type": cmd.type, "faction_id": faction_id, "to": target,
+                   "params": dict(cmd.params), "success": False}
+        source = cmd.params.get("source_territory") or cmd.params.get("from_territory")
+        if source and (source not in world_state.territories or
+                       world_state.territories[source].owner_id != faction_id):
+            return {**outcome, "reason": "invalid_source"}
+        if cmd.type == "defend" and not source:
+            source = target
+        if not source:
+            army = self._find_faction_army(faction_id, world_state, prefer_border=True)
+            source = army.location if army else ""
+        outcome["from"] = source
+        armies = sorted((a for a in world_state.armies.values()
+                         if a.faction_id == faction_id and a.location == source and a.total_troops > 0),
+                        key=lambda a: a.id)
+        if not armies:
+            return {**outcome, "reason": "no_army_at_source"}
+        if source == target:
+            return {**outcome, "success": True, "reason": "已有驻军防守" if cmd.type == "defend" else "already_at_destination", "amount": 0}
+        unit_name = cmd.params.get("unit_type", "all")
+        aliases = {"步兵": "infantry", "骑兵": "cavalry", "弓兵": "archer", "水军": "navy"}
+        names = {aliases.get(n.strip(), n.strip()) for n in str(unit_name).replace("，", ",").split(",")}
+        if not names <= {"all", *(u.value for u in UnitType)}:
+            return {**outcome, "reason": "invalid_unit_type"}
+        available = sum(count for a in armies for unit, count in a.units.items()
+                        if "all" in names or unit.value in names)
+        requested = cmd.params.get("amount", available)
+        if isinstance(requested, bool) or not isinstance(requested, int) or requested <= 0:
+            return {**outcome, "reason": "invalid_amount"}
+        if requested > available:
+            return {**outcome, "reason": "insufficient_troops", "requested": requested, "available": available}
+        # Move a detached force first. Failed routing must not consume or relocate troops.
+        allocations = []
+        units = {}
+        remaining = requested
+        for army in armies:
+            for unit, count in sorted(army.units.items(), key=lambda item: item[0].value):
+                if "all" not in names and unit.value not in names:
+                    continue
+                take = min(count, remaining)
+                if take:
+                    allocations.append((army, unit, take))
+                    units[unit] = units.get(unit, 0) + take
+                    remaining -= take
+        force = deepcopy(armies[0])
+        force.id = f"order_{world_state.turn}_{len(world_state.armies)}"
+        while force.id in world_state.armies:
+            force.id += "_next"
+        force.units = units
+        force.location = source
+        result = self.military_engine.move_army(force, target, self.map_engine)
+        if not result.success:
+            return {**outcome, "reason": result.reason}
+        for army, unit, take in allocations:
+            army.units[unit] -= take
+        if armies[0].total_troops > 0:
+            force.commander_id = ""
+        # Consolidate friendly reinforcements so combat sees the entire defending force.
+        existing = self._find_faction_army_at(faction_id, force.location, world_state)
+        if existing:
+            for unit, count in force.units.items():
+                existing.units[unit] = existing.units.get(unit, 0) + count
+            force = existing
+        else:
+            world_state.armies[force.id] = force
+        return {**outcome, "army_id": force.id, "to": result.to_location,
+                "success": True, "amount": requested, "reason": result.reason}
 
     def _execute_domestic(
         self, cmd: Command, world_state: WorldState, resource_changes: dict

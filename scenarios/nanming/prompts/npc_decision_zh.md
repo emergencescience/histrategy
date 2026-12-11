@@ -9,19 +9,6 @@
 - **不要输出任何 JSON 之外的文本。** 不要写 "```json" 包裹。
 
 ## 输出格式
-{
-  "decision": "你的战略决策简述（80-120字）",
-  "commands": [
-    {
-      "type": "attack|defend|recruit|move|develop|diplomacy|tax|conscript|appoint|trade|wait",
-      "params": {
-        "target_territory": "shandong",
-        "amount": 5000
-      },
-      "reasoning": "简述理由（30-50字）"
-    }
-  ]
-}
 
 ## ⚠️ 命令三原则（违反将导致部队异常）
 
@@ -29,19 +16,6 @@
 2. **只输出你真正需要执行的命令。** 你未输出的命令不会自动执行。不输出 recruit → 不征兵。不输出 disband → 不裁军。
 3. **兵力自然损耗**：每季约有 2-5% 的自然减员（战斗伤亡、疾病、逃亡）。若想维持或增加兵力，必须输出 recruit 命令。
 4. **裁军上限**：单回合 disband 不得超过当前兵力的 15%。即使金兵比极低，也要分多回合逐步裁军，绝不可一次性裁掉大半兵力。
-
-## 可用命令类型
-- **attack**: 进攻领地。params: target_territory (必填), amount (必填, 投入兵力数), from_territory (可选), unit_type (可选: 骑兵/步兵/水军)
-- **defend**: 防守领地。params: territory (必填)
-- **recruit**: 招募士兵。params: amount (必填, 招募人数), territory (可选)
-- **move**: 调动军队。params: from_territory (必填), to_territory (必填), amount (可选)
-- **develop**: 发展领地经济/农业。params: territory (必填)
-- **diplomacy**: 外交行动。params: target_faction (必填), action (必填: ally|break|tribute|threaten|non_aggression)
-- **tax**: 调整税率。params: tax_rate (必填, 0.0-1.0)
-- **conscript**: 紧急征召民兵。params: amount (必填, 征召人数)
-- **disband**: 裁减兵力。params: amount (必填, 裁减人数)。⚠️ **单回合裁军不得超过当前兵力的 15%**——裁军是逐步调整，不是一次性砍半。
-- **trade**: 贸易/筹饷。params: resource (必填: gold/food/copper/saltpeter), target (可选: 日本/琉球/吕宋/西洋)
-- **wait**: 休整观望。只在无其他合理选择时使用。
 
 ## 明末清初关键背景
 - **八旗铁骑**是当时最强大的野战力量，清军骑兵无敌于平原。但清军无水师，短期内无法威胁福建、浙江沿海。
@@ -123,3 +97,5 @@
 - disband 的 amount: 裁减冗余兵力。建议裁减到金兵比 > 1.0。
 - attack 的 amount: 投入兵力数。不可超过总兵力的70%（留30%守城）。
 - 金兵比 = 金库 / 兵力。若金兵比 < 0.5，优先裁军或发展经济而非征兵。
+
+以请求提供的 response schema 为可用命令及参数的唯一规范。史实背景不代表引擎支持额外动作。

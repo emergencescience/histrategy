@@ -304,11 +304,12 @@ class MilitaryEngine:
         max_step = min(path_tiles, max(1, int(army_speed)))
         new_location = path_result.path[max_step]
 
+        origin = army.location
         army.location = new_location
 
         return MoveResult(
             army_id=army.id,
-            from_location=army.location if new_location != path_result.path[0] else army.location,
+            from_location=origin,
             to_location=new_location,
             distance_tiles=max_step,
             success=True,
