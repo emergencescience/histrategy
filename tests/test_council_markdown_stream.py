@@ -146,3 +146,98 @@ def test_player_goal_varies_only_the_user_message(council):
     assert captured[1][0][1]["content"].endswith('"custom_marker: improve food"')
     assert captured[0][0][1]["content"].endswith("null")
     assert captured[2][0][1]["content"].endswith("null")
+
+
+@pytest.mark.parametrize("repair_fails,world_changes", [(False, False), (True, False), (False, True)])
+def test_semantic_repair_is_bounded_and_preserves_valid_choices(council, repair_fails, world_changes):
+    from jsonschema import validate
+
+    room, data = council
+    room.world_state.factions['shu'].policies = {'agricultural_settlement': {
+        'type': 'catalog', 'status': 'active', 'params': {},
+    }}
+    data['plans'][1]['commands'] = [{'type': 'enact_policy', 'params': {
+        'policy_id': 'agricultural_settlement',
+    }}]
+    repaired = {'tier': 'bottom', 'title': '维持农垦', 'decision': '现有农垦继续生效，本季休整',
+                'commands': [{'type': 'rest', 'params': {}}]}
+    calls = []
+
+    def repair(messages, **kwargs):
+        calls.append((messages, kwargs))
+        assert 'policy_already_active' in messages[1]['content']
+        result = {'plans': [data['plans'][1] if repair_fails else repaired]}
+        validate(result, kwargs['response_format']['json_schema']['schema'])
+        if world_changes:
+            room.world_state.factions['shu'].food += 1
+        return result
+
+    advisor = SimpleNamespace(_language='zh', _system_prompt='Council', _build_context=lambda *args: 'State',
+                              _llm=SimpleNamespace(chat_stream=lambda *a, **k: iter([json.dumps(data)]),
+                                                   chat_structured=repair))
+    events = generate_proposals(advisor, room, 'shu', {}, {}, 'Advice', '')
+    if repair_fails or world_changes:
+        with pytest.raises(ValueError):
+            list(events)
+        assert not connection.execute('SELECT * FROM council_proposal')
+    else:
+        frames = list(events)
+        cards = frames[-1]['strategies']
+        assert cards[0]['structured_commands'] == data['plans'][0]['commands']
+        assert cards[1]['structured_commands'] == repaired['commands']
+        assert ''.join(f for f in frames if isinstance(f, str)) == data['analysis_markdown']
+        assert len(connection.execute('SELECT * FROM council_proposal')) == 2
+    assert len(calls) == 1
+
+
+def test_missing_custom_choice_is_generated_by_one_bounded_repair(council):
+    room, data = council
+    calls = []
+    def repair(messages, **kwargs):
+        calls.append(messages)
+        assert 'custom' in messages[1]['content']
+        assert 'missing or empty commands' in messages[1]['content']
+        return {'plans': [{'tier': 'custom', 'title': 'Goal', 'decision': 'Rest',
+                           'commands': [{'type': 'rest', 'params': {}}]}]}
+    advisor = SimpleNamespace(_language='zh', _system_prompt='Council', _build_context=lambda *args: 'State',
+                              _llm=SimpleNamespace(chat_stream=lambda *a, **k: iter([json.dumps(data)]),
+                                                   chat_structured=repair))
+    frames = list(generate_proposals(advisor, room, 'shu', {}, {}, 'Advice', 'My goal'))
+    assert frames[-1]['custom']['structured_commands'] == [{'type': 'rest', 'params': {}}]
+    assert len(calls) == 1
+    assert len(connection.execute('SELECT * FROM council_proposal')) == 3
+
+
+def test_production_policy_conflicts_repair_all_choices_without_enacting(council):
+    room, data = council
+    faction = room.world_state.factions['shu']
+    faction.policies = {
+        'tax_relief': {'type': 'catalog', 'status': 'active', 'params': {}},
+        'agricultural_settlement': {'type': 'catalog', 'status': 'active', 'params': {}},
+    }
+    before = json.loads(json.dumps(faction.policies))
+    data['plans'][0]['commands'] = [{'type': 'enact_policy', 'params': {'policy_id': 'trade_monopoly'}}]
+    data['plans'][1]['commands'] = [{'type': 'enact_policy', 'params': {'policy_id': 'agricultural_settlement'}}]
+    calls = []
+    fixed = [
+        {'tier': 'top', 'title': '维持现行税政', 'decision': '维持现有政策，本季休整',
+         'commands': [{'type': 'rest', 'params': {}}]},
+        {'tier': 'bottom', 'title': '巩固新野', 'decision': '固守新野，农垦继续生效',
+         'commands': [{'type': 'defend', 'params': {'territory': 'xinye'}}]},
+    ]
+
+    def repair(messages, **kwargs):
+        calls.append(messages)
+        assert 'policy_already_active' in messages[1]['content']
+        assert 'conflicting_policy_repeal_first' in messages[1]['content']
+        return {'plans': fixed}
+
+    advisor = SimpleNamespace(_language='zh', _system_prompt='Council', _build_context=lambda *args: 'State',
+                              _llm=SimpleNamespace(chat_stream=lambda *a, **k: iter([json.dumps(data)]),
+                                                   chat_structured=repair))
+    frames = list(generate_proposals(advisor, room, 'shu', {}, {}, 'Advise me', ''))
+    assert len(calls) == 1
+    assert frames[-1]['strategies'][0]['structured_commands'] == fixed[0]['commands']
+    assert frames[-1]['strategies'][1]['structured_commands'] == fixed[1]['commands']
+    assert faction.policies == before
+    assert len(connection.execute('SELECT * FROM council_proposal')) == 2
