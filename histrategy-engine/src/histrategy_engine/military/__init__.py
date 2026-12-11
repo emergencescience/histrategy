@@ -89,13 +89,15 @@ class SupplyStatus:
 class MilitaryEngine:
     """Handles recruitment, movement, combat resolution, and supply."""
 
-    def __init__(self, territory_recruitment_rules=None):
+    def __init__(self, territory_recruitment_rules=None, recruitment_rules=None):
         from ..rules.interpreter import RuleInterpreter
-        from .recruitment import TerritoryRecruitmentRules
+        from .recruitment import RecruitmentRules, TerritoryRecruitmentRules
 
+        rules = RuleInterpreter() if territory_recruitment_rules is None or recruitment_rules is None else None
         self.territory_recruitment_rules = territory_recruitment_rules or TerritoryRecruitmentRules.from_mapping(
-            RuleInterpreter().get_constant("territory_recruitment")
+            rules.get_constant("territory_recruitment")
         )
+        self.recruitment_rules = recruitment_rules or RecruitmentRules.from_mapping(rules.get_constant("recruitment"))
 
     # ── Recruitment ──
 

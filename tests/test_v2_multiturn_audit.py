@@ -197,7 +197,16 @@ def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_p
     def npc_orders(room):
         slots = {s.faction_id: s for s in room.ai_slots() if s.is_active}
         for fid, slot in slots.items():
-            slot.submit_decision("Hold position", [{"type": "rest", "params": {}, "faction_id": fid}])
+            orders = [{"type": "rest", "params": {}, "faction_id": fid}]
+            if fid == "cao":
+                orders = [{"type": "recruit", "params": {
+                    "territory": "xuchang", "unit_type": "infantry", "amount": 100,
+                }}]
+            elif fid == "wu":
+                orders = [{"type": "move", "params": {
+                    "source_territory": "chaisang", "destination": "jiangxia", "amount": 100,
+                }}]
+            slot.submit_decision("Scripted recruitment or allied reinforcement", orders)
         room_manager._persist_npc_decisions(room, slots)
 
     monkeypatch.setattr(room_manager, "_trigger_npc_decisions", npc_orders)
@@ -260,6 +269,10 @@ def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_p
             baseline = json.loads(baseline) if isinstance(baseline, str) else baseline
             assert baseline["battles"], f"Quarter {quarter} attack did not enter combat"
             assert any(c.get("action") == "attack" and c.get("success") for c in baseline["command_outcomes"])
+            assert not any({b["attacker_id"], b["defender_id"]} == {"wu", "shu"} for b in baseline["battles"])
+            npc_recruits = [c for c in baseline["command_outcomes"]
+                            if c.get("faction") == "cao" and c.get("action") == "recruit"]
+            assert len(npc_recruits) == 1 and npc_recruits[0]["status"] == "applied"
 
 
 def test_character_engine_binds_live_governors_and_changes_production():

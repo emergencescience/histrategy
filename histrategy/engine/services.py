@@ -55,11 +55,14 @@ class EngineServices:
 
         self.rules = RuleInterpreter(scenario=self.scenario)
         self.domestic_engine = DomesticEngine(rules=self.rules)
-        from histrategy_engine.military.recruitment import TerritoryRecruitmentRules
+        from histrategy_engine.military.recruitment import RecruitmentRules, TerritoryRecruitmentRules
 
-        self.military_engine = MilitaryEngine(territory_recruitment_rules=TerritoryRecruitmentRules.from_mapping(
-            self.rules.get_constant("territory_recruitment")
-        ))
+        self.military_engine = MilitaryEngine(
+            territory_recruitment_rules=TerritoryRecruitmentRules.from_mapping(
+                self.rules.get_constant("territory_recruitment")
+            ),
+            recruitment_rules=RecruitmentRules.from_mapping(self.rules.get_constant("recruitment")),
+        )
         self.decision_engine = DecisionEngine()
 
         self.turn_controller = TurnController(

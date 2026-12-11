@@ -144,7 +144,7 @@ def _army_reductions(armies, faction_id, amount):
     return [(item[2], item[3], loss) for item, loss in zip(units, losses, strict=True)]
 
 
-def apply_recruitment_commands(world_state, faction_id, commands, rules):
+def apply_recruitment_commands(world_state, faction_id, commands, rules, *, budgets=None):
     """Apply validated effects once; caller selects actors, never numerical rules."""
     faction = world_state.factions[faction_id]
     population = faction.population
@@ -155,11 +155,12 @@ def apply_recruitment_commands(world_state, faction_id, commands, rules):
         for v in state_values
     ):
         return [RecruitmentResult("", reason="invalid_state")]
-    budgets = {
-        "recruit": int(population * rules.recruit_rate),
-        "conscript": int(population * rules.conscript_rate),
-        "disband": int(strength * rules.disband_rate),
-    }
+    if budgets is None:
+        budgets = {}
+    for kind, limit in (("recruit", int(population * rules.recruit_rate)),
+                        ("conscript", int(population * rules.conscript_rate)),
+                        ("disband", int(strength * rules.disband_rate))):
+        budgets.setdefault(kind, limit)
     results = []
     for command in commands:
         try:

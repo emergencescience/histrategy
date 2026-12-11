@@ -71,8 +71,10 @@ def collect(ws, before, owners_before, baseline, *, morale_threshold=None, prior
         if t and abs(t.development - old) >= 5:
             policies.append({"kind": "development", "territory": tid, "before": old, "after": t.development})
     penalties = [
-        {"faction": fid, "losses": [{"reason": reason, "amount": amount} for reason, amount in plan.losses]}
-        for fid, plan in (penalty_plans or {}).items() if plan.losses
+        {"faction": fid, "losses": [{"reason": reason, "amount": amount} for reason, amount in plan.losses],
+         "morale_before": plan.before_morale, "morale_after": plan.after_morale,
+         "morale_delta": plan.after_morale - plan.before_morale}
+        for fid, plan in (penalty_plans or {}).items() if plan.losses or plan.after_morale != plan.before_morale
     ]
     climate = [
         {"territory": tid, "event": getattr(event, "value", event)}

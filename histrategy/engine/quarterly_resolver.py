@@ -73,35 +73,6 @@ def _build_conclusion(room, ws) -> dict:
     }
 
 
-def _apply_npc_structured_recruitment(world_state, all_commands: dict, baseline, rules=None, *, outcomes=None) -> int:
-    """Select NPC actors and delegate recruitment to the domain engine.
-
-    Return the number of factions with accepted actions. No automatic fallback.
-    """
-    from histrategy_engine.military.recruitment import RecruitmentRules, apply_recruitment_commands
-
-    rules = rules or RecruitmentRules()
-    events = getattr(baseline, "notable_events", None)
-    affected = 0
-    for fid, commands in all_commands.items():
-        faction = world_state.factions.get(fid)
-        if fid == getattr(world_state, "player_faction_id", None) or not faction or not faction.is_active:
-            continue
-        structured = [cmd if isinstance(cmd, dict) else {
-            "type": getattr(cmd, "type", ""), "params": getattr(cmd, "params", {})
-        } for cmd in (commands or [])]
-        results = apply_recruitment_commands(world_state, fid, structured, rules)
-        if outcomes is not None:
-            outcomes.extend({"faction": fid, "action": r.kind, "status": "applied" if r.accepted else "rejected",
-                             "amount": r.amount, "treasury_delta": r.treasury_delta, "reason": r.reason}
-                            for r in results)
-        accepted = [result for result in results if result.accepted]
-        affected += bool(accepted)
-        if events is not None:
-            events.extend(f"{fid}: {r.kind} {r.amount}（国库变化 {r.treasury_delta:g}）" for r in accepted)
-    return affected
-
-
 def _log_faction_troops(ws, label: str, room_id: str = "") -> None:
     """H37d: Log all faction troops at a resolve() step to trace the troop crash."""
     import logging
@@ -173,13 +144,6 @@ class QuarterlyResolver:
         Returns:
             QuarterlyResult: 包含叙事、状态变更、事件等
         """
-        from histrategy_engine.military.recruitment import RecruitmentRules
-        from histrategy_engine.rules.interpreter import RuleInterpreter
-
-        recruitment_rules = RecruitmentRules.from_mapping(
-            RuleInterpreter(scenario=getattr(room, "scenario", "three-kingdoms")).get_constant("recruitment")
-        )
-
         t_start = time.time()
         results = QuarterlyResult()
 
@@ -340,11 +304,6 @@ class QuarterlyResolver:
                 baseline = _empty_baseline(world_state)
                 results.baseline = baseline
         _log_faction_troops(world_state, "post-baseline", room.id)
-
-        # Step 2.5: apply structured NPC actions through the domain boundary.
-        npc_outcomes = []
-        _apply_npc_structured_recruitment(world_state, all_commands, baseline, recruitment_rules, outcomes=npc_outcomes)
-        _log_faction_troops(world_state, "post-npc-recruit", room.id)
 
         # ── Step 2.6: Treasury starvation penalties ──
         # H35z3: Factions with 0 treasury suffer progressive morale loss,
@@ -537,7 +496,7 @@ class QuarterlyResolver:
         )
         settlement_receipt["narrative_evidence"] = narrative_evidence.collect(
             world_state, evidence_before, _before_owners, baseline, morale_threshold=morale_threshold,
-            prior=prior_evidence, npc_outcomes=npc_outcomes, development_before=development_before,
+            prior=prior_evidence, npc_outcomes=[], development_before=development_before,
             penalty_plans=penalty_plans,
         )
         macro_delta = dict(macro_delta or {})
@@ -635,17 +594,7 @@ class QuarterlyResolver:
         Runs execute_turn() ONCE with all faction commands combined,
         then advances season ONCE (TurnController handles the advance).
         """
-        # NPC recruitment is owned by the dedicated domain phase, not both phases.
-        player = getattr(ws, "player_faction_id", None)
-        def baseline_commands(fid, commands):
-            if fid == player:
-                return commands or []
-            return [cmd for cmd in (commands or [])
-                    if (cmd.get("type") if isinstance(cmd, dict) else getattr(cmd, "type", ""))
-                    not in {"recruit", "conscript", "disband"}]
-
-        all_commands = {fid: baseline_commands(fid, commands) for fid, commands in all_commands.items()}
-
+        # Every actor uses the same command validation, prices and per-turn budgets.
         # 尝试 multi-faction 模式
         if hasattr(self.turn_controller, "execute_multi_faction_turn"):
             return self.turn_controller.execute_multi_faction_turn(
