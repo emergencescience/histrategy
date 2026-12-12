@@ -2,7 +2,7 @@
 
 `histrategy/rpc/v1/chronicle.proto` is the authoritative versioned contract for
 `histrategy.chronicle.v1.ChronicleReadService`. Generated Python bindings are
-checked in; Node loads the same schema with `@grpc/proto-loader`.
+checked in; Node loads a synchronized copy with `@grpc/proto-loader`.
 
 Install from this repository:
 
@@ -32,8 +32,9 @@ When the API listener is disabled, gRPC dependencies are optional.
 
 For sibling Chronicle, run `npm ci` in `apps/histrategy-chronicle`, set the same
 token and `HISTRATEGY_CHRONICLE_TARGET=127.0.0.1:50051`, then `npm start`.
-Open `http://127.0.0.1:4310/chronicle/<shared-room-id>`. For separate builds copy
-the contract and set `HISTRATEGY_CHRONICLE_PROTO` on Chronicle.
+Open `http://127.0.0.1:4310/chronicle/<shared-room-id>`. Chronicle bundles the
+contract at `contracts/chronicle.proto`; independent builds need no sibling
+Histrategy checkout. `HISTRATEGY_CHRONICLE_PROTO` can override that local path.
 
 ## Access and semantics
 
@@ -69,11 +70,65 @@ isolation and an authenticated encrypted transport such as a TLS proxy.
 Each API worker starts its own configured listener; use one API worker or a
 separate RPC process when scaling HTTP workers.
 
-## Development checks
+## Regenerate Python bindings after a schema change
+
+Run these commands from `apps/histrategy` after editing
+`histrategy/rpc/v1/chronicle.proto`:
 
 ```sh
 uv sync --extra web --extra db --extra rpc --extra rpc-dev --extra dev
-uv run python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. histrategy/rpc/v1/chronicle.proto
+.venv/bin/python -m grpc_tools.protoc \
+  -I. \
+  --python_out=. \
+  --grpc_python_out=. \
+  histrategy/rpc/v1/chronicle.proto
+```
+
+This generates **both** `histrategy/rpc/v1/chronicle_pb2.py` (protobuf messages)
+and `histrategy/rpc/v1/chronicle_pb2_grpc.py` (gRPC client/server bindings).
+`-I.` and the full repository-relative input path preserve the package imports
+under `histrategy.rpc.v1`. Do not edit the generated files by hand; commit them
+together with the schema. Adding only message fields may change just `_pb2.py`;
+an unchanged `_pb2_grpc.py` is expected when the service methods do not change.
+
+The `rpc-dev` extra installs `grpcio-tools`, which provides `grpc_tools.protoc`;
+the `rpc` extra installs the runtime dependencies. Regenerating with newer
+tooling may require updating the declared runtime minimum versions as well.
+
+## Sync the contract into Chronicle
+
+After regeneration, run from `apps/histrategy-chronicle`:
+
+```sh
+npm run proto:sync
+npm run proto:check
+```
+
+`scripts/sync-proto.mjs` copies this repository's authoritative
+`histrategy/rpc/v1/chronicle.proto` byte for byte into Chronicle's
+`contracts/chronicle.proto`. The source is never modified. The client loads
+the bundled copy by default, including in an independent deployment.
+Commit the synchronized copy in Chronicle along with any client changes.
+
+The default source path assumes sibling checkouts. For another location:
+
+```sh
+npm run proto:sync -- --source /path/to/histrategy/histrategy/rpc/v1/chronicle.proto
+npm run proto:check -- --source /path/to/histrategy/histrategy/rpc/v1/chronicle.proto
+```
+
+`proto:check` performs no writes and exits nonzero for a missing or stale copy,
+or an unreadable source. Use it in CI where both repositories are available.
+It is not required at server startup: deployment uses the committed local copy.
+
+## Development checks
+
+After `uv sync`, install pytest and the sibling engine package with its
+dependencies before running the service integration tests:
+
+```sh
+uv sync --extra web --extra db --extra rpc --extra rpc-dev --extra dev
+uv pip install --python .venv/bin/python pytest -e ./histrategy-engine
 .venv/bin/python -m pytest tests/test_chronicle_rpc.py -q
 .venv/bin/python -m ruff check histrategy/rpc tests/test_chronicle_rpc.py
 ```
