@@ -2,6 +2,8 @@
 
 **An open-source, AI-powered historical strategy game.**
 
+Internal public-room replay integration: [Chronicle gRPC setup and contract](docs/chronicle-rpc.md).
+
 > *In 207 AD, the Han dynasty crumbles. Warlords vie for control of the realm. You take command — write your own chapter in history. Or re-live the chaos of 44 BC Rome, where Octavian, Antony, and Cleopatra struggle for supremacy.*
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
