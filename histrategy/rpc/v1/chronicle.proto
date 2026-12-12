@@ -1,0 +1,62 @@
+syntax = "proto3";
+
+package histrategy.chronicle.v1;
+
+// Internal only. Every call requires service authentication and a public room.
+service ChronicleReadService {
+  rpc GetPublicRoom(RoomRequest) returns (PublicRoom);
+  rpc ListPublicTurns(ListPublicTurnsRequest) returns (PublicTurns);
+  rpc GetScenarioMapManifest(RoomRequest) returns (MapManifest);
+}
+
+message RoomRequest { string room_id = 1; }
+message Faction { string id = 1; string name = 2; }
+message PublicRoom {
+  string room_id = 1;
+  string scenario = 2;
+  repeated Faction factions = 3;
+}
+message ListPublicTurnsRequest {
+  string room_id = 1;
+  uint32 page_size = 2; // Default 50, maximum 100.
+  string page_token = 3; // Opaque, bound to this room; quarters strictly increase.
+}
+message PublicTurns {
+  repeated PublicTurn turns = 1;
+  string next_page_token = 2;
+}
+message FactionSnapshot {
+  string faction_id = 1;
+  double population = 2;
+  double troops = 3;
+  double food = 4;
+  double treasury = 5;
+  double morale = 6;
+}
+message CitySnapshot {
+  string territory_id = 1;
+  string owner_id = 2;
+  optional double population = 3;
+  optional double development = 4;
+}
+message PublicTurn {
+  uint32 quarter_number = 1;
+  int32 year = 2;
+  string season = 3;
+  repeated FactionSnapshot factions = 4;
+  repeated CitySnapshot cities = 5;
+  map<string, string> faction_decisions = 6;
+  map<string, string> narratives = 7;
+  bool complete = 8;
+  repeated string issues = 9;
+}
+// A stable ID/adjacency catalog, not historical geographical polygons.
+message MapTerritory {
+  string id = 1;
+  string name = 2;
+  repeated string neighbors = 3;
+}
+message MapManifest {
+  string scenario = 1;
+  repeated MapTerritory territories = 2;
+}
