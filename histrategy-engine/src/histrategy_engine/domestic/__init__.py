@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import random
 from dataclasses import dataclass
+from math import ceil
 from typing import TYPE_CHECKING
 
 from ..rules.interpreter import RuleInterpreter
@@ -256,6 +257,15 @@ class DomesticEngine:
             * (territory.fertility / 5.0)
             * (1.0 + territory.development / 100.0)
         )
+        if territory.cultivated_hectares is not None:
+            labor_capacity = territory.population * self._rules.get_constant(
+                "farmland.hectares_per_resident", 0.55
+            )
+            worked_hectares = min(territory.cultivated_hectares, labor_capacity)
+            base = worked_hectares * self._rules.get_constant(
+                "farmland.peak_yield_per_hectare", 0.045
+            ) * (territory.fertility / 5.0)
+
         season_mod = season.food_multiplier
         climate_mod = climate.food_modifier
         gov_mod = 1.0 + governor_politics / 200.0
@@ -292,6 +302,25 @@ class DomesticEngine:
             },
         )
         return int(civ + troop)
+
+    def plan_reclamation(self, territory: Territory) -> tuple[int, int, int]:
+        """Return a capped seasonal project's hectares, treasury cost and food cost."""
+        if territory.cultivated_hectares is None or territory.cultivable_hectares is None:
+            return 0, 0, 0
+
+        available = territory.cultivable_hectares - territory.cultivated_hectares
+        available -= territory.pending_reclamation_hectares
+        project_capacity = int(territory.population * self._rules.get_constant(
+            "farmland.reclamation_hectares_per_resident", 0.02
+        ))
+        hectares = max(0, min(available, project_capacity))
+        treasury_cost = ceil(hectares * self._rules.get_constant(
+            "farmland.reclamation_treasury_per_hectare", 0.5
+        ))
+        food_cost = ceil(hectares * self._rules.get_constant(
+            "farmland.reclamation_food_per_hectare", 0.1
+        ))
+        return hectares, treasury_cost, food_cost
 
     # ── Population ──
 
@@ -364,6 +393,14 @@ class DomesticEngine:
             },
         )
         return int(base)
+
+    def recurring_fiscal_costs(self, population: int, troops: int, collected_tax: int) -> tuple[int, int]:
+        """Return quarterly civil administration and military upkeep, before cash constraints."""
+        admin_per_resident = self._rules.get_constant("farmland_fiscal.administration_per_resident", 0.0)
+        collection_share = self._rules.get_constant("farmland_fiscal.tax_collection_share", 0.0)
+        military_per_soldier = self._rules.get_constant("farmland_fiscal.military_per_soldier", 0.0)
+        administration = round(population * admin_per_resident + collected_tax * collection_share)
+        return administration, round(troops * military_per_soldier)
 
     def calculate_tax_morale_impact(self, tax_rate: float) -> int:
         """Morale penalty for high taxes.
@@ -476,6 +513,10 @@ class DomesticEngine:
             )
             modifiers = (faction_policy_modifiers or {}).get(owner_id, {})
             tax_rev = self.calculate_tax_revenue(territory, tax_rate, gov_pol)
+            if territory.cultivated_hectares is not None:
+                gross_factor = self._rules.get_constant("farmland_fiscal.tax_value_multiplier", 1.0)
+                season_factor = self._rules.get_constant(f"farmland_fiscal.tax_seasons.{season.value}", 1.0)
+                tax_rev = int(tax_rev * gross_factor * season_factor)
             if faction_tax_factors and owner_id in faction_tax_factors:
                 tax_rev = int(tax_rev * max(0.5, min(1.5, faction_tax_factors[owner_id])))
             policy_tax_delta = int(tax_rev * modifiers.get("tax_multiplier", 1.0)) - tax_rev

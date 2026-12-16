@@ -123,8 +123,27 @@ class StateApplier:
             if actor in ws.armies:
                 actor = ws.armies[actor].faction_id
             used_orders.add((actor, getattr(battle, "location", "")))
+        # A structured order is permission to attempt a march. When the
+        # deterministic march fails, a macro proposal cannot revive the attack.
+        attempted_attacks = set()
+        arrived_attacks = set()
+        for outcome in getattr(baseline, "command_outcomes", ()) or ():
+            if outcome.get("command_type") != "attack":
+                continue
+            params = outcome.get("params", {})
+            target = params.get("destination") or params.get("target_territory") or params.get("territory")
+            if not target:
+                continue
+            key = (outcome.get("faction_id"), target)
+            attempted_attacks.add(key)
+            if outcome.get("success") and outcome.get("to") == target:
+                arrived_attacks.add(key)
+        blocked_attacks = attempted_attacks - arrived_attacks
         for br in delta.get("battle_results", []):
-            _settle_battle(br, ws, fmap, tmap, summary, battle_orders=battle_orders, used_orders=used_orders)
+            _settle_battle(
+                br, ws, fmap, tmap, summary, battle_orders=battle_orders,
+                used_orders=used_orders, blocked_attacks=blocked_attacks,
+            )
         # 3) NPC autonomous economic/military actions.
         for nfa in delta.get("npc_faction_actions", []):
             _apply_npc_faction_action(nfa, ws, fmap, summary)
@@ -288,7 +307,10 @@ def _apply_morale_event(me: dict, ws) -> None:
 # ═══════════════════════════════════════════════════════════════
 
 
-def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict, *, battle_orders=None, used_orders=None) -> None:
+def _settle_battle(
+    br: dict, ws, fmap: dict, tmap: dict, summary: dict, *,
+    battle_orders=None, used_orders=None, blocked_attacks=(),
+) -> None:
     """Settle one battle_results entry against scalar faction strength.
 
     Force-ratio grounded: the LLM narrates, but Python decides how many
@@ -346,6 +368,8 @@ def _settle_battle(br: dict, ws, fmap: dict, tmap: dict, summary: dict, *, battl
             reason = "no_confirmed_attack"
         elif (atk, loc) in used_orders:
             reason = "attack_already_settled"
+        elif (atk, loc) in blocked_attacks:
+            reason = "attack_did_not_arrive"
         elif order.defender != dfd:
             reason = "stale_attack_order"
         if reason:

@@ -226,6 +226,7 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
         access_failures = {
             "no_confirmed_attack": ("没有匹配的已提交进攻命令", "no matching submitted attack order"),
             "attack_already_settled": ("本回合该进攻已结算", "attack already settled this turn"),
+            "attack_did_not_arrive": ("进攻部队未抵达目标", "attacking force did not reach the target"),
             "stale_attack_order": ("进攻命令的目标归属已变化", "attack order no longer matches ownership"),
             "invalid_source": ("出发地已不属己方", "source is no longer owned"),
             "not_adjacent": ("没有符合规则的进攻连接", "no eligible attack connection"),

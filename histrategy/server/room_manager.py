@@ -1365,12 +1365,10 @@ def _resolve_v2_or_v3(room, ws, decisions, llm, mode, old_state, skip_narrative:
                 resolver.narrative_engine.lang = getattr(room, "metadata", {}).get("lang", "zh")
         else:
             resolver = QuarterlyResolver(
-                intent_parser=engine._macro_parser,
+                intent_parser=engine._macro_parser or engine.intent_parser,
                 turn_controller=engine.turn_controller,
-                history_engine=engine.history_engine,
                 macro_policy_engine=engine._macro_sim,
                 narrative_engine=engine.narrative_engine,
-                black_swan_injector=engine._black_swan,
                 guardrail_validator=getattr(engine, "guardrail_validator", None),
                 state_applier=getattr(engine, "state_applier", None),
             )
@@ -2063,12 +2061,22 @@ def build_faction_status_for_api(room, faction_id: str) -> dict:
             "hint": f"兵力占人口{strength_val / pop_sum * 100:.1f}%，接近动员上限。征兵过多压缩劳动力影响粮食产出。",
         }
 
+    uses_farmland_economy = ws.scenario == "three-kingdoms" and any(
+        getattr(territory, "cultivated_hectares", None) is not None for territory in ws.territories.values()
+    )
+    food_demand = getattr(faction, "last_quarter_food_demand", None)
+    treasury_spent = getattr(faction, "last_quarter_treasury_spent", None)
+
     return {
         "name": getattr(faction, "name", faction_id),
         "faction_id": faction_id,
         "strength": strength_val,
         "food": food_val,
         "treasury": treasury_val,
+        "food_tonnes": food_val if uses_farmland_economy else None,
+        "treasury_gold_kg": treasury_val / 1000 if uses_farmland_economy else None,
+        "food_reserve_quarters": round(food_val / food_demand, 1) if food_demand else None,
+        "treasury_reserve_quarters": round(treasury_val / treasury_spent, 1) if treasury_spent else None,
         "territories": territories,
         "morale": morale_val,
         "is_active": getattr(faction, "is_active", True),

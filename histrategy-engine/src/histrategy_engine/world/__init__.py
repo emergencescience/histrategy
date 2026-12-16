@@ -135,6 +135,11 @@ class Territory:
     # ── Strategic points within this territory ──
     strategic_points: list[StrategicPoint] = field(default_factory=list)
 
+    # None keeps the legacy population-based economy for older saves and scenarios.
+    cultivated_hectares: int | None = None
+    cultivable_hectares: int | None = None
+    pending_reclamation_hectares: int = 0
+
     @property
     def is_occupied(self) -> bool:
         return bool(self.owner_id)
@@ -253,6 +258,8 @@ class FactionState:
     # economic base. Default 0 → existing scenarios are unaffected.
     off_territory_income: float = 0.0  # gold per quarter
     off_territory_food: float = 0.0  # food per quarter
+    last_quarter_food_demand: int | None = None
+    last_quarter_treasury_spent: int | None = None
     tax_rate: float = 0.3  # 0.1 - 0.5
     tech_levels: dict[str, int] = field(default_factory=dict)
     policies: dict[str, dict] = field(default_factory=dict)
@@ -522,7 +529,7 @@ class WorldStateSnapshot:
     data: dict[str, Any]
 
     @classmethod
-    def from_world_state(cls, world_state: WorldState) -> "WorldStateSnapshot":
+    def from_world_state(cls, world_state: WorldState) -> WorldStateSnapshot:
         data = _snapshot_json_safe(asdict(world_state))
         owner_map = territory_ids_by_owner(world_state)
         for faction_id, faction_data in data.get("factions", {}).items():
@@ -530,7 +537,7 @@ class WorldStateSnapshot:
         return cls(WORLD_STATE_SNAPSHOT_SCHEMA_VERSION, data)
 
     @classmethod
-    def from_dict(cls, payload: dict[str, Any]) -> "WorldStateSnapshot":
+    def from_dict(cls, payload: dict[str, Any]) -> WorldStateSnapshot:
         if not isinstance(payload, dict):
             raise ValueError("world_state snapshot must be an object")
         version = payload.get("schema_version", 0)
@@ -647,6 +654,8 @@ def _worldstate_from_dict(self, data: dict) -> None:
             tax_rate=fd.get("tax_rate", 0.3),
             policies=fd.get("policies", {}),
             prestige=fd.get("prestige", 50),
+            last_quarter_food_demand=fd.get("last_quarter_food_demand"),
+            last_quarter_treasury_spent=fd.get("last_quarter_treasury_spent"),
             loyalty=fd.get("loyalty", 50),
             aggression=fd.get("aggression", fd.get("personality", {}).get("aggression", 0.5)),
             cunning=fd.get("cunning", fd.get("personality", {}).get("cunning", 0.5)),
@@ -673,6 +682,9 @@ def _worldstate_from_dict(self, data: dict) -> None:
             has_coast=td.get("has_coast", False),
             population=td.get("population", 50000),
             development=td.get("development", 30),
+            cultivated_hectares=td.get("cultivated_hectares"),
+            cultivable_hectares=td.get("cultivable_hectares"),
+            pending_reclamation_hectares=td.get("pending_reclamation_hectares", 0),
             garrison=td.get("garrison", 1000),
             fortification=td.get("fortification", 20),
             unrest=td.get("unrest", 0),
@@ -698,6 +710,8 @@ def _worldstate_to_dict(self) -> dict:
             "ruler_id": fs.ruler_id,
             "capital": fs.capital,
             "territories": list(fs.territories),
+            "last_quarter_food_demand": fs.last_quarter_food_demand,
+            "last_quarter_treasury_spent": fs.last_quarter_treasury_spent,
             "strength": fs.strength_actual,
             "strength_actual": fs.strength_actual,
             "economy": fs.economy_actual,
@@ -736,6 +750,9 @@ def _worldstate_to_dict(self) -> dict:
             "has_coast": t.has_coast,
             "population": t.population,
             "development": t.development,
+            "cultivated_hectares": t.cultivated_hectares,
+            "cultivable_hectares": t.cultivable_hectares,
+            "pending_reclamation_hectares": t.pending_reclamation_hectares,
             "garrison": t.garrison,
             "fortification": t.fortification,
             "unrest": t.unrest,

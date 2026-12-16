@@ -8,7 +8,6 @@ from histrategy_engine import (
     CharacterEngine,
     DecisionEngine,
     DomesticEngine,
-    HistoryEngine,
     MapEngine,
     MilitaryEngine,
     TurnController,
@@ -43,11 +42,6 @@ class EngineServices:
 
     def _build_engine_stack(self, llm=None):
         """Initialize deterministic engines, parsers, narration, and macro policy."""
-        from .loader import resolve_knowledge_path
-
-        knowledge_path = resolve_knowledge_path()
-        self._knowledge_path = knowledge_path
-
         # Initialize all 7 engines
         self.map_engine = MapEngine()
         self.char_engine = CharacterEngine()
@@ -73,12 +67,6 @@ class EngineServices:
             decision_engine=self.decision_engine,
         )
 
-        # History engine + RAG
-        try:
-            self.history_engine = HistoryEngine(knowledge_path)
-        except Exception:
-            self.history_engine = None
-
         # Narrative engine (LLM or offline)
         self.narrative_engine = None
         self.intent_parser = None
@@ -89,7 +77,6 @@ class EngineServices:
         self._macro_validator = None
         self._quarterly_engine = None
         self._macro_sim = None
-        self._black_swan = None
         self._knowledge_base = None
 
         # Detect v3 early — needed before IntentParser init
@@ -149,7 +136,6 @@ class EngineServices:
         if self._use_v3 and llm and llm.is_available:
             from histrategy_engine.economy import QuarterlyEngine
 
-            from ..engine.black_swan import BlackSwanInjector
             from ..engine.knowledge_layer import KnowledgeBase
             from ..engine.macro_policy_engine import MacroPolicyEngine
             from ..policy.policy_parser import PolicyParser
@@ -159,7 +145,6 @@ class EngineServices:
             self._macro_parser = PolicyParser(getattr(self, "_intent_llm", llm), scenario=self.scenario)
             self._macro_validator = PolicyValidator()
             self._quarterly_engine = QuarterlyEngine(scenario=self.scenario)
-            self._black_swan = BlackSwanInjector()
 
             # MacroPolicyEngine uses chat model for creative simulation.
             # Uses HISTRATEGY_MACRO_MODEL if set; otherwise inherits from parent LLM.

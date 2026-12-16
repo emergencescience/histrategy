@@ -15,7 +15,9 @@
       "nanpi",
       "linzi"
     ],
-    "has_coast": true
+    "has_coast": true,
+    "cultivated_hectares": 13860,
+    "cultivable_hectares": 22869
   },
   {
     "id": "chaisang",
@@ -35,7 +37,9 @@
       "nanchang",
       "xiling"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 12320,
+    "cultivable_hectares": 20328
   },
   {
     "id": "changsha",
@@ -52,7 +56,9 @@
       "guiyang",
       "lingling",
       "wuling"
-    ]
+    ],
+    "cultivated_hectares": 15400,
+    "cultivable_hectares": 25410
   },
   {
     "id": "guiyang",
@@ -66,7 +72,9 @@
     "neighbors": [
       "changsha",
       "lingling"
-    ]
+    ],
+    "cultivated_hectares": 8250,
+    "cultivable_hectares": 11138
   },
   {
     "id": "lingling",
@@ -82,7 +90,9 @@
       "changsha",
       "guiyang",
       "nanchang"
-    ]
+    ],
+    "cultivated_hectares": 9625,
+    "cultivable_hectares": 12994
   },
   {
     "id": "changshan",
@@ -96,7 +106,9 @@
     "neighbors": [
       "ye",
       "ji"
-    ]
+    ],
+    "cultivated_hectares": 11440,
+    "cultivable_hectares": 15444
   },
   {
     "id": "chengdu",
@@ -111,7 +123,9 @@
       "hanshui",
       "jiangzhou"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 35200,
+    "cultivable_hectares": 58080
   },
   {
     "id": "danyang",
@@ -126,7 +140,9 @@
       "jianye",
       "lujiang",
       "guangling"
-    ]
+    ],
+    "cultivated_hectares": 17545,
+    "cultivable_hectares": 23686
   },
   {
     "id": "hanshui",
@@ -141,7 +157,9 @@
       "chengdu",
       "luoyang",
       "changan"
-    ]
+    ],
+    "cultivated_hectares": 11880,
+    "cultivable_hectares": 16038
   },
   {
     "id": "ji",
@@ -155,7 +173,9 @@
     "neighbors": [
       "ye",
       "changshan"
-    ]
+    ],
+    "cultivated_hectares": 18480,
+    "cultivable_hectares": 30492
   },
   {
     "id": "jiangkou",
@@ -173,7 +193,9 @@
       "jiangxia",
       "xiling"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 3960,
+    "cultivable_hectares": 6534
   },
   {
     "id": "jiangling",
@@ -191,7 +213,9 @@
       "jiangzhou",
       "wuling"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 19800,
+    "cultivable_hectares": 32670
   },
   {
     "id": "wuling",
@@ -206,7 +230,9 @@
       "jiangling",
       "changsha",
       "lingling"
-    ]
+    ],
+    "cultivated_hectares": 7920,
+    "cultivable_hectares": 10692
   },
   {
     "id": "jiangxia",
@@ -224,7 +250,9 @@
       "xiangyang",
       "xiling"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 20020,
+    "cultivable_hectares": 33033
   },
   {
     "id": "shouchun",
@@ -240,7 +268,9 @@
       "lujiang",
       "xiapi"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 19140,
+    "cultivable_hectares": 31581
   },
   {
     "id": "jiangzhou",
@@ -255,7 +285,9 @@
       "chengdu",
       "jiangling",
       "nanjun"
-    ]
+    ],
+    "cultivated_hectares": 13365,
+    "cultivable_hectares": 18043
   },
   {
     "id": "jianye",
@@ -274,7 +306,9 @@
       "hefei"
     ],
     "has_river": true,
-    "has_coast": true
+    "has_coast": true,
+    "cultivated_hectares": 23870,
+    "cultivable_hectares": 39386
   },
   {
     "id": "kuaiji",
@@ -288,7 +322,9 @@
     "neighbors": [
       "wu"
     ],
-    "has_coast": true
+    "has_coast": true,
+    "cultivated_hectares": 11880,
+    "cultivable_hectares": 19602
   },
   {
     "id": "lujiang",
@@ -308,7 +344,9 @@
       "hefei",
       "guangling"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 15400,
+    "cultivable_hectares": 25410
   },
   {
     "id": "luoyang",
@@ -324,7 +362,9 @@
       "ye",
       "hanshui",
       "hongnong"
-    ]
+    ],
+    "cultivated_hectares": 28160,
+    "cultivable_hectares": 46464
   },
   {
     "id": "nanjun",
@@ -338,7 +378,9 @@
     "neighbors": [
       "jiangling",
       "jiangzhou"
-    ]
+    ],
+    "cultivated_hectares": 15950,
+    "cultivable_hectares": 26318
   },
   {
     "id": "puyang",
@@ -356,7 +398,9 @@
       "pingyuan",
       "pengcheng",
       "linzi"
-    ]
+    ],
+    "cultivated_hectares": 15950,
+    "cultivable_hectares": 26318
   },
   {
     "id": "wancheng",
@@ -372,7 +416,9 @@
       "xiangyang",
       "xuchang",
       "runan"
-    ]
+    ],
+    "cultivated_hectares": 15950,
+    "cultivable_hectares": 26318
   },
   {
     "id": "wu",
@@ -387,7 +433,9 @@
       "jianye",
       "kuaiji"
     ],
-    "has_coast": true
+    "has_coast": true,
+    "cultivated_hectares": 15950,
+    "cultivable_hectares": 26318
   },
   {
     "id": "xiangyang",
@@ -407,7 +455,9 @@
       "jiangxia",
       "fancheng"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 27280,
+    "cultivable_hectares": 45012
   },
   {
     "id": "fancheng",
@@ -422,7 +472,9 @@
       "xiangyang",
       "xinye"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 10780,
+    "cultivable_hectares": 17787
   },
   {
     "id": "xiapi",
@@ -440,7 +492,9 @@
       "shouchun",
       "pengcheng"
     ],
-    "has_coast": true
+    "has_coast": true,
+    "cultivated_hectares": 23100,
+    "cultivable_hectares": 38115
   },
   {
     "id": "hefei",
@@ -455,7 +509,9 @@
       "shouchun",
       "lujiang",
       "jianye"
-    ]
+    ],
+    "cultivated_hectares": 13860,
+    "cultivable_hectares": 18711
   },
   {
     "id": "xinye",
@@ -471,7 +527,9 @@
       "wancheng",
       "jiangxia",
       "fancheng"
-    ]
+    ],
+    "cultivated_hectares": 8250,
+    "cultivable_hectares": 13612
   },
   {
     "id": "xuchang",
@@ -488,7 +546,9 @@
       "puyang",
       "xiapi",
       "runan"
-    ]
+    ],
+    "cultivated_hectares": 37400,
+    "cultivable_hectares": 61710
   },
   {
     "id": "ye",
@@ -505,7 +565,9 @@
       "puyang",
       "changshan",
       "nanpi"
-    ]
+    ],
+    "cultivated_hectares": 46200,
+    "cultivable_hectares": 76230
   },
   {
     "id": "yuzhang",
@@ -520,7 +582,9 @@
       "chaisang",
       "changsha",
       "nanchang"
-    ]
+    ],
+    "cultivated_hectares": 13365,
+    "cultivable_hectares": 18043
   },
   {
     "id": "changan",
@@ -534,7 +598,9 @@
     "neighbors": [
       "hongnong",
       "hanshui"
-    ]
+    ],
+    "cultivated_hectares": 30690,
+    "cultivable_hectares": 50638
   },
   {
     "id": "hongnong",
@@ -548,7 +614,9 @@
     "neighbors": [
       "changan",
       "luoyang"
-    ]
+    ],
+    "cultivated_hectares": 10395,
+    "cultivable_hectares": 14033
   },
   {
     "id": "pingyuan",
@@ -562,7 +630,9 @@
     "neighbors": [
       "puyang",
       "beihai"
-    ]
+    ],
+    "cultivated_hectares": 13365,
+    "cultivable_hectares": 22052
   },
   {
     "id": "nanpi",
@@ -577,7 +647,9 @@
       "ye",
       "beihai"
     ],
-    "has_coast": true
+    "has_coast": true,
+    "cultivated_hectares": 15400,
+    "cultivable_hectares": 25410
   },
   {
     "id": "pengcheng",
@@ -591,7 +663,9 @@
     "neighbors": [
       "xiapi",
       "puyang"
-    ]
+    ],
+    "cultivated_hectares": 19140,
+    "cultivable_hectares": 31581
   },
   {
     "id": "runan",
@@ -605,7 +679,9 @@
     "neighbors": [
       "xuchang",
       "wancheng"
-    ]
+    ],
+    "cultivated_hectares": 11440,
+    "cultivable_hectares": 15444
   },
   {
     "id": "linzi",
@@ -620,7 +696,9 @@
       "beihai",
       "puyang"
     ],
-    "has_coast": true
+    "has_coast": true,
+    "cultivated_hectares": 15950,
+    "cultivable_hectares": 26318
   },
   {
     "id": "guangling",
@@ -636,7 +714,9 @@
       "danyang"
     ],
     "has_coast": true,
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 11880,
+    "cultivable_hectares": 19602
   },
   {
     "id": "xiling",
@@ -652,7 +732,9 @@
       "jiangkou",
       "chaisang"
     ],
-    "has_river": true
+    "has_river": true,
+    "cultivated_hectares": 5720,
+    "cultivable_hectares": 9438
   },
   {
     "id": "nanchang",
@@ -667,6 +749,8 @@
       "yuzhang",
       "chaisang",
       "lingling"
-    ]
+    ],
+    "cultivated_hectares": 11440,
+    "cultivable_hectares": 15444
   }
 ]
