@@ -16,7 +16,7 @@
         "jiangxia"
       ],
       "treasury": 5000,
-      "food": 3500,
+      "food": 5000,
       "strength": 10000,
       "prestige": 35,
       "tax_rate": 0.2,
@@ -69,8 +69,8 @@
         "linzi",
         "guangling"
       ],
-      "treasury": 50000,
-      "food": 30000,
+      "treasury": 100000,
+      "food": 50000,
       "strength": 150000,
       "prestige": 90,
       "tax_rate": 0.4,
@@ -111,8 +111,8 @@
         "xiling",
         "nanchang"
       ],
-      "treasury": 15000,
-      "food": 10000,
+      "treasury": 27000,
+      "food": 20000,
       "strength": 50000,
       "prestige": 60,
       "tax_rate": 0.3,

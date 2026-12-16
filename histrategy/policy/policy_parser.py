@@ -44,7 +44,7 @@ POLICY_PARSE_SYSTEM = (
     "| sue_peace | target(目标势力), terms(可选), tribute(可选) | 求和/称臣 |\n"
     "| relocate_capital | to(目标城市) | 迁都 |\n"
     "| intelligence | target(目标势力), scope(可选) | 情报活动 |\n"
-    "| develop | territory(目标城市), focus(可选: agriculture/commerce/military) | 区域开发 |\n"
+    "| develop | territory, focus(agriculture/commerce/military/reclamation) | 区域开发，开垦用 reclamation |\n"
     "| trade | target(目标势力), goods(可选), amount(可选) | 建立贸易 |\n"
     "| conscript | amount(征兵数量), territory(可选) | 征兵动员 |\n\n"
     "| military_posture | stance(defensive/offensive/neutral), territory(可选) | 设定军事姿态：防守/进攻 |\n"

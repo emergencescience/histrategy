@@ -182,7 +182,10 @@ def test_twenty_quarter_peaceful_campaign_preserves_allied_city_and_food_account
             assert changes["food_delta"] == (
                 changes["food_produced"] + changes.get("off_territory_food", 0) - changes["food_consumed"]
             )
-            assert world.factions[fid].treasury == before.factions[fid].treasury + changes["tax_revenue"]
+            assert changes["treasury_spent"] == changes["recurring_treasury_paid"]
+            assert world.factions[fid].treasury == (
+                before.factions[fid].treasury + changes["tax_revenue"] - changes["recurring_treasury_paid"]
+            )
             assert all(t.population >= before.territories[tid].population
                        for tid, t in world.territories.items() if t.owner_id == fid)
         # Exercise persistence on every turn, rather than carrying hidden transient state.

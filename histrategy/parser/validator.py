@@ -160,6 +160,9 @@ class CommandValidator:
         if territory.owner_id != cmd.faction_id:
             return False
 
+        if cmd.params.get("focus") == "reclamation":
+            return territory.cultivated_hectares is not None
+
         # Cannot develop beyond 100
         if territory.development >= 100:
             return False

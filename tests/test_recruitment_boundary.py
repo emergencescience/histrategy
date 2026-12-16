@@ -93,7 +93,11 @@ def test_full_resolver_recruits_each_actor_once_with_exact_stock_changes(monkeyp
         accepted = outcomes[0]["amount"]
         changes = result.baseline.resource_changes[fid]
         assert world.factions[fid].strength_actual == before.factions[fid].strength_actual + accepted
-        assert world.factions[fid].treasury == before.factions[fid].treasury + changes["tax_revenue"] - price * accepted
+        recurring = changes["recurring_treasury_paid"]
+        assert changes["treasury_spent"] == recurring + price * accepted
+        assert world.factions[fid].treasury == (
+            before.factions[fid].treasury + changes["tax_revenue"] - recurring - price * accepted
+        )
         assert world.factions[fid].food == before.factions[fid].food + changes["food_delta"] - food_price * accepted
 
 

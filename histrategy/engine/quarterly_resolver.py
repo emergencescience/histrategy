@@ -6,10 +6,9 @@ QuarterlyResolver — 对称多 faction 季度引擎。
 
 1. 解析所有势力决策（人类 → IntentParser，AI → 已预解析）
 2. 确定性基线 (TurnController multi-faction)
-3. 黑天鹅事件注入 (BlackSwanInjector)
-4. LLM 宏观模拟 (MacroPolicyEngine with all decisions)
-5. Deterministic settlement report (NarrativeEngine)
-6. 状态持久化 (SQL)
+3. LLM 宏观模拟 (MacroPolicyEngine with all decisions)
+4. Deterministic settlement report (NarrativeEngine)
+5. 状态持久化 (SQL)
 """
 
 from __future__ import annotations
@@ -103,19 +102,15 @@ class QuarterlyResolver:
         self,
         intent_parser=None,
         turn_controller=None,
-        history_engine=None,
         macro_policy_engine=None,
         narrative_engine=None,
-        black_swan_injector=None,
         guardrail_validator=None,
         state_applier=None,
     ):
         self.intent_parser = intent_parser
         self.turn_controller = turn_controller
-        self.history_engine = history_engine
         self.macro_policy_engine = macro_policy_engine
         self.narrative_engine = narrative_engine
-        self.black_swan_injector = black_swan_injector
         self.guardrail_validator = guardrail_validator
         self.state_applier = state_applier
 
@@ -318,33 +313,6 @@ class QuarterlyResolver:
         except Exception as e:
             logger.warning("[room=%s] Treasury penalties failed: %s", room.id, e)
 
-        # ── Step 3: 黑天鹅事件 ──
-        bs_proposals = []
-        if self.black_swan_injector and self.history_engine:
-            try:
-                from .conditional_history import apply_event_effects
-
-                proposals = self.history_engine.check_events(
-                    world_state.year,
-                    getattr(world_state, "season", 0),
-                    world_state,
-                    deviation=getattr(world_state, "player_deviation", 0.0),
-                )
-                for prop in proposals:
-                    effects = prop.effects.get("effects", {})
-                    apply_event_effects(world_state, effects)
-                bs_proposals = proposals
-                results.history_events = [
-                    {
-                        "event_id": p.event_id,
-                        "title": p.title,
-                        "description": p.effects.get("outcome_description", ""),
-                    }
-                    for p in proposals
-                ]
-            except Exception as e:
-                logger.warning("[room=%s] BlackSwanInjector failed: %s", room.id, e)
-
         # ── Pre-sync: reconcile strength_actual from deployed armies ──
         # H37d-fix: the old `reserve + deployed` DOUBLE-COUNTED troops. After the
         # TurnController's periodic reconciliation, strength_actual already equals
@@ -375,7 +343,6 @@ class QuarterlyResolver:
                     all_commands,
                     all_decisions,
                     baseline,
-                    bs_proposals,
                     room,
                 )
                 results.macro_delta = macro_delta  # placeholder; final assignment after guardrail (Step 5)
@@ -606,12 +573,19 @@ class QuarterlyResolver:
 
         # 回退：合并所有 faction 的 commands，调用一次 execute_turn
         # 注意：execute_turn() 内部会 _advance_season，所以这里只需调用一次
+        from histrategy_engine.world import Command
+
         combined_commands = []
         for faction_id, commands in all_commands.items():
             for cmd in commands:
                 # Inject faction_id if missing (dict form)
                 if isinstance(cmd, dict) and "faction_id" not in cmd:
                     cmd = {**cmd, "faction_id": faction_id}
+                elif (
+                    not getattr(cmd, "faction_id", None) and getattr(cmd, "type", None) == "develop"
+                    and cmd.params.get("focus") == "reclamation"
+                ):
+                    cmd = Command(type="develop", params=cmd.params, faction_id=faction_id, notes=cmd.notes)
                 combined_commands.append(cmd)
 
         try:
@@ -631,7 +605,6 @@ class QuarterlyResolver:
         all_commands,
         all_decisions,
         baseline,
-        bs_proposals,
         room,
     ) -> dict:
         """运行 LLM 宏观模拟。"""
@@ -682,7 +655,7 @@ class QuarterlyResolver:
             policy_commands=player_commands,
             player_decision=player_decision,
             baseline=baseline or _empty_baseline(ws),
-            history_events=[{"event_id": p.event_id, "title": p.title} for p in bs_proposals] if bs_proposals else [],
+            history_events=[],
             turn_memory=room.turn_summaries[-8:] if room.turn_summaries else [],
             epoch_memory=epoch_memory,
             room_id=room.id,

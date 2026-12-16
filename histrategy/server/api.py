@@ -1160,6 +1160,28 @@ def create_app(llm_provider: str | None = None) -> Any:
             )
         return {"ok": True, "scenarios": scenarios}
 
+    @app.get("/api/scenarios/three-kingdoms/atlas")
+    def api_three_kingdoms_atlas():
+        """Expose the playable opening snapshot separately from historical estimates."""
+        from histrategy.engine.scenario_loader import ScenarioLoader
+
+        world = ScenarioLoader("three-kingdoms").build_world_state("shu")
+        return {
+            "year": world.year,
+            "season": world.season.value,
+            "territories": [
+                {
+                    "id": territory.id,
+                    "name": territory.name,
+                    "owner_id": territory.owner_id,
+                    "population": territory.population,
+                    "cultivated_hectares": territory.cultivated_hectares,
+                    "cultivable_hectares": territory.cultivable_hectares,
+                }
+                for territory in world.territories.values()
+            ],
+        }
+
     @app.get("/api/scenarios/{scenario_id}/timeline")
     def api_scenario_timeline(scenario_id: str, year: int = 0, season: str = "", lang: str = "zh"):
         """Return historical events matching the given year+season.

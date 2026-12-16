@@ -163,6 +163,12 @@ class TurnController:
             world_state.territories, season, year, turn_number
         )
 
+        # Land improvements stay with the territory if control changes.
+        for territory in world_state.territories.values():
+            if territory.pending_reclamation_hectares and territory.cultivated_hectares is not None:
+                territory.cultivated_hectares += territory.pending_reclamation_hectares
+                territory.pending_reclamation_hectares = 0
+
         # ── Step 2: Resource production ──
         # Calculate troop counts per territory
         territory_troops = dict.fromkeys(world_state.territories, 0)
@@ -294,6 +300,31 @@ class TurnController:
                 resource_changes[fid] = {"food_delta": 0, "tax_revenue": 0}
             resource_changes[fid]["food_delta"] -= upkeep
             resource_changes[fid]["food_demand"] = resource_changes[fid].get("food_demand", 0) + upkeep
+
+        # Recurring expenses are senior to optional orders. Apply once per
+        # faction and keep unpaid obligations visible without creating debt.
+        if any(territory.cultivated_hectares is not None for territory in world_state.territories.values()):
+            fiscal_population: dict[str, int] = {}
+            for tid, territory in world_state.territories.items():
+                if territory.cultivated_hectares is not None:
+                    fid = territory.owner_id
+                    fiscal_population[fid] = fiscal_population.get(fid, 0) + opening_population[tid]
+            for fid, faction in world_state.factions.items():
+                if not faction.is_active or not is_settled(world_state, fid):
+                    continue
+                changes = resource_changes.setdefault(fid, {"food_delta": 0, "tax_revenue": 0})
+                collected_tax = changes["tax_revenue"] - int(changes.get("off_territory_income", 0))
+                civil, military = self.domestic_engine.recurring_fiscal_costs(
+                    fiscal_population.get(fid, 0), faction.strength_actual, collected_tax
+                )
+                due = civil + military
+                paid = min(max(0, faction.treasury), due)
+                faction.treasury -= paid
+                changes["administration_due"] = civil
+                changes["military_upkeep_due"] = military
+                changes["recurring_treasury_paid"] = paid
+                changes["recurring_treasury_unpaid"] = due - paid
+                changes["treasury_spent"] = changes.get("treasury_spent", 0) + paid
 
         # Record actual unmet rations. Troop/morale penalties are owned by the
         # quarterly penalty phase; civilian mortality was calculated from rations.
@@ -506,6 +537,12 @@ class TurnController:
             )
 
         # ── Step 10: Return TurnResult ──
+        for fid, changes in resource_changes.items():
+            if changes.get("economic_applied"):
+                faction = world_state.factions[fid]
+                faction.last_quarter_food_demand = changes.get("food_demand", 0) + changes.get("food_spent", 0)
+                faction.last_quarter_treasury_spent = changes.get("treasury_spent", 0)
+
         # Build faction snapshots
         faction_snapshots = dict(world_state.factions.items())
 
@@ -864,6 +901,31 @@ class TurnController:
             territory = world_state.territories.get(tid)
             if not territory or territory.owner_id != faction_id:
                 return {**record, "territory": tid, "status": "rejected", "reason": "not_owned"}
+
+            if cmd.params.get("focus") == "reclamation":
+                record["territory"] = tid
+                if territory.cultivated_hectares is None:
+                    return {**record, "status": "rejected", "reason": "farmland_unavailable"}
+                if territory.pending_reclamation_hectares:
+                    return {**record, "status": "rejected", "reason": "reclamation_in_progress"}
+                hectares, treasury_cost, food_cost = self.domestic_engine.plan_reclamation(territory)
+                if not hectares:
+                    return {**record, "status": "rejected", "reason": "no_reclamation_capacity"}
+                if faction.treasury < treasury_cost:
+                    return {**record, "status": "rejected", "reason": "insufficient_treasury"}
+                if faction.food < food_cost:
+                    return {**record, "status": "rejected", "reason": "insufficient_food"}
+
+                faction.treasury -= treasury_cost
+                faction.food -= food_cost
+                territory.pending_reclamation_hectares = hectares
+                changes = resource_changes.setdefault(faction_id, {"food_delta": 0, "tax_revenue": 0})
+                changes["treasury_spent"] = changes.get("treasury_spent", 0) + treasury_cost
+                changes["food_spent"] = changes.get("food_spent", 0) + food_cost
+                return {
+                    **record, "status": "applied", "pending_reclamation_hectares": hectares,
+                    "treasury_delta": -treasury_cost, "food_delta": -food_cost,
+                }
 
             # Calculate development cost
             current_dev = territory.development

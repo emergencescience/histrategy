@@ -242,3 +242,23 @@ treasury_penalties:
 # Territorial/unit recruitment preserves unit costs and resource prerequisites.
 territory_recruitment:
   max_rate: 0.05
+
+# Provisional calibration in current economy units. Land areas are in hectares.
+farmland:
+  hectares_per_resident: 0.55
+  peak_yield_per_hectare: 0.045
+  reclamation_hectares_per_resident: 0.02
+  reclamation_treasury_per_hectare: 0.5
+  reclamation_food_per_hectare: 0.1
+
+# Opening calibration in grams of gold equivalent. Applied to the land-based economy.
+farmland_fiscal:
+  tax_value_multiplier: 0.8
+  tax_seasons:
+    spring: 0.9
+    summer: 1.0
+    autumn: 1.15
+    winter: 0.95
+  administration_per_resident: 0.0015
+  tax_collection_share: 0.36
+  military_per_soldier: 0.052

@@ -737,13 +737,16 @@ class IntentParser:
             )
 
         # Develop
-        if any(kw in text_lower for kw in ("发展", "开发", "建设", "屯田", "修城", "务农", "农耕", "重农", "兴农")):
+        if any(kw in text_lower for kw in ("发展", "开发", "建设", "屯田", "修城", "务农", "农耕", "重农", "兴农", "开垦", "垦荒", "reclaim")):
             tid = self._extract_territory(text) or ""
+            params = {"territory": tid} if tid else {}
+            if tid and any(keyword in text_lower for keyword in ("开垦", "垦荒", "reclaim")):
+                params["focus"] = "reclamation"
             # Allow faction-wide develop (no territory needed — e.g. "推行屯田制")
             commands.append(
                 Command(
                     type="develop",
-                    params={"territory": tid} if tid else {},
+                    params=params,
                     faction_id=faction_id,
                     notes="全域发展" if not tid else "",
                 )

@@ -1,5 +1,8 @@
 """
-History Engine — determines which historical events trigger based on
+Deprecated legacy history engine (compatibility only).
+
+The room server uses deterministic settlement and loads the timeline separately.
+This module determines which historical events trigger based on
 deviation from the historical timeline.
 
 Core formula:
@@ -22,7 +25,7 @@ if TYPE_CHECKING:
 
 
 class HistoryEngine:
-    """Evaluates historical events against the current world state."""
+    """Deprecated: probabilistic history gravity for legacy consumers only."""
 
     def __init__(self, knowledge_path: str):
         """Load knowledge base JSON files from the given path."""
