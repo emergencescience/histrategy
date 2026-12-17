@@ -114,3 +114,56 @@ def test_no_npc_only_still_returns_all_factions(client, monkeypatch):
     turn = r.json()["turns"][0]
     assert "sextus_pompey" in turn["state_changes"]["faction_stats"]
     assert r.json()["npc_only_factions"] == []
+
+
+def test_turns_return_settlement_links_from_the_persisted_receipt(client, monkeypatch):
+    import histrategy.db.models as db
+
+    _wire(monkeypatch, {"sextus_pompey"})
+    captures = [{"territory": "sicilia", "attacker": "octavian", "defender": "sextus_pompey"}]
+    row = {
+        **_TURN_ROW,
+        "macro_delta": json.dumps({"settlement_receipt": {
+            "captures": captures,
+            "policy_events": [
+                {"faction_id": "octavian", "policy_id": "irrigation", "status": "enacted"},
+                {"faction_id": "octavian", "policy_id": "irrigation", "status": "production"},
+                {"faction_id": "sextus_pompey", "policy_id": "irrigation", "status": "enacted"},
+            ],
+        }}),
+    }
+
+    def recent_turns(room_id, limit):
+        assert limit == 1
+        return [row]
+
+    monkeypatch.setattr(db, "get_quarter_turns", recent_turns)
+    response = client.get("/api/rooms/room-x/turns?limit=1")
+    assert response.status_code == 200
+    settlement = response.json()["turns"][0]["settlement"]
+    assert settlement["captures"] == captures
+    assert len(settlement["policy_events"]) == 1
+    assert settlement["policy_events"][0]["name"] == "水利建设"
+
+
+def test_policies_endpoint_uses_live_policy_state_and_blockers(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from histrategy_engine.world import FactionState, Territory, WorldState
+
+    import histrategy.server.room_manager as rm
+
+    faction = FactionState(id="cao", name="Cao", ruler_id="cao", treasury=0, policies={
+        "tax_relief": {"status": "active", "params": {"activated_turn": 2, "expires_turn": None}},
+    })
+    world = WorldState(factions={"cao": faction}, territories={
+        "xuchang": Territory(id="xuchang", name="Xuchang", owner_id="cao")
+    })
+    monkeypatch.setattr(rm, "_get_room", lambda _: SimpleNamespace(world_state=world, scenario="three-kingdoms"))
+    response = client.get("/api/rooms/room-x/policies?faction_id=cao")
+    assert response.status_code == 200
+    entries = {policy["id"]: policy for policy in response.json()["policies"]}
+    assert entries["tax_relief"]["active"] is True
+    assert entries["tax_relief"]["activated_turn"] == 2
+    assert entries["irrigation"]["enactment_blocker"] == "insufficient_treasury"
+    assert client.get("/api/rooms/room-x/policies?faction_id=unknown").status_code == 404

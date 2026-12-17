@@ -1065,6 +1065,7 @@ def _extract_state_changes(
         if not owned:
             owned = list(faction.territories) if getattr(faction, "territories", None) else []
         pop = _settled_population(faction, ws, owned)
+        cultivated = [getattr(ws.territories.get(tid), "cultivated_hectares", None) for tid in owned]
         faction_stats[faction_id] = {
             "population": pop,
             "troops": getattr(faction, "strength_actual", 0),
@@ -1072,6 +1073,8 @@ def _extract_state_changes(
             "treasury": getattr(faction, "treasury", 0),
             "morale": getattr(faction, "morale_actual", 50),
             "territories": len(owned),
+            "loyalty": getattr(faction, "loyalty", None),
+            "cultivated_hectares": sum(cultivated) if owned and all(v is not None for v in cultivated) else None,
             "territory_names": [_resolve_territory_name(tid, ws) for tid in owned],
         }
     changes["faction_stats"] = faction_stats

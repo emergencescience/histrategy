@@ -91,19 +91,31 @@ def policy_error(ws, faction_id: str, action: str, policy_id: str, scenario: str
     return None
 
 
+def policy_catalog_for_faction(ws, faction_id: str, scenario: str = "") -> list[dict]:
+    faction = ws.factions.get(faction_id)
+    if not faction:
+        return []
+    active_ids = set(active_policy_ids(faction))
+    entries = []
+    for pid, definition in POLICY_CATALOG.items():
+        entry = asdict(definition)
+        entry["active"] = pid in active_ids
+        entry["enactment_blocker"] = policy_error(ws, faction_id, "enact_policy", pid, scenario)
+        if entry["active"]:
+            params = faction.policies[pid].get("params") or {}
+            entry["activated_turn"] = params.get("activated_turn")
+            entry["expires_turn"] = params.get("expires_turn")
+        entries.append(entry)
+    return entries
+
+
 def policy_context(ws, faction_id: str, scenario: str = "") -> str:
     """Send IDs, descriptions, costs, effects and current eligibility to a model."""
     import json
 
-    faction = ws.factions.get(faction_id)
-    if not faction:
+    entries = policy_catalog_for_faction(ws, faction_id, scenario)
+    if not entries:
         return ""
-    entries = []
-    for pid, definition in POLICY_CATALOG.items():
-        entry = asdict(definition)
-        entry["active"] = pid in active_policy_ids(faction)
-        entry["enactment_blocker"] = policy_error(ws, faction_id, "enact_policy", pid, scenario)
-        entries.append(entry)
     return (
         "\nPolicy catalog (authoritative mechanics):\n" + json.dumps(entries, ensure_ascii=False)
         + '\nRecommend policies only when useful. Use commands {"type":"enact_policy" or "repeal_policy",'

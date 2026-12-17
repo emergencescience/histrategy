@@ -605,12 +605,12 @@ def create_app(llm_provider: str | None = None) -> Any:
         return get_room_status(room_id, fid)
 
     @app.get("/api/rooms/{room_id}/turns")
-    def api_room_turns(room_id: str):
+    def api_room_turns(room_id: str, limit: int = 10000):
         """Return all quarter_turn records with turn_deltas and policy_state per quarter."""
         from histrategy.db.models import get_policies_by_quarter, get_quarter_turns, get_turn_deltas
         from histrategy.server.room_manager import _get_faction_names, _get_room
 
-        raw_turns = get_quarter_turns(room_id, limit=10000)
+        raw_turns = get_quarter_turns(room_id, limit=max(1, min(limit, 10000)))
 
         # Pre-fetch npc_only faction IDs for filtering
         npc_only_ids: set[str] = set()
@@ -694,6 +694,31 @@ def create_app(llm_provider: str | None = None) -> Any:
                 "policies": policies,
             }
 
+            macro = _safe_json_loads(row.get("macro_delta")) or {}
+            receipt = macro.get("settlement_receipt") if isinstance(macro, dict) else None
+            if isinstance(receipt, dict):
+                from histrategy_engine.policies import POLICY_CATALOG
+
+                policy_events = []
+                for event in receipt.get("policy_events") or []:
+                    if not isinstance(event, dict) or event.get("faction_id") in npc_only_ids:
+                        continue
+                    if event.get("status") not in {"enacted", "revoked", "expired", "rejected"}:
+                        continue
+                    definition = POLICY_CATALOG.get(event.get("policy_id"))
+                    policy_events.append({
+                        "faction_id": event.get("faction_id"),
+                        "policy_id": event.get("policy_id"),
+                        "status": event.get("status"),
+                        "reason": event.get("reason"),
+                        "name": definition.name if definition else None,
+                        "name_en": definition.name_en if definition else None,
+                    })
+                turn["settlement"] = {
+                    "captures": receipt.get("captures", []),
+                    "policy_events": policy_events,
+                }
+
             # Merge faction stats — only if not already present from turn save
             # (V3 _extract_state_changes now embeds faction_stats directly)
             try:
@@ -747,6 +772,19 @@ def create_app(llm_provider: str | None = None) -> Any:
             "faction_names": fnames,
             "npc_only_factions": sorted(npc_only_ids) if npc_only_ids else [],
         }
+
+    @app.get("/api/rooms/{room_id}/policies")
+    def api_room_policies(room_id: str, faction_id: str):
+        from fastapi import HTTPException
+        from histrategy_engine.policies import policy_catalog_for_faction
+
+        from histrategy.server.room_manager import _get_room
+
+        room = _get_room(room_id)
+        world = getattr(room, "world_state", None)
+        if world is None or faction_id not in world.factions:
+            raise HTTPException(status_code=404, detail="Room or faction unavailable")
+        return {"policies": policy_catalog_for_faction(world, faction_id, room.scenario)}
 
     @app.get("/api/rooms/{room_id}/state")
     def api_room_state(room_id: str):

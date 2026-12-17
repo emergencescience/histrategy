@@ -663,58 +663,37 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
     except Exception:
         status["power_ranking"] = []
 
-    # ── Territory ownership + population for sandbox map (real-time) ──
-    # territory_owners: {city_id: faction_id} — live ownership, survives restart
-    # territory_populations: {city_id: population} — per-city size for map labels
+    # Read ownership from the settled snapshot and city details from the live world.
+    quarter_no = status.get("quarter", 0)
     try:
-        from histrategy.db.models import get_latest_game_states
-
-        territory_owners: dict[str, str] = {}
-        territory_populations: dict[str, int] = {}
-
-        # Use locally-captured quarter/scenario — `room` may have been
-        # reassigned to None by the power-ranking block above.
-        quarter_no = status.get("quarter", 0)
-        scenario_id = status.get("scenario", "three-kingdoms")
-
-        # Live ownership comes only from this quarter's game_state snapshot.
-        # Scenario owners are never a fallback after a room has started.
-        try:
-            territory_owners = _current_quarter_territory_ownership(room, quarter_no)
-        except ValueError as exc:
-            status["ownership_error"] = str(exc)
-            territory_owners = {}
-            if quarter_no > 0:
-                logger.error("[room=%s] Current-quarter ownership unavailable: %s", room_id, exc)
-
-        # Baseline per-city population is display metadata, not ownership truth.
-        #    Read territories.json via a CWD-relative path (like the characters
-        #    endpoint). ScenarioLoader resolves relative to __file__, which
-        #    breaks when the package is installed outside the CWD on prod.
-        try:
-            import os as _os
-
-            terr_path = _os.path.join("scenarios", scenario_id, "knowledge", "territories.json")
-            if not _os.path.exists(terr_path):
-                terr_path = _os.path.join("scenarios", "three-kingdoms", "knowledge", "territories.json")
-            if _os.path.exists(terr_path):
-                with open(terr_path, encoding="utf-8") as f:
-                    terr_data = _json.load(f)
-                for t in terr_data:
-                    tid = t.get("id", "")
-                    if not tid:
-                        continue
-                    pop = t.get("population", 0) or 0
-                    if pop:
-                        territory_populations[tid] = pop
-        except Exception as e:
-            logger.debug("[room=%s] Territory owners lookup failed (display only): %s", room.id, e)
-
-        status["territory_owners"] = territory_owners
-        status["territory_populations"] = territory_populations
-    except Exception:
+        status["territory_owners"] = _current_quarter_territory_ownership(room, quarter_no)
+    except ValueError as exc:
+        status["ownership_error"] = str(exc)
         status["territory_owners"] = {}
-        status["territory_populations"] = {}
+        if quarter_no > 0:
+            logger.error("[room=%s] Current-quarter ownership unavailable: %s", room_id, exc)
+
+    world = getattr(room, "world_state", None)
+    city_details = {}
+    if world is not None:
+        stationed_troops: dict[str, int] = {}
+        for army in world.armies.values():
+            territory = world.territories.get(army.location)
+            if territory is not None and territory.owner_id == army.faction_id:
+                stationed_troops[army.location] = stationed_troops.get(army.location, 0) + army.total_troops
+        for tid, territory in world.territories.items():
+            owner = world.factions.get(territory.owner_id)
+            garrison = stationed_troops.get(tid, 0)
+            if not _is_settled_faction(world, territory.owner_id) and tid not in stationed_troops:
+                garrison = territory.garrison
+            city_details[tid] = {
+                "population": territory.population,
+                "garrison": garrison,
+                "fortification": territory.fortification,
+                "owner_food": owner.food if owner else None,
+            }
+    status["territory_details"] = city_details
+    status["territory_populations"] = {tid: city["population"] for tid, city in city_details.items()}
 
     return status
 
