@@ -3,7 +3,7 @@
 import pytest
 
 from histrategy.llm.advisor import StrategicAdvisor
-from histrategy.llm.prompt_loader import load_prompt
+from histrategy.llm.prompt_loader import _load_prompt
 
 
 @pytest.mark.parametrize(
@@ -12,7 +12,7 @@ from histrategy.llm.prompt_loader import load_prompt
 def test_scenario_prompt_selected(scenario, marker):
     advisor = StrategicAdvisor(None, scenario=scenario)
     assert marker in advisor._system_prompt
-    assert advisor._system_prompt == load_prompt("advisor.md", scenario)
+    assert advisor._system_prompt == _load_prompt("advisor.md", scenario)
 
 
 @pytest.mark.parametrize("scenario,marker", [("rome-triumvirate", "Roman Republic"), ("nanming", "Ming–Qing")])
@@ -22,4 +22,4 @@ def test_english_prompt_selected(scenario, marker):
 
 def test_prompt_loader_rejects_cross_directory_paths():
     with pytest.raises(ValueError):
-        load_prompt("advisor.md", "../three-kingdoms")
+        _load_prompt("advisor.md", "../three-kingdoms")

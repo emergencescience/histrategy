@@ -363,6 +363,15 @@ class TestCharacterRelationships:
 
 
 class TestClimateSystem:
+    def test_quarter_has_at_most_one_disaster_and_is_order_independent(self):
+        cs = ClimateSystem()
+        territories = {str(i): Territory(id=str(i), name=str(i), climate_zone="central") for i in range(50)}
+        for turn in range(1, 10):
+            events = cs.roll_all(territories, Season.SUMMER, 207, turn)
+            assert set(events) == set(territories)
+            assert sum(event.food_modifier < 1 for event in events.values()) <= 1
+            assert events == cs.roll_all(dict(reversed(list(territories.items()))), Season.SUMMER, 207, turn)
+
     def test_seeded_deterministic(self):
         cs = ClimateSystem()
         territory = Territory(id="test", name="测试", climate_zone="central")

@@ -135,6 +135,7 @@ def test_narrative_sse_coalesces_text_and_preserves_saved_chronicle(client, monk
     room_id = _start(client)
     assert _command(client, room_id)["ok"]
     with client.stream("GET", f"/api/rooms/{room_id}/narrative-live-stream", params={"quarter": 1}) as response:
+        assert "no-transform" in response.headers["cache-control"]
         frames = [line[6:] for line in response.iter_lines() if line.startswith("data: ")]
     assert frames.pop() == "[DONE]"
     chunks = [json.loads(frame) for frame in frames]
@@ -143,6 +144,32 @@ def test_narrative_sse_coalesces_text_and_preserves_saved_chronicle(client, monk
     assert len(chunks) < len(text) / 10
     saved = models.get_quarter_turns(room_id, 1)[0]
     assert json.loads(saved["narratives"])["global"] == text
+
+
+def test_background_chronicle_uses_one_streaming_model_call_and_replays_saved_text(client, monkeypatch):
+    calls = []
+    start = turn_narrative.start_narrative
+
+    class Model:
+        is_available = True
+
+        def chat_stream(self, messages, **kwargs):
+            calls.append((messages, kwargs))
+            yield "本季诸侯各守其境。"
+            yield "天下暂无城池易手。"
+
+    monkeypatch.setattr(turn_narrative, "start_narrative", lambda room, ctx, _llm: start(room, ctx, Model()))
+    room_id = _start(client)
+    assert _command(client, room_id)["ok"]
+    assert _read_stream(client, room_id, 1) == "本季诸侯各守其境。天下暂无城池易手。"
+    assert _read_stream(client, room_id, 1) == "本季诸侯各守其境。天下暂无城池易手。"
+    assert len(calls) == 1
+    messages, kwargs = calls[0]
+    assert kwargs["metadata"]["category"] == "global_narrative"
+    assert "本季无城池归属变更" in messages[1]["content"]
+    assert "各势力策令（意图" not in messages[1]["content"]
+    row = models.get_quarter_turns(room_id, 1)[0]
+    assert json.loads(row["narratives"])["global"] == "本季诸侯各守其境。天下暂无城池易手。"
 
 
 def _persist_defend_proposal(room_id):
@@ -248,7 +275,6 @@ def test_sun_quan_council_to_chronicle(client, monkeypatch):
          "commands": [{"type": action, "params": {"territory": "jianye"}}]}
         for tier, title, decision, action in [
             ("top", "务农", "在建业发展农业", "develop"),
-            ("bottom", "固守", "固守建业", "defend"),
             ("custom", "安民", "在建业发展农业", "develop"),
         ]
     ]
@@ -286,7 +312,7 @@ def test_json_and_sse_advisor_share_model_prompts_and_persist_proposals(client, 
     payload = {"analysis_markdown": "Hold the line.", "plans": [
         {"tier": tier, "title": tier, "decision": "Defend Xinye",
          "commands": [{"type": "defend", "params": {"territory": "xinye"}}]}
-        for tier in ("top", "bottom", "custom")
+        for tier in ("top", "custom")
     ]}
 
     def chat_stream(messages, **kwargs):
@@ -308,4 +334,4 @@ def test_json_and_sse_advisor_share_model_prompts_and_persist_proposals(client, 
     assert result["analysis"] == frame["analysis"] == "Hold the line."
     assert result["strategies"][0]["command"] == frame["strategies"][0]["command"]
     assert result["strategies"][0]["suggestion_id"] != frame["strategies"][0]["suggestion_id"]
-    assert len(connection.execute("SELECT * FROM council_proposal WHERE room_id=?", (room,))) == 6
+    assert len(connection.execute("SELECT * FROM council_proposal WHERE room_id=?", (room,))) == 4

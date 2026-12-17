@@ -37,6 +37,33 @@ def continuity(room_id, quarter):
     return history
 
 
+def _major_disaster(ws, owners_before, climate):
+    """Rank by population-weighted potential harvest impact within a faction."""
+    from histrategy_engine.world import ClimateEvent, is_settled
+
+    population = {}
+    affected = {}
+    for tid, owner in owners_before.items():
+        territory = ws.territories.get(tid)
+        if owner and territory and is_settled(ws, owner):
+            population[owner] = population.get(owner, 0) + territory.population
+    for row in climate:
+        tid = row["territory"]
+        owner = owners_before.get(tid)
+        territory = ws.territories.get(tid)
+        event = ClimateEvent(row["event"])
+        if owner and territory and population.get(owner, 0) and event.food_modifier < 1:
+            affected.setdefault((owner, event), []).append(territory)
+
+    candidates = []
+    for (owner, event), territories in affected.items():
+        impact = sum(t.population for t in territories) * (1 - event.food_modifier) / population[owner]
+        ordered = sorted(territories, key=lambda t: (-t.population, t.id))
+        candidates.append({"faction": owner, "event": event.value, "impact": impact,
+                           "territories": [t.id for t in ordered[:3]], "territory_count": len(ordered)})
+    return max(candidates, key=lambda row: (row["impact"], row["faction"], row["event"]), default=None)
+
+
 def collect(ws, before, owners_before, baseline, *, morale_threshold=None, prior=None, npc_outcomes=None,
             development_before=None, penalty_plans=None):
     after = snapshot(ws)
@@ -81,6 +108,24 @@ def collect(ws, before, owners_before, baseline, *, morale_threshold=None, prior
         for tid, event in (getattr(baseline, "climate_events", {}) or {}).items()
         if getattr(event, "value", event) in {"drought", "flood", "pestilence", "bumper_harvest", "cold_wave"}
     ]
+    warnings = []
+    for fid, changes in (getattr(baseline, "resource_changes", {}) or {}).items():
+        state = after.get(fid)
+        if not state or not state["active"] or changes.get("economic_applied") is False:
+            continue
+        demand = changes.get("food_demand", 0)
+        if 0 < state["food"] < demand and state["food"] < before.get(fid, state)["food"]:
+            warnings.append({"faction": fid, "kind": "low_food", "stock": state["food"], "demand": demand})
+        expenses = changes.get("administration_due", 0) + changes.get("military_upkeep_due", 0)
+        if 0 < state["treasury"] < expenses and state["treasury"] < before.get(fid, state)["treasury"]:
+            warnings.append({"faction": fid, "kind": "low_treasury", "stock": state["treasury"], "demand": expenses})
+        if changes.get("recurring_treasury_unpaid", 0) > 0:
+            warnings.append({"faction": fid, "kind": "unpaid_expenses", "value": changes["recurring_treasury_unpaid"]})
+    from histrategy_engine.world import is_settled
+
+    for fid, state in after.items():
+        if state["active"] and is_settled(ws, fid) and fid in owners_before.values() and state["morale"] < 40:
+            warnings.append({"faction": fid, "kind": "low_morale", "value": state["morale"]})
     for fid, changes in (getattr(baseline, "resource_changes", {}) or {}).items():
         if changes.get("famine_occurred"):
             crises.append({"faction": fid, "kind": "famine"})
@@ -93,7 +138,8 @@ def collect(ws, before, owners_before, baseline, *, morale_threshold=None, prior
     return {
         "commands": list(getattr(baseline, "command_outcomes", []) or []) + list(npc_outcomes or []),
         "diplomacy": diplomacy, "crises": crises, "policies": policies,
-        "climate": climate, "characters": characters, "continuity": prior or [], "penalties": penalties,
+        "climate": climate, "major_disaster": _major_disaster(ws, owners_before, climate),
+        "warnings": warnings, "characters": characters, "continuity": prior or [], "penalties": penalties,
         "negotiations": [
             {key: event[key] for key in ("type", "source", "target") if key in event}
             for event in (getattr(baseline, "diplomatic_events", []) or [])

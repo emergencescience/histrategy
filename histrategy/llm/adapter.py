@@ -303,6 +303,11 @@ class LLMAdapter:
                         delta = data["choices"][0].get("delta", {})
                         content = delta.get("content", "")
                         if content:
+                            if not full_content:
+                                self._logger.info(
+                                    "LLM chat_stream first delta: call_id=%s category=%s latency=%.2fs",
+                                    stream_log_id, (metadata or {}).get("category"), time.perf_counter() - start_time,
+                                )
                             yield content
                     except (json.JSONDecodeError, KeyError, IndexError):
                         continue

@@ -484,7 +484,9 @@ class IntentParser:
                 )], getattr(ws, "turn", 1))
                 failure = next((e for e in events if e["status"] == "rejected"), None)
                 if failure:
-                    self._validation_warnings.append(f"{cmd_type}: {failure['reason']}")
+                    self._validation_warnings.append(
+                        f"{cmd_type}: {failure['reason']} (policy_id={policy_params.get('policy_id')!r})"
+                    )
                     continue
             tid = None
             if hasattr(cmd, "params"):

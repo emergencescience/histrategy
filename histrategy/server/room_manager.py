@@ -1796,7 +1796,7 @@ def _save_quarter(room, decisions, result):
 
 
 def _ensure_narrative_fallback(room, decisions, result):
-    """Persist the same deterministic report used by the live stream."""
+    """Persist a deterministic report before asynchronous prose generation."""
     from histrategy.llm.narrative import NarrativeEngine
 
     engine = NarrativeEngine(
@@ -1819,24 +1819,9 @@ def _ensure_narrative_fallback(room, decisions, result):
 def _collect_quarter_tokens(room_id: str, quarter_number: int) -> dict | None:
     """Aggregate total_tokens from llm_call_log for a specific quarter."""
     try:
-        from histrategy.db.connection import execute
+        from histrategy.db.models import get_quarter_token_usage
 
-        rows = execute(
-            "SELECT SUM(total_tokens) as total, "
-            "SUM(prompt_tokens) as prompt, "
-            "SUM(completion_tokens) as completion, "
-            "COUNT(*) as calls "
-            "FROM llm_call_log "
-            "WHERE room_id = ? AND quarter_number = ?",
-            (room_id, quarter_number),
-        )
-        if rows and rows[0]["total"]:
-            return {
-                "total_tokens": rows[0]["total"],
-                "prompt_tokens": rows[0]["prompt"],
-                "completion_tokens": rows[0]["completion"],
-                "llm_calls": rows[0]["calls"],
-            }
+        return get_quarter_token_usage(room_id, quarter_number)
     except Exception as e:
         logger.debug("Token usage lookup failed (non-critical): %s", e)
     return None

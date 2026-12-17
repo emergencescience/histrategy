@@ -1,8 +1,6 @@
 """Localized projection of persisted narrative evidence."""
 from __future__ import annotations
 
-from histrategy.llm.narrative_names import build_character_name_index, character_display_name
-
 
 def render_evidence(evidence, ws, faction, territory, is_en):
     sections = []
@@ -67,6 +65,22 @@ def render_evidence(evidence, ws, faction, territory, is_en):
         f"- {faction(r['faction'])}: {label(r['kind'], crisis_names.get(r['kind'], r['kind']))}"
         + (f" ({r['value']})" if "value" in r else "") for r in evidence.get("crises", [])
     ])
+    warnings = []
+    for row in evidence.get("warnings", []):
+        kind = row["kind"]
+        if kind == "low_food":
+            detail = label("falling grain reserves", "粮草告警：存粮下降")
+        elif kind == "low_treasury":
+            detail = label("falling fiscal reserves", "财政告警：府库下降")
+        elif kind == "low_morale":
+            detail = label("low morale", "士气告警") + f" {row['value']}/100"
+        else:
+            detail = label("unpaid recurring expenses", "经常性开支欠付") + f" {row['value']:,}"
+        if "stock" in row:
+            detail += label(f" ({row['stock']:,} vs this season's demand {row['demand']:,})",
+                            f"（余量 {row['stock']:,}，本季需求 {row['demand']:,}）")
+        warnings.append(f"- {faction(row['faction'])}: {detail}")
+    add("Faction risk alerts (observed, not forecasts)", "各势力风险预警（实测，非预测）", warnings)
     policies = []
     for r in evidence.get("policies", []):
         if r["kind"] == "tax_rate":
@@ -87,21 +101,15 @@ def render_evidence(evidence, ws, faction, territory, is_en):
         penalty_rows.append(f"- {faction(r['faction'])}: {losses}")
     add("Recorded fiscal and food penalties", "财政与粮食惩罚实录", penalty_rows)
     weather = {"drought": "旱灾", "flood": "洪灾", "pestilence": "疫病", "bumper_harvest": "丰收", "cold_wave": "寒潮"}
-    add("Recorded climate events", "天时气候", [
-        f"- {territory(r['territory'])}: {label(r['event'], weather[r['event']])}"
-        for r in evidence.get("climate", [])
-    ])
-    index = build_character_name_index(ws)
-    characters = []
-    for r in evidence.get("characters", []):
-        name = character_display_name(r.get("character_id"), index, is_en)
-        if not name:
-            continue
-        if r["type"] == "defection" and r.get("new_faction"):
-            characters.append(f"- {name}: {label('defected to', '叛逃至')} {faction(r['new_faction'])}")
-        elif "delta" in r:
-            characters.append(f"- {name}: {label('loyalty', '忠诚')} {r['delta']:+g}")
-    add("Recorded character changes", "人物变易", characters)
+    disaster = evidence.get("major_disaster")
+    if disaster:
+        locations = ", ".join(territory(tid) for tid in disaster["territories"])
+        more = disaster["territory_count"] - len(disaster["territories"])
+        if more:
+            locations += label(f" and {more} other territories", f"等{disaster['territory_count']}处")
+        add("Major disaster", "重大灾情", [
+            f"- {faction(disaster['faction'])} · {locations}: {label(disaster['event'], weather[disaster['event']])}"
+        ])
     history = []
     for r in evidence.get("continuity", []):
         facts = [f"{territory(c['territory'])}: {faction(c['defender'])} → {faction(c['attacker'])}"

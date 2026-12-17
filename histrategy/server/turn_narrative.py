@@ -64,7 +64,7 @@ def _generate(job: NarrativeJob, room: GameRoom, quarter: int, context: dict, ll
     try:
         saved = _read_narratives(*key)
         language = getattr(room, "metadata", {}).get("lang", "zh")
-        engine = NarrativeEngine(language=language, scenario=room.scenario)
+        engine = NarrativeEngine(llm, language=language, scenario=room.scenario)
         decisions = context["all_decisions"]
         for chunk in engine.generate_global_narrative_stream(
             ws=room.world_state,

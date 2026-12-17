@@ -71,7 +71,7 @@ def test_english_system_prompt_pins_the_language():
     """英文 system prompt 必须显式规定输出语言，否则模型会漂回中文。"""
     txt = (PROMPTS / "advisor_en.md").read_text(encoding="utf-8")
     assert re.search(r"Language\s*\(STRICT\)", txt), "缺少语言铁律小节"
-    assert "including the `Decree:` line" in txt or "Decree" in txt
+    assert "Every player-facing field" in txt
     assert "English" in txt
 
 
