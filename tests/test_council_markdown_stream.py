@@ -130,6 +130,7 @@ def test_player_goal_varies_only_the_user_message(council):
         captured.append((messages, kwargs["response_format"]))
         data = json.loads(json.dumps(base_data))
         if "custom_marker" in messages[1]["content"]:
+            data["plans"].pop()
             data["plans"].append({
                 "tier": "custom", "title": "Custom", "decision": "Rest",
                 "commands": [{"type": "rest", "params": {}}],
@@ -141,7 +142,8 @@ def test_player_goal_varies_only_the_user_message(council):
     for goal in ("", "  custom_marker: improve food  ", "   "):
         list(generate_proposals(advisor, room, "shu", {}, {}, "Advise me", goal))
     assert captured[0][0][0] == captured[1][0][0] == captured[2][0][0]
-    assert captured[0][1] == captured[1][1] == captured[2][1]
+    assert captured[0][1] == captured[2][1]
+    assert captured[0][1] != captured[1][1]
     assert "custom_marker" not in captured[1][0][0]["content"]
     assert captured[1][0][1]["content"].endswith('"custom_marker: improve food"')
     assert captured[0][0][1]["content"].endswith("null")
@@ -149,7 +151,7 @@ def test_player_goal_varies_only_the_user_message(council):
 
 
 @pytest.mark.parametrize("repair_fails,world_changes", [(False, False), (True, False), (False, True)])
-def test_semantic_repair_is_bounded_and_preserves_valid_choices(council, repair_fails, world_changes):
+def test_semantic_repair_is_bounded_and_preserves_valid_choices(council, repair_fails, world_changes, caplog):
     from jsonschema import validate
 
     room, data = council
@@ -166,8 +168,10 @@ def test_semantic_repair_is_bounded_and_preserves_valid_choices(council, repair_
     def repair(messages, **kwargs):
         calls.append((messages, kwargs))
         assert 'policy_already_active' in messages[1]['content']
+        assert 'agricultural_settlement' in messages[1]['content']
         result = {'plans': [data['plans'][1] if repair_fails else repaired]}
-        validate(result, kwargs['response_format']['json_schema']['schema'])
+        if not repair_fails:
+            validate(result, kwargs['response_format']['json_schema']['schema'])
         if world_changes:
             room.world_state.factions['shu'].food += 1
         return result
@@ -188,10 +192,32 @@ def test_semantic_repair_is_bounded_and_preserves_valid_choices(council, repair_
         assert ''.join(f for f in frames if isinstance(f, str)) == data['analysis_markdown']
         assert len(connection.execute('SELECT * FROM council_proposal')) == 2
     assert len(calls) == 1
+    assert 'policy_already_active' in caplog.text
+    assert 'agricultural_settlement' in caplog.text
+    assert 'tier=bottom' in caplog.text
+
+
+def test_generation_schema_limits_policy_ids_to_current_choices(council):
+    from histrategy.server.council import _generation_schema, proposal_schema
+
+    room, _ = council
+    faction = room.world_state.factions['shu']
+    faction.treasury = 1000
+    faction.policies = {'tax_relief': {'status': 'active', 'params': {}}}
+    schema = _generation_schema(proposal_schema(room), room, 'shu')
+    commands = schema['properties']['plans']['items']['properties']['commands']['items']['anyOf']
+    policy_ids = {
+        action['properties']['type']['enum'][0]: action['properties']['params']['properties']['policy_id']['enum']
+        for action in commands if 'policy_id' in action['properties']['params']['properties']
+    }
+    assert 'tax_relief' not in policy_ids['enact_policy']
+    assert 'emergency_taxation' in policy_ids['enact_policy']  # Repeal tax relief first.
+    assert policy_ids['repeal_policy'] == ['tax_relief']
 
 
 def test_missing_custom_choice_is_generated_by_one_bounded_repair(council):
     room, data = council
+    data["plans"].pop()
     calls = []
     def repair(messages, **kwargs):
         calls.append(messages)
@@ -205,4 +231,4 @@ def test_missing_custom_choice_is_generated_by_one_bounded_repair(council):
     frames = list(generate_proposals(advisor, room, 'shu', {}, {}, 'Advice', 'My goal'))
     assert frames[-1]['custom']['structured_commands'] == [{'type': 'rest', 'params': {}}]
     assert len(calls) == 1
-    assert len(connection.execute('SELECT * FROM council_proposal')) == 3
+    assert len(connection.execute('SELECT * FROM council_proposal')) == 2

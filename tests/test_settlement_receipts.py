@@ -131,12 +131,13 @@ def test_receipt_projection_is_shared_by_stream_and_saved_narrative(strength, ex
         is_available = True
 
         def chat(self, messages, **_kwargs):
-            prompts.append(messages)
-            return "Court messengers reported good weather."
+            pytest.fail("The deterministic fallback must not invoke the model")
 
         def chat_stream(self, messages, **_kwargs):
             prompts.append(messages)
-            yield "Court messengers reported good weather."
+            assert _kwargs["metadata"]["category"] == "global_narrative"
+            yield "Court messengers report: "
+            yield expected
 
     engine = NarrativeEngine(llm_adapter=FakeLLM(), language="en")
     saved = engine.generate_global_narrative(ws, {}, SimpleNamespace(battles=[]), delta, settlement_receipt=receipt)
@@ -149,8 +150,9 @@ def test_receipt_projection_is_shared_by_stream_and_saved_narrative(strength, ex
             settlement_receipt=receipt,
         )
     )
-    assert saved == streamed
-    assert prompts == []
+    assert streamed == "Court messengers report: " + expected
+    assert len(prompts) == 1
+    assert prompts[0][1]["content"] == saved
     assert expected in saved
     assert "captured city" not in str(prompts)
     assert "conquered" not in str(prompts)
@@ -160,6 +162,29 @@ def test_receipt_projection_is_shared_by_stream_and_saved_narrative(strength, ex
     ws.factions["attacker"].strength_actual = 1
     assert frozen_strength > 1
     assert receipt_narrative_facts(receipt, ws)["faction_states"]["attacker"]["strength"] == frozen_strength
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_failed_narrative_stream_delivers_settlement_fallback(partial):
+    ws = _battle_world()
+    receipt = build_settlement_receipt(ws, 1, {"home": "attacker", "city": "defender"})
+
+    class FailingModel:
+        is_available = True
+
+        def chat_stream(self, *_args, **_kwargs):
+            if partial:
+                yield "本季战报"
+            raise TimeoutError("provider stopped")
+
+    engine = NarrativeEngine(FailingModel())
+    report = engine.generate_global_narrative(ws, {}, None, settlement_receipt=receipt)
+    streamed = "".join(engine.generate_global_narrative_stream(ws, {}, None, settlement_receipt=receipt))
+    if partial:
+        assert streamed.startswith("本季战报\n\n【史官战报中断")
+        assert streamed.endswith(report)
+    else:
+        assert streamed == report
 
 
 def test_receipt_and_ownership_survive_restart_and_next_quarter(client, monkeypatch):
@@ -468,7 +493,8 @@ def test_v2_api_settlement_and_readable_narrative(client, monkeypatch):
     assert "battle_results" not in delta
     ws = models.load_room(room_id).world_state
     prompt = build_global_narrative_prompt(ws, {"shu": "固守新野"}, None, receipt)
-    assert "策令（意图，不代表已执行）" in prompt
+    assert "策令（意图，不代表已执行）" not in prompt
+    assert "固守新野" not in prompt
     assert "最终归属" not in prompt
     assert "本季无城池归属变更" in prompt
     assert "graph_check" not in prompt
@@ -586,6 +612,36 @@ def test_narrative_evidence_is_frozen_and_localized():
     f.tax_rate = 0.6
     assert build_global_narrative_prompt(ws, {}, None, receipt) == prompt
     assert "Recorded order outcomes" in build_global_narrative_prompt(ws, {}, None, receipt, is_en=True)
+
+
+def test_narrative_selects_one_major_disaster_and_neutral_risk_alerts():
+    from histrategy_engine.world import ClimateEvent
+
+    from histrategy.engine.narrative_evidence import collect, snapshot
+    from histrategy.llm.narrative_context import build_global_narrative_prompt
+
+    ws = _battle_world()
+    ws.territories["hamlet"] = Territory(id="hamlet", name="Hamlet", owner_id="attacker", population=10)
+    owners = {tid: t.owner_id for tid, t in ws.territories.items()}
+    before = snapshot(ws)
+    ws.factions["attacker"].food = 50
+    ws.factions["defender"].morale_actual = 30
+    baseline = SimpleNamespace(
+        climate_events={"home": ClimateEvent.DROUGHT, "city": ClimateEvent.PESTILENCE,
+                        "hamlet": ClimateEvent.FLOOD},
+        resource_changes={"attacker": {"food_demand": 500, "economic_applied": True}},
+    )
+    evidence = collect(ws, before, owners, baseline)
+    assert len(evidence["climate"]) == 3
+    assert evidence["major_disaster"]["event"] == "pestilence"
+    assert {r["kind"] for r in evidence["warnings"]} == {"low_food", "low_morale"}
+    assert {r["faction"] for r in evidence["warnings"]} == {"attacker", "defender"}
+    receipt = build_settlement_receipt(ws, 1, owners)
+    receipt["narrative_evidence"] = evidence
+    prompt = build_global_narrative_prompt(ws, {"attacker": "raw player text"}, None, receipt, is_en=True)
+    assert "raw player text" not in prompt
+    assert "pestilence" in prompt and "drought" not in prompt and "flood" not in prompt
+    assert "falling grain reserves" in prompt and "low morale" in prompt
 
 
 def test_persisted_receipt_contains_evidence_and_prior_quarter(client):

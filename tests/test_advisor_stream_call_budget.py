@@ -21,6 +21,7 @@ def proposal_payload(goal):
          "commands": [{"type": "defend", "params": {"territory": "xinye"}}]},
     ]
     if goal:
+        plans.pop()
         plans.append({"tier": "custom", "title": "先安民", "decision": "新野发展农业，不募兵",
                       "commands": [{"type": "develop", "params": {"territory": "xinye"}}]})
     return {"analysis_markdown": "### 局势\n宜先**固守**，务农养民。", "plans": plans}
@@ -86,6 +87,7 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
                 },
             ) as response:
                 assert response.status_code == 200
+                assert "no-transform" in response.headers["cache-control"]
                 frames = [line.removeprefix("data: ") for line in response.iter_lines() if line.startswith("data: ")]
         assert frames[-1] == "[DONE]"
         assert len(calls) == 1 and calls[0]["stream"] is True
@@ -98,13 +100,13 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
             structured = next(
                 frame for frame in decoded if isinstance(frame, dict) and frame.get("type") == "strategies"
             )
-            assert len(structured["strategies"]) == 2
+            assert len(structured["strategies"]) == (1 if goal else 2)
             if goal:
                 assert len(structured["custom"]["structured_commands"]) == 1
             else:
                 assert structured["custom"] is None
             saved = connection.execute("SELECT * FROM council_proposal")
-            assert len(saved) == (3 if goal else 2)
+            assert len(saved) == 2
             assert structured["strategies"][0]["suggestion_id"] in {p["id"] for p in saved}
             assert json.loads(saved[0]["commands"])[0]["type"] in {"develop", "defend"}
         if provider_fails or invalid:

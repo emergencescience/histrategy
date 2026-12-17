@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 from .prompt_loader import ADVISOR_SYSTEM as ADVISOR_SYSTEM
 from .prompt_loader import ADVISOR_SYSTEM_EN as ADVISOR_SYSTEM_EN
-from .prompt_loader import load_prompt
+from .prompt_loader import advisor_system
 
 
 @dataclass
@@ -32,7 +32,7 @@ class StrategicAdvisor:
         self._llm = llm
         self._language = language
         self._is_en = language.startswith("en")
-        self._system_prompt = load_prompt("advisor_en.md" if self._is_en else "advisor.md", scenario)
+        self._system_prompt = advisor_system(scenario, self._is_en)
 
     @property
     def is_available(self) -> bool:

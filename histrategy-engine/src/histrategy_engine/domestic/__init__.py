@@ -174,8 +174,16 @@ class ClimateSystem:
     def roll_all(
         self, territories: dict[str, Territory], season: Season, year: int, turn: int
     ) -> dict[str, ClimateEvent]:
-        """Roll climate for all territories."""
-        return {tid: self.roll_climate(t, season, year, turn) for tid, t in territories.items()}
+        """Roll local weather but settle at most one adverse event worldwide per quarter."""
+        events = {tid: self.roll_climate(t, season, year, turn) for tid, t in territories.items()}
+        disasters = sorted(tid for tid, event in events.items() if event.food_modifier < 1)
+        if len(disasters) > 1:
+            rng = _seeded_random(f"quarter-disaster:{year}:{season.value}:{turn}")
+            selected = rng.choice(disasters)
+            for tid in disasters:
+                if tid != selected:
+                    events[tid] = ClimateEvent.NORMAL
+        return events
 
 
 # ─── Domestic calculations ─────────────────────────────────────

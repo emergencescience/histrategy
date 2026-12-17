@@ -167,22 +167,11 @@ def test_old_three_option_output_still_parses():
     assert build_structured_advice(old)["custom"] is None
 
 
-def test_prompts_require_the_fourth_block():
-    """两个 system prompt 都必须含第 4 块规则，且覆盖三种输入形态。"""
-    cn = (PROMPTS / "advisor.md").read_text(encoding="utf-8")
-    assert "玩家决策解析（第四块" in cn
-    for kw in ("明确命令", "模糊意图", "提问", "不要复述"):
-        assert kw in cn, f"中文 prompt 缺少: {kw}"
-    en = (PROMPTS / "advisor_en.md").read_text(encoding="utf-8")
-    assert "Player's Plan (fourth block" in en
-    for kw in ("Explicit order", "Vague intent", "Question", "Do not paraphrase"):
-        assert kw in en, f"英文 prompt 缺少: {kw}"
-
-
-def test_council_contract_requests_custom_plan_only_for_goal():
-    src = (REPO / "histrategy" / "server" / "council.py").read_text(encoding="utf-8")
-    assert "exactly one custom plan only if the player" in src
-    assert "provided a goal" in src
+def test_prompts_require_two_goal_dependent_choices():
+    for prompt in ("advisor.md", "advisor_en.md"):
+        text = (PROMPTS / prompt).read_text(encoding="utf-8")
+        for key in ("Player goal", "`top`", "`bottom`", "`custom`", "`analysis_markdown`", "`plans`"):
+            assert key in text
 
 
 def _frontend_parser_js(tmp: Path) -> str | None:

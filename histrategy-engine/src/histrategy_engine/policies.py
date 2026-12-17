@@ -117,11 +117,13 @@ def policy_context(ws, faction_id: str, scenario: str = "") -> str:
     if not entries:
         return ""
     return (
-        "\nPolicy catalog (authoritative mechanics):\n" + json.dumps(entries, ensure_ascii=False)
-        + '\nRecommend policies only when useful. Use commands {"type":"enact_policy" or "repeal_policy",'
+        '\nRecommend policies only when useful. Use commands {"type":"enact_policy" or "repeal_policy",'
         ' "params":{"policy_id":"catalog ID"}}. Repeal a conflicting active policy first. '
+        "Active policies continue automatically until expiry or repeal. Never enact them again to maintain them. "
+        "Check active and enactment_blocker before issuing any policy command. "
         "Costs are paid once; effects start this settlement. No action is also valid. "
         "Never invent policy IDs or numeric effects. Explain selected policies in the decision.\n"
+        "\nPolicy catalog (authoritative mechanics):\n" + json.dumps(entries, ensure_ascii=False)
     )
 
 

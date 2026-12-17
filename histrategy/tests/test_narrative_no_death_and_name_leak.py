@@ -55,7 +55,7 @@ def _ws(territories=None, characters=None):
 # ── 1. 死讯不入叙事 ─────────────────────────────────────────────────────────
 
 
-def test_baseline_context_drops_death_events_but_keeps_loyalty():
+def test_baseline_context_omits_individual_character_events():
     baseline = SimpleNamespace(
         character_events=[
             {"type": "natural_death", "character_name": "孙坚", "year": 208},
@@ -67,8 +67,8 @@ def test_baseline_context_drops_death_events_but_keeps_loyalty():
     for word in DEATH_WORDS:
         assert word not in out, f"人物变易段仍输出死讯：{word}"
     assert "孙坚" not in out, "亡故人物仍出现在叙事上下文里"
-    assert "忠诚" in out and "荀彧" in out, "忠诚变化被误删"
-    assert "叛逃" in out and "张松" in out, "叛逃事件被误删"
+    assert "忠诚" not in out and "荀彧" not in out
+    assert "叛逃" not in out and "张松" not in out
 
 
 def test_narrative_length_budget_and_death_ban_survive_together():

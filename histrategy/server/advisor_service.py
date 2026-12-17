@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -121,6 +122,11 @@ def prepare_advisor(room_id: str, request: AdvisorRequest) -> AdvisorContext:
         t = ws.territories.get(tid) if hasattr(ws, "territories") else None
         terr_names.append(getattr(t, "name", tid) if t else tid)
 
+    unit_counts = Counter()
+    for army in (getattr(ws, "armies", {}) or {}).values():
+        if army.faction_id == fid and army.total_troops > 0:
+            unit_counts.update({getattr(unit, "value", str(unit)): count for unit, count in army.units.items()})
+
     local_state = {
         "turn": ws.turn_number,
         "year": ws.year,
@@ -129,6 +135,7 @@ def prepare_advisor(room_id: str, request: AdvisorRequest) -> AdvisorContext:
         "scenario": getattr(room, "scenario", ""),
         "my": {
             "strength": getattr(faction, "strength_actual", 0),
+            "army_composition": ", ".join(f"{unit}: {count}" for unit, count in sorted(unit_counts.items())) or "?",
             "treasury": faction.treasury,
             "food": faction.food,
             "morale": getattr(faction, "morale_actual", 50),
@@ -179,13 +186,13 @@ def council_query(language: str, goal: str) -> str:
     """The council schema owns the plan count and format, not this prompt."""
     if language.startswith("en"):
         return (
-            "Analyze the strategic situation. Offer one bold and one cautious plan. "
+            "Analyze the strategic situation. Evaluate the options and their risks. "
             "Write all player-facing analysis, titles and decisions in English. "
             "Evaluate the feasibility of the player's goal without inventing targets."
             + (f" Player goal: {goal}" if goal else "")
         )
     return (
-        "请用中文分析当前局势，给出一进取、一稳健的方案。"
+        "请用中文分析当前局势及方案风险。"
         "评估主公目标的可行性，切勿编造不存在的目标。"
         + (f" 主公目标：{goal}" if goal else "")
     )

@@ -565,7 +565,7 @@ def create_app(llm_provider: str | None = None) -> Any:
             _sse(),
             media_type="text/event-stream",
             headers={
-                "Cache-Control": "no-cache",
+                "Cache-Control": "no-cache, no-transform",
                 "Connection": "keep-alive",
                 "X-Accel-Buffering": "no",
             },
@@ -582,15 +582,21 @@ def create_app(llm_provider: str | None = None) -> Any:
         from fastapi.responses import StreamingResponse
 
         def events():
+            start = _time.monotonic()
+            chunks = 0
             for event in stream_advice(room_id, body):
+                if chunks == 0:
+                    _log.info("Advisor SSE first event room=%s latency_ms=%d", room_id, (_time.monotonic() - start) * 1000)
+                chunks += 1
                 yield f"data: {_json.dumps(event, ensure_ascii=False)}\n\n"
+            _log.info("Advisor SSE done room=%s events=%d latency_ms=%d", room_id, chunks, (_time.monotonic() - start) * 1000)
             yield "data: [DONE]\n\n"
 
         return StreamingResponse(
             events(),
             media_type="text/event-stream",
             headers={
-                "Cache-Control": "no-cache",
+                "Cache-Control": "no-cache, no-transform",
                 "Connection": "keep-alive",
                 "X-Accel-Buffering": "no",
             },

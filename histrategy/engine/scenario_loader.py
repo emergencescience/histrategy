@@ -332,15 +332,7 @@ class ScenarioLoader:
         if prompt_path.is_file():
             return prompt_path.read_text(encoding="utf-8")
 
-        # Fallback: try old prompt_loader
-        try:
-            from histrategy.llm.prompt_loader import load_prompt as _load_prompt
-
-            return _load_prompt(name)
-        except Exception:
-            pass
-
-        raise FileNotFoundError(f"No prompt '{name}.md' in {self._dir / 'prompts'} and no fallback available")
+        raise FileNotFoundError(f"No prompt '{name}.md' in {self._dir / 'prompts'}")
 
     def load_rules(self) -> list[Path]:
         """List rules/*.yaml files in the scenario directory."""

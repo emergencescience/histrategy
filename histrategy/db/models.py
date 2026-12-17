@@ -508,16 +508,25 @@ def save_quarter_turn(
     return turn_id
 
 
-def update_quarter_turn_narratives(room_id: str, quarter_number: int, narratives: dict) -> None:
-    """Update the narratives JSON on the existing quarter_turn row(s).
+def get_quarter_token_usage(room_id: str, quarter_number: int) -> dict | None:
+    """Aggregate audited model usage, including deferred calls that have finished."""
+    usage = execute_one(
+        """SELECT SUM(total_tokens) AS total, SUM(prompt_tokens) AS prompt,
+                  SUM(completion_tokens) AS completion, COUNT(*) AS llm_calls
+           FROM llm_call_log WHERE room_id = ? AND quarter_number = ?""",
+        (room_id, quarter_number),
+    )
+    return dict(usage) if usage and usage["total"] else None
 
-    Used by streaming mode: the row is first written (during settle) with only
-    _npc_actions, then the deferred narrative is generated + streamed and
-    written back here — avoiding a duplicate INSERT for the same quarter.
-    """
+
+def update_quarter_turn_narratives(room_id: str, quarter_number: int, narratives: dict) -> None:
+    """Replace the provisional chronicle and refresh its model usage after streaming."""
+    usage = get_quarter_token_usage(room_id, quarter_number)
+    token_usage = json_dumps(usage) if usage else None
     execute_write(
-        "UPDATE quarter_turn SET narratives = ? WHERE room_id = ? AND quarter_number = ?",
-        (json_dumps(narratives) if narratives else None, room_id, quarter_number),
+        """UPDATE quarter_turn SET narratives = ?, token_usage = COALESCE(?, token_usage)
+           WHERE room_id = ? AND quarter_number = ?""",
+        (json_dumps(narratives) if narratives else None, token_usage, room_id, quarter_number),
     )
 
 

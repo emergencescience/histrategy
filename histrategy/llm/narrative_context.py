@@ -117,31 +117,6 @@ def format_baseline_for_narrative(baseline, ws: WorldState | None = None) -> str
                 lines.append(f"- {loc}: {etype} ({effect})" if effect else f"- {loc}: {etype}")
         lines.append("")
 
-    # ── Character events ──
-    char_events = _safe_attr(baseline, "character_events", [])
-    # 人物亡故不入叙事（2026-10-12 用户裁定）：人物的生死不是玩家需要关心的事。
-    # 引擎仍维护存活状态，叙事层只报叛逃/忠诚变化。
-    char_events = [
-        ce for ce in char_events
-        if isinstance(ce, dict) and "death" not in str(ce.get("type", "")).lower()
-    ]
-    if char_events:
-        lines.append("### 人物变易")
-        for ce in char_events:
-            if isinstance(ce, dict):
-                cid = ce.get("character_id", ce.get("character_name", "?"))
-                etype = ce.get("type", "?")
-                delta = ce.get("delta", "")
-                reason = ce.get("reason", "")
-                name = ce.get("character_name", cid)
-                if etype == "loyalty_change" or etype == "loyalty_impact":
-                    lines.append(f"- {name} 忠诚{'↑' if delta and delta > 0 else '↓'}{abs(delta) if delta else ''}: {reason}")
-                elif etype == "defection":
-                    lines.append(f"- {name} 叛逃至 {ce.get('new_faction', '?')}")
-                else:
-                    lines.append(f"- {name}: {etype}")
-        lines.append("")
-
     return "\n".join(lines)
 
 
@@ -204,12 +179,6 @@ def build_global_narrative_prompt(
     season = ws.season if season is None else season
     season = narrative_season_label(season, is_en)
     lines = [f"## {season.title()} {year} · Settlement report" if is_en else f"## {year}年{season} · 本季战报"]
-    lines.append("## Intended orders (not execution evidence)" if is_en else "## 各势力策令（意图，不代表已执行）")
-    for fid, decision in decisions.items():
-        # Treat submitted orders as plain text, not executable HTML or Markdown.
-        plain = " ".join(str(decision).split())
-        plain = "".join(f"&#{ord(c)};" if c in r"&<>[]()!\`*_~" else c for c in plain)
-        lines.append(f"- {faction(fid)}: {plain}")
     if receipt:
         from histrategy.llm.narrative_evidence import render_evidence
 
