@@ -23,6 +23,7 @@ import json as _json
 import logging as _std_logging
 import time as _time
 import uuid
+from contextlib import asynccontextmanager
 from typing import Any
 
 from histrategy.server.advisor_service import AdvisorRequest, advise_json, stream_advice
@@ -99,10 +100,30 @@ def create_app(llm_provider: str | None = None) -> Any:
 
     from fastapi import FastAPI
 
+    @asynccontextmanager
+    async def lifespan(app):
+        import os
+
+        rpc_server = None
+        address = os.environ.get("HISTRATEGY_CHRONICLE_BIND")
+        if address:
+            from histrategy.rpc.server import create_server
+
+            rpc_server = create_server(os.environ.get("HISTRATEGY_CHRONICLE_TOKEN", ""))
+            if not rpc_server.add_insecure_port(address):
+                raise RuntimeError("Could not bind Chronicle RPC address")
+            rpc_server.start()
+        try:
+            yield
+        finally:
+            if rpc_server:
+                rpc_server.stop(grace=5).wait()
+
     app = FastAPI(
         title="三國志略 API",
         description="Histrategy — Multiplayer Three Kingdoms Strategy Game Engine API",
         version="0.3.0",
+        lifespan=lifespan,
     )
 
     # ── Database initialization ─────────────────────────

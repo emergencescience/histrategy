@@ -11,6 +11,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["ruff==0.15.14"]
+rpc = ["grpcio>=1.86,<2", "protobuf>=7.37,<8"]
+rpc-dev = ["grpcio-tools>=1.86,<2"]
 web = [
     "fastapi>=0.100.0",
     "uvicorn>=0.30.0",
@@ -20,6 +22,8 @@ db = [
     "psycopg2-binary>=2.9",
 ]
 all = [
+    "grpcio>=1.86,<2",
+    "protobuf>=7.37,<8",
     "fastapi>=0.100.0",
     "uvicorn>=0.30.0",
     "PyJWT>=2.8.0",
@@ -63,6 +67,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"histrategy/rpc/v1/*_pb2*.py" = ["ALL"]
 # Narrative/data strings exceed 120 chars; splitting would harm readability
 "histrategy/server/single_player.py" = ["E501"]
 "histrategy/llm/npc_decision_engine.py" = ["E501"]
