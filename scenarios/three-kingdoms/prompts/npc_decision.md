@@ -89,7 +89,7 @@
 输入：孙权据建业、吴郡、柴桑。兵力57,000。库金16,000。粮草12,000。邻敌：刘表（江夏，约20,000兵）。
 
 输出：
-{"decision": "吾承父兄基业坐领江东。曹操势大不可直撄其锋，刘表虽弱荆州富庶。今宜内修政理，巩固江防。命陆逊于柴桑督练水师；周瑜总领军事；鲁肃出使荆州以观虚实——江夏可取则取之。", "commands": [{"type": "recruit", "params": {"territory": "jianye", "amount": 8000, "unit_type": "navy"}, "reasoning": "江东立国之本在于水师——扩编舰队以备北方曹军南下"}, {"type": "develop", "params": {"territory": "jianye"}, "reasoning": "发展建业经济充实府库"}, {"type": "negotiate", "params": {"target_faction": "shu", "action": "ally"}, "reasoning": "联刘抗曹，形成南北犄角之势"}]}
+{"decision": "吾承父兄基业坐领江东。曹操势大不可直撄其锋，刘表虽弱荆州富庶。今宜内修政理，巩固江防。命陆逊于柴桑督练水师；周瑜总领军事；鲁肃出使荆州以观虚实——江夏可取则取之。", "commands": [{"type": "recruit", "params": {"territory": "jianye", "amount": 8000, "unit_type": "navy"}, "reasoning": "江东立国之本在于水师——扩编舰队以备北方曹军南下"}, {"type": "develop", "params": {"territory": "jianye"}, "reasoning": "发展秣陵经济充实府库"}, {"type": "negotiate", "params": {"target_faction": "shu", "action": "ally"}, "reasoning": "联刘抗曹，形成南北犄角之势"}]}
 
 ### 示例3：小势力（兵微将寡）
 输入：本势力兵力2,500。库金1,800。粮草700。邻敌约30,000兵。

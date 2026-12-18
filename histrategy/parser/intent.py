@@ -67,10 +67,11 @@ def _intent_orders_schema(catalog: TerritoryCatalog) -> dict:
             ("destination",),
         ),
         "attack": (
-            {"target_territory": city, "source_territory": city, "amount": amount, "unit_type": unit},
+            {"target_territory": city, "source_territory": city, "amount": amount, "unit_type": unit,
+             "mode": {"type": "string", "enum": ["assault", "siege"]}},
             ("target_territory",),
         ),
-        "develop": ({"territory": city, "focus": {"type": "string"}}, ()),
+        "develop": ({"territory": city, "focus": {"type": "string", "description": "agriculture, commerce, military, reclamation, or fortification"}}, ()),
         "tax": ({"rate": {"type": "number", "minimum": 0, "maximum": 1}, "territory": city}, ("rate",)),
         "train": ({"territory": city}, ()),
         "spy": ({"target_faction": {"type": "string"}}, ("target_faction",)),
@@ -108,13 +109,13 @@ def _intent_orders_schema(catalog: TerritoryCatalog) -> dict:
 
 # Attack verbs, longest first so rfind() lands on the real verb.
 _ATTACK_KEYWORDS = (
-    "攻击", "进攻", "攻打", "讨伐", "出兵", "取", "夺取", "夺", "袭取", "袭",
+    "围城", "围攻", "围困", "siege", "攻击", "进攻", "攻打", "讨伐", "出兵", "取", "夺取", "夺", "袭取", "袭",
     "征伐", "伐", "攻克", "攻取", "南征", "北伐", "西征", "东征", "征讨",
     "攻伐", "南下攻", "北上攻", "攻",
 )
 
 _ATTACK_VERBS = (
-    "攻击", "进攻", "攻打", "讨伐", "出兵", "夺取", "袭取", "攻克", "攻取",
+    "围城", "围攻", "围困", "siege", "攻击", "进攻", "攻打", "讨伐", "出兵", "夺取", "袭取", "攻克", "攻取",
     "南征", "北伐", "西征", "东征", "征讨", "攻伐", "南下攻", "北上攻", "攻",
 )
 
@@ -528,7 +529,12 @@ class IntentParser:
             # explicit foreign source must not be replaced by an arbitrary army.
             if isinstance(params, dict):
                 source = params.get("source_territory") or params.get("from_territory")
-                if source and source not in owned_territories:
+                allow_local_source = cmd_type == "move" or (cmd_type == "attack" and source == params.get("target_territory"))
+                own_army_at_source = allow_local_source and any(
+                    army.faction_id == faction_id and army.location == source and army.total_troops > 0
+                    for army in getattr(ws, "armies", {}).values()
+                )
+                if source and source not in owned_territories and not own_army_at_source:
                     warning = f"「{cmd_type}」的出发地 {source} 不属于你，命令已作废"
                     self._validation_warnings.append(warning)
                     _log.warning("[intent] %s", warning)
@@ -738,11 +744,15 @@ class IntentParser:
                 )
             )
 
+        # Construction is a development order, distinct from troop deployment.
+        fortify = any(kw in text_lower for kw in ("城防", "城墙", "修城", "筑城", "工事", "fortif"))
         # Develop
-        if any(kw in text_lower for kw in ("发展", "开发", "建设", "屯田", "修城", "务农", "农耕", "重农", "兴农", "开垦", "垦荒", "reclaim")):
+        if fortify or any(kw in text_lower for kw in ("发展", "开发", "建设", "屯田", "务农", "农耕", "重农", "兴农", "开垦", "垦荒", "reclaim")):
             tid = self._extract_territory(text) or ""
             params = {"territory": tid} if tid else {}
-            if tid and any(keyword in text_lower for keyword in ("开垦", "垦荒", "reclaim")):
+            if fortify:
+                params["focus"] = "fortification"
+            elif tid and any(keyword in text_lower for keyword in ("开垦", "垦荒", "reclaim")):
                 params["focus"] = "reclamation"
             # Allow faction-wide develop (no territory needed — e.g. "推行屯田制")
             commands.append(
@@ -778,6 +788,8 @@ class IntentParser:
                 target = self._extract_territory(text) or ""
             if target:
                 params = {"target_territory": target}
+                if any(kw in text_lower for kw in ("围城", "围攻", "围困", "siege")):
+                    params["mode"] = "siege"
 
                 # Extract source territory if another territory is mentioned
                 mentioned = []
@@ -806,7 +818,7 @@ class IntentParser:
 
         # Move (includes 北上, 南下, 东进, 西征, 回师)
         # Guard: skip move if text also contains attack keywords (北上取X = attack, not move)
-        _has_attack_kw = any(kw in text_lower for kw in ("攻击", "进攻", "攻打", "讨伐", "出兵", "取", "夺取", "夺", "袭取", "袭", "征伐", "伐", "攻克", "攻取", "南征", "北伐", "西征", "东征", "征讨", "攻伐", "南下攻", "北上攻"))
+        _has_attack_kw = any(kw in text_lower for kw in ("围城", "围攻", "围困", "siege", "攻击", "进攻", "攻打", "讨伐", "出兵", "取", "夺取", "夺", "袭取", "袭", "征伐", "伐", "攻克", "攻取", "南征", "北伐", "西征", "东征", "征讨", "攻伐", "南下攻", "北上攻"))
         if not _has_attack_kw and any(kw in text_lower for kw in ("移动", "行军", "调兵", "移师", "北上", "南下", "东进", "西征", "回师", "进发", "开赴", "支援", "增援", "驰援")):
             dest = self._extract_territory(text) or ""
             if dest:
@@ -861,7 +873,7 @@ class IntentParser:
                 )
 
         # Defend
-        if any(kw in text_lower for kw in ("防守", "布防", "防御", "戒备", "镇守", "驻防", "保卫", "设防", "加固")):
+        if not fortify and any(kw in text_lower for kw in ("防守", "布防", "防御", "戒备", "镇守", "驻防", "保卫", "设防", "加固")):
             tid = self._extract_territory(text) or ""
             if tid:
                 params = {"territory": tid}

@@ -99,6 +99,7 @@ def _territory_from_json(td: dict) -> Territory:
         neighbors=td.get("neighbors", []),
         population=population,
         development=development,
+        fortification=td.get("fortification", 20),
         cultivated_hectares=td.get("cultivated_hectares"),
         cultivable_hectares=td.get("cultivable_hectares"),
     )

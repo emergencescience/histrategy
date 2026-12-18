@@ -139,6 +139,11 @@ class Territory:
     cultivated_hectares: int | None = None
     cultivable_hectares: int | None = None
     pending_reclamation_hectares: int = 0
+    pending_fortification: int = 0
+    siege_attacker_id: str = ""
+    siege_quarters: int = 0
+    siege_food: float = 0.0
+    siege_breached: bool = False
 
     @property
     def is_occupied(self) -> bool:
@@ -340,6 +345,7 @@ class Army:
     morale: int = 80  # 0-100
     training: float = 1.0  # 0.5 (raw) → 1.0 (trained)
     supply: int = 30  # turns of supply remaining
+    siege_target: str = ""
 
     @property
     def total_troops(self) -> int:
@@ -685,6 +691,11 @@ def _worldstate_from_dict(self, data: dict) -> None:
             cultivated_hectares=td.get("cultivated_hectares"),
             cultivable_hectares=td.get("cultivable_hectares"),
             pending_reclamation_hectares=td.get("pending_reclamation_hectares", 0),
+            pending_fortification=td.get("pending_fortification", 0),
+            siege_attacker_id=td.get("siege_attacker_id", ""),
+            siege_quarters=td.get("siege_quarters", 0),
+            siege_food=td.get("siege_food", 0),
+            siege_breached=td.get("siege_breached", False),
             garrison=td.get("garrison", 1000),
             fortification=td.get("fortification", 20),
             unrest=td.get("unrest", 0),
@@ -753,6 +764,11 @@ def _worldstate_to_dict(self) -> dict:
             "cultivated_hectares": t.cultivated_hectares,
             "cultivable_hectares": t.cultivable_hectares,
             "pending_reclamation_hectares": t.pending_reclamation_hectares,
+            "pending_fortification": t.pending_fortification,
+            "siege_attacker_id": t.siege_attacker_id,
+            "siege_quarters": t.siege_quarters,
+            "siege_food": t.siege_food,
+            "siege_breached": t.siege_breached,
             "garrison": t.garrison,
             "fortification": t.fortification,
             "unrest": t.unrest,
@@ -792,6 +808,7 @@ def _armies_to_dict(ws) -> dict:
             "morale": a.morale,
             "training": a.training,
             "supply": a.supply,
+            "siege_target": a.siege_target,
         }
     return result
 
@@ -826,6 +843,7 @@ def _armies_from_dict(ws, data: dict) -> None:
             morale=ad.get("morale", 80),
             training=ad.get("training", 1.0),
             supply=ad.get("supply", 30),
+            siege_target=ad.get("siege_target", ""),
         )
 
 

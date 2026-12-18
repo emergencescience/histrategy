@@ -613,7 +613,12 @@ def create_app(llm_provider: str | None = None) -> Any:
     @app.get("/api/rooms/{room_id}/turns")
     def api_room_turns(room_id: str, limit: int = 10000):
         """Return all quarter_turn records with turn_deltas and policy_state per quarter."""
-        from histrategy.db.models import get_policies_by_quarter, get_quarter_turns, get_turn_deltas
+        from histrategy.db.models import (
+            get_latest_game_states,
+            get_policies_by_quarter,
+            get_quarter_turns,
+            get_turn_deltas,
+        )
         from histrategy.server.room_manager import _get_faction_names, _get_room
 
         raw_turns = get_quarter_turns(room_id, limit=max(1, min(limit, 10000)))
@@ -728,9 +733,6 @@ def create_app(llm_provider: str | None = None) -> Any:
             # Merge faction stats — only if not already present from turn save
             # (V3 _extract_state_changes now embeds faction_stats directly)
             try:
-                from histrategy.db.models import get_latest_game_states
-                from histrategy.server.room_manager import _get_npc_only_ids
-
                 existing_sc = turn.get("state_changes") or {}
                 if not existing_sc.get("faction_stats"):
                     gs_rows = get_latest_game_states(room_id, qn)
@@ -770,11 +772,28 @@ def create_app(llm_provider: str | None = None) -> Any:
         room = _get_room(room_id)
         lang = getattr(room, "metadata", {}).get("lang", "zh") if getattr(room, "metadata", None) else "zh"
         fnames = _get_faction_names(room, lang=lang) if room else {}
+        opening_stats = (getattr(room, "metadata", {}) or {}).get("opening_faction_stats", {})
+        if not opening_stats:
+            # Older rooms have an exact Q0 game_state snapshot, but some metrics
+            # (loyalty and cultivated land) were not persisted in that table.
+            opening_stats = {
+                row["faction_id"]: {
+                    "population": row.get("population"),
+                    "troops": row.get("troops"),
+                    "food": row.get("food"),
+                    "treasury": row.get("treasury"),
+                    "morale": row.get("morale"),
+                    "territories": len(_safe_json_loads(row.get("territories")) or []),
+                }
+                for row in get_latest_game_states(room_id, 0)
+                if row["faction_id"] not in npc_only_ids
+            }
 
         return {
             "room_id": room_id,
             "turns": turns,
             "count": len(turns),
+            "opening_faction_stats": opening_stats,
             "faction_names": fnames,
             "npc_only_factions": sorted(npc_only_ids) if npc_only_ids else [],
         }

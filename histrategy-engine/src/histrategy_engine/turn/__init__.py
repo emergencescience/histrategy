@@ -12,6 +12,7 @@ from ..settlement_factors import morale_state_effect, tax_realization_factor
 from ..world import (
     Army,
     BattleResult,
+    CombatResult,
     Command,
     Season,
     TurnResult,
@@ -39,7 +40,7 @@ _FREEZE_FACTION_FIELDS = (
     "morale_actual",
     "strength_actual",
 )
-_FREEZE_TERRITORY_FIELDS = ("population", "development", "unrest")
+_FREEZE_TERRITORY_FIELDS = ("population", "development", "unrest", "fortification")
 
 
 def _snapshot_unsettled(world_state) -> dict:
@@ -156,6 +157,7 @@ class TurnController:
         # Step 2, so the economy cannot touch them — while COMBAT still can (a
         # scenery faction must be conquerable, so we restore only around the
         # economic steps, never at the end of the turn).
+        self._end_inactive_sieges(world_state)
         _frozen = _snapshot_unsettled(world_state)
 
         # ── Step 1: Climate roll ──
@@ -172,9 +174,17 @@ class TurnController:
         # ── Step 2: Resource production ──
         # Calculate troop counts per territory
         territory_troops = dict.fromkeys(world_state.territories, 0)
+        foreign_upkeep: dict[str, int] = {}
         for army in world_state.armies.values():
-            if army.location in territory_troops:
+            territory = world_state.territories.get(army.location)
+            if territory is None:
+                continue
+            if territory.owner_id == army.faction_id:
                 territory_troops[army.location] += army.total_troops
+            elif army.faction_id in world_state.factions and world_state.factions[army.faction_id].territories:
+                demand = self.domestic_engine.calculate_food_consumption(territory, army.total_troops, season.supply_multiplier)
+                civilians = self.domestic_engine.calculate_food_consumption(territory, 0, season.supply_multiplier)
+                foreign_upkeep[army.faction_id] = foreign_upkeep.get(army.faction_id, 0) + demand - civilians
 
         # Build tax_rates and tech_levels from factions
         tax_rates = {fid: f.tax_rate for fid, f in world_state.factions.items() if f.is_active}
@@ -219,6 +229,10 @@ class TurnController:
                     "faction_id": fid, "territory_id": tr.territory_id, "status": "production",
                     "food_delta": tr.policy_food_delta, "treasury_delta": tr.policy_tax_delta,
                 })
+            if territory.siege_attacker_id:
+                # The allocated granary is outside the national treasury and food pool.
+                territory.siege_food = max(0, territory.siege_food + tr.food_delta)
+                continue
             faction.food += tr.food_delta
             faction.treasury += tr.tax_revenue
             weighted, weight = local_morale.get(fid, (0, 0))
@@ -282,6 +296,14 @@ class TurnController:
             resource_changes[fid]["tax_revenue"] += int(off_gold)
             resource_changes[fid]["off_territory_income"] = off_gold
             resource_changes[fid]["off_territory_food"] = off_food
+
+        # Deployed troops abroad eat from their own faction's supply, including besiegers.
+        for fid, demand in foreign_upkeep.items():
+            faction = world_state.factions[fid]
+            faction.food -= demand
+            changes = resource_changes.setdefault(fid, {"food_delta": 0, "tax_revenue": 0})
+            changes["food_delta"] -= demand
+            changes["food_demand"] = changes.get("food_demand", 0) + demand
 
         # ── Landless faction upkeep ──
         # Factions with troops but no territories still consume food.
@@ -347,6 +369,13 @@ class TurnController:
             # Trial production must not masquerade as applied economic income.
             resource_changes[fid] = {"economic_applied": False, "food_delta": 0, "tax_revenue": 0}
 
+        # Builders consumed labor during this quarter's production. Their completed
+        # works now protect the city in the upcoming combat phase.
+        for territory in world_state.territories.values():
+            if territory.pending_fortification:
+                territory.fortification = min(100, territory.fortification + territory.pending_fortification)
+                territory.pending_fortification = 0
+
         # ── Step 3: Collect commands ──
         # H36q: NPC commands come from LLM structured decisions (via
         # quarterly_resolver), NOT from TurnController's hard-coded
@@ -371,7 +400,7 @@ class TurnController:
         domestic_commands = [
             c
             for c in valid_commands
-            if c.type in ("recruit", "conscript", "disband", "develop", "tax", "trade", "negotiate")
+            if c.type in ("recruit", "conscript", "disband", "develop", "fortify", "tax", "trade", "negotiate")
         ]
 
         # ── Step 4.5: Alliance Processing ──
@@ -389,7 +418,15 @@ class TurnController:
                 move_results.append(result)
 
         # ── Step 6: Battle resolution ──
+        food_before_battles = {fid: f.food for fid, f in world_state.factions.items()}
         battles = self._resolve_all_battles(world_state)
+        self._end_inactive_sieges(world_state)
+        for fid, faction in world_state.factions.items():
+            delta = faction.food - food_before_battles[fid]
+            if delta:
+                changes = resource_changes.setdefault(fid, {"food_delta": 0, "tax_revenue": 0})
+                changes["combat_food_delta"] = delta
+                changes["food_delta"] += delta
 
         # ── Step 7: Domestic execution ──
         command_outcomes = list(move_results)
@@ -701,7 +738,7 @@ class TurnController:
             cmd.get("params", {}) if isinstance(cmd, dict) else {}
         )
 
-        if cmd_type in ("recruit", "develop"):
+        if cmd_type in ("recruit", "develop", "fortify"):
             tid = (
                 params.get("territory", "")
                 if isinstance(params, dict)
@@ -775,8 +812,12 @@ class TurnController:
         if cmd.type == "attack" and owner and self._are_allies(world_state, faction_id, owner.owner_id):
             return {**outcome, "reason": "allied_target"}
         source = cmd.params.get("source_territory") or cmd.params.get("from_territory")
+        own_army_at_source = any(a.faction_id == faction_id and a.location == source and a.total_troops > 0
+                                 for a in world_state.armies.values())
+        attacking_in_place = cmd.type == "attack" and source == target and own_army_at_source
         if source and (source not in world_state.territories or
-                       world_state.territories[source].owner_id != faction_id):
+                       (world_state.territories[source].owner_id != faction_id and
+                        not ((cmd.type == "move" and own_army_at_source) or attacking_in_place))):
             return {**outcome, "reason": "invalid_source"}
         if cmd.type == "defend" and not source:
             source = target
@@ -790,6 +831,10 @@ class TurnController:
         if not armies:
             return {**outcome, "reason": "no_army_at_source"}
         if source == target:
+            if attacking_in_place:
+                for army in armies:
+                    army.siege_target = target if cmd.params.get("mode") == "siege" else ""
+                return {**outcome, "success": True, "reason": "attack_mode_updated", "amount": 0}
             return {**outcome, "success": True, "reason": "已有驻军防守" if cmd.type == "defend" else "already_at_destination", "amount": 0}
         unit_name = cmd.params.get("unit_type", "all")
         aliases = {"步兵": "infantry", "骑兵": "cavalry", "弓兵": "archer", "水军": "navy"}
@@ -822,6 +867,7 @@ class TurnController:
             force.id += "_next"
         force.units = units
         force.location = source
+        force.siege_target = target if cmd.type == "attack" and cmd.params.get("mode") == "siege" else ""
         result = self.military_engine.move_army(force, target, self.map_engine)
         if not result.success:
             return {**outcome, "reason": result.reason}
@@ -832,6 +878,8 @@ class TurnController:
         # Consolidate friendly reinforcements so combat sees the entire defending force.
         existing = self._find_faction_army_at(faction_id, force.location, world_state)
         if existing:
+            if cmd.type == "attack":
+                existing.siege_target = force.siege_target
             for unit, count in force.units.items():
                 existing.units[unit] = existing.units.get(unit, 0) + count
             force = existing
@@ -895,6 +943,31 @@ class TurnController:
             return {**record, "status": "applied" if result.accepted else "rejected",
                     "amount": result.amount, "treasury_delta": result.treasury_delta,
                     "food_delta": result.food_delta, "morale_delta": result.morale_delta, "reason": result.reason}
+
+        elif cmd.type == "fortify" or (cmd.type == "develop" and cmd.params.get("focus") == "fortification"):
+            tid = cmd.params.get("territory", "")
+            territory = world_state.territories.get(tid)
+            record["territory"] = tid
+            if not territory or territory.owner_id != faction_id:
+                return {**record, "status": "rejected", "reason": "not_owned"}
+            if territory.pending_fortification:
+                return {**record, "status": "rejected", "reason": "fortification_in_progress"}
+            points, treasury_cost, food_cost = self.domestic_engine.plan_fortification(territory)
+            if not points:
+                return {**record, "status": "rejected", "reason": "no_fortification_capacity"}
+            if faction.treasury < treasury_cost:
+                return {**record, "status": "rejected", "reason": "insufficient_treasury"}
+            if faction.food < food_cost:
+                return {**record, "status": "rejected", "reason": "insufficient_food"}
+            faction.treasury -= treasury_cost
+            faction.food -= food_cost
+            territory.pending_fortification = points
+            changes = resource_changes.setdefault(faction_id, {"food_delta": 0, "tax_revenue": 0})
+            changes["treasury_spent"] = changes.get("treasury_spent", 0) + treasury_cost
+            changes["food_spent"] = changes.get("food_spent", 0) + food_cost
+            changes["food_delta"] -= food_cost
+            return {**record, "status": "applied", "pending_fortification": points,
+                    "treasury_delta": -treasury_cost, "food_delta": -food_cost}
 
         elif cmd.type == "develop":
             tid = cmd.params.get("territory", "")
@@ -969,11 +1042,6 @@ class TurnController:
                 )
         elif cmd.type == "train":
             faction.morale_actual = min(100, getattr(faction, "morale_actual", 50) + 3)
-        elif cmd.type == "fortify":
-            tid = cmd.params.get("territory", "")
-            territory = world_state.territories.get(tid) if tid else None
-            if territory and territory.owner_id == faction_id:
-                territory.development = min(100, getattr(territory, "development", 10) + 5)
         elif cmd.type == "reform":
             # Reforms reduce treasury short-term but boost morale/population
             cost = 2000
@@ -998,6 +1066,75 @@ class TurnController:
         a, b = world_state.factions.get(first), world_state.factions.get(second)
         return bool(a and b and (second in a.allies or first in b.allies))
 
+    def _end_inactive_sieges(self, world_state: WorldState) -> None:
+        for city in world_state.territories.values():
+            attacker = city.siege_attacker_id
+            if not attacker:
+                continue
+            active = any(a.faction_id == attacker and a.location == city.id and a.siege_target == city.id
+                         and a.total_troops > 0 for a in world_state.armies.values())
+            if active and city.owner_id != attacker and not self._are_allies(world_state, attacker, city.owner_id):
+                continue
+            owner = world_state.factions.get(city.owner_id)
+            if owner:
+                owner.food += city.siege_food
+            city.siege_food = 0
+            city.siege_attacker_id = ""
+            city.siege_quarters = 0
+            city.siege_breached = False
+
+    def _resolve_siege_battle(self, attacker: Army, defender: Army, city, world_state: WorldState) -> CombatResult:
+        from ..military.siege import SiegeState, resolve_siege_tick
+
+        attacking_faction = world_state.factions[attacker.faction_id]
+        defending_faction = world_state.factions[defender.faction_id]
+        if attacker.total_troops < defender.total_troops or attacking_faction.food <= 0:
+            # An undersized or unfed force cannot maintain a blockade.
+            attacker.siege_target = ""
+            losses = self.military_engine._apply_casualties(attacker, 0.05)
+            return CombatResult(f"siege-{city.id}-{world_state.turn_number}", city.id,
+                                attacker.faction_id, defender.faction_id, BattleResult.DEFEAT,
+                                attacker_casualties=losses)
+        if city.siege_attacker_id != attacker.faction_id:
+            # A single siege may isolate the city's proportional share of existing stores.
+            # Transfer it once; the owner cannot spend the same grain elsewhere.
+            if city.siege_attacker_id:
+                defending_faction.food += city.siege_food
+            local_population = max(1, city.population)
+            total_population = sum(t.population for t in world_state.territories.values()
+                                   if t.owner_id == defender.faction_id)
+            reserve = min(defending_faction.food, int(defending_faction.food * local_population / max(1, total_population)))
+            city.siege_food = max(0, reserve)
+            defending_faction.food -= city.siege_food
+            city.siege_attacker_id = attacker.faction_id
+            city.siege_quarters = 0
+            city.siege_breached = False
+
+        state = SiegeState(city.id, attacker.faction_id, defender.faction_id,
+                           turns_under_siege=city.siege_quarters, walls_breached=city.siege_breached)
+        neighboring = set(self.map_engine.get_neighbors(city.id))
+        relief = any(a.location in neighboring and a.total_troops > 0 and
+                     (a.faction_id == defender.faction_id or self._are_allies(world_state, a.faction_id, defender.faction_id))
+                     for a in world_state.armies.values())
+        result = resolve_siege_tick(state, attacker.total_troops, defender.total_troops,
+                                    city.fortification, city.siege_food, defender.morale,
+                                    relief_army_nearby=relief, season=world_state.season)
+        city.siege_quarters = result.turns_under_siege
+        city.siege_breached = result.walls_breached
+        city.fortification = max(0, city.fortification - (15 if result.walls_breached else 5))
+        city.population = max(0, city.population - result.civilian_loss)
+        defender.morale = max(0, min(100, defender.morale + result.morale_change_defender))
+        attacker.morale = max(0, min(100, attacker.morale + result.morale_change_attacker))
+        defender_loss_pct = 1.0 if result.defender_surrendered else result.defender_troops_lost / max(1, defender.total_troops)
+        losses = self.military_engine._apply_casualties(defender, defender_loss_pct)
+        attacker_losses = self.military_engine._apply_casualties(attacker, 0.02)
+        captured = result.defender_surrendered or defender.total_troops == 0
+        return CombatResult(f"siege-{city.id}-{world_state.turn_number}", city.id,
+                            attacker.faction_id, defender.faction_id,
+                            BattleResult.VICTORY if captured else BattleResult.DRAW,
+                            attacker_casualties=attacker_losses, defender_casualties=losses,
+                            territory_captured=captured)
+
     def _resolve_all_battles(self, world_state: WorldState) -> list:
         """Find all territories with armies from different factions and resolve battles."""
         battles = []
@@ -1010,9 +1147,19 @@ class TurnController:
             location_armies.setdefault(army.location, []).append(army)
 
         for location, armies in location_armies.items():
-            # Only resolve if multiple factions present
             faction_ids = {a.faction_id for a in armies}
-            if len(faction_ids) < 2:
+            if len(faction_ids) == 1:
+                # Fortifications alone cannot defend an empty city.
+                city = world_state.territories.get(location)
+                attacker = armies[0]
+                if city and city.owner_id != attacker.faction_id and not self._are_allies(world_state, attacker.faction_id, city.owner_id):
+                    from ..world import sync_faction_territories
+
+                    battles.append(CombatResult(f"occupation-{location}-{world_state.turn_number}", location,
+                                                attacker.faction_id, city.owner_id, BattleResult.VICTORY,
+                                                territory_captured=True))
+                    city.owner_id = attacker.faction_id
+                    sync_faction_territories(world_state)
                 continue
 
             # Resolve battles pairwise between hostile factions
@@ -1020,8 +1167,10 @@ class TurnController:
 
             for i, army_a in enumerate(armies):
                 for army_b in armies[i + 1 :]:
-                    if (army_a.faction_id == army_b.faction_id
-                            or self._are_allies(world_state, army_a.faction_id, army_b.faction_id)):
+                    if (army_a.location != location or army_b.location != location or
+                            army_a.total_troops <= 0 or army_b.total_troops <= 0 or
+                            army_a.faction_id == army_b.faction_id or
+                            self._are_allies(world_state, army_a.faction_id, army_b.faction_id)):
                         continue
                     pair = tuple(sorted([army_a.faction_id, army_b.faction_id]))
                     if pair in resolved_pairs:
@@ -1041,13 +1190,29 @@ class TurnController:
                         attacker = army_a
                         defender = army_b
 
-                    combat = self.military_engine.resolve_battle(
-                        attacker,
-                        defender,
-                        location,
-                        self.map_engine,
-                        self.char_engine,
+                    if (territory and territory.owner_id == defender.faction_id and
+                            attacker.siege_target == location):
+                        combat = self._resolve_siege_battle(attacker, defender, territory, world_state)
+                    else:
+                        combat = self.military_engine.resolve_battle(
+                            attacker, defender, location, self.map_engine, self.char_engine,
+                        )
+                    # A beaten army leaves the hostile city, or surrenders if cut off.
+                    defeated = defender if combat.territory_captured else (
+                        attacker if combat.result in (BattleResult.DEFEAT, BattleResult.DECISIVE_DEFEAT) else None
                     )
+                    if defeated and defeated.total_troops:
+                        retreat = next((tid for tid in sorted(self.map_engine.get_neighbors(location))
+                                        if (world_state.territories[tid].owner_id == defeated.faction_id or
+                                            self._are_allies(world_state, defeated.faction_id, world_state.territories[tid].owner_id))), None)
+                        defeated.siege_target = ""
+                        if retreat:
+                            defeated.location = retreat
+                        else:
+                            remaining = self.military_engine._apply_casualties(defeated, 1.0)
+                            losses = combat.defender_casualties if defeated is defender else combat.attacker_casualties
+                            for unit, count in remaining.items():
+                                losses[unit] = losses.get(unit, 0) + count
                     battles.append(combat)
 
                     # ── Sync faction.strength_actual with actual army totals ──
@@ -1121,9 +1286,9 @@ class TurnController:
                                     loot_food = 0
                                 else:
                                     loot_food = (
-                                        min(5000, int(def_faction.food * 0.15) + 2000)
+                                        min(max(0, def_faction.food), 5000, int(def_faction.food * 0.15) + 2000)
                                         if def_faction
-                                        else 2000
+                                        else 0
                                     )
                                 atk_faction.food += loot_food
                                 # Conquest momentum: consecutive victories build morale

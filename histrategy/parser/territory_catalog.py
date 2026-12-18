@@ -143,6 +143,13 @@ def load_territory_catalog(
             values = record.get(field)
             if isinstance(values, list):
                 names.extend(str(value).strip() for value in values if str(value).strip())
+        # A saved room keeps its own historical territory IDs and names even
+        # when a later scenario version merges two districts into one node.
+        if live_ids and territory_id not in record_by_id:
+            live_territory = world_state.territories[territory_id]
+            live_name = getattr(live_territory, "name", None)
+            if live_name:
+                names.append(live_name)
         names.extend(sidecar.get(territory_id, []))
         unique_names = tuple(dict.fromkeys(name for name in names if name))
         names_by_id[territory_id] = unique_names
@@ -153,6 +160,19 @@ def load_territory_catalog(
             territory_id = str(territory_id)
             if str(alias).strip() and territory_id and (not ids or territory_id in ids):
                 declarations.append((territory_id, (str(alias), territory_id)))
+
+    if live_ids:
+        # Prefer the saved district's exact name if it still exists separately.
+        live_only_names = {
+            normalize_place_name(name): tid
+            for tid in live_ids - set(record_by_id)
+            for name in names_by_id.get(tid, ())
+        }
+        declarations = [
+            (tid, [name for name in names if live_only_names.get(normalize_place_name(name), tid) == tid])
+            for tid, names in declarations
+        ]
+        names_by_id = {tid: tuple(names) for tid, names in declarations}
 
     # Legacy aliases are a compatibility fallback, never an override for
     # authoritative scenario declarations.

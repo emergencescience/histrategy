@@ -160,6 +160,9 @@ class CommandValidator:
         if territory.owner_id != cmd.faction_id:
             return False
 
+        if cmd.params.get("focus") == "fortification":
+            return territory.fortification < 100 and not territory.pending_fortification
+
         if cmd.params.get("focus") == "reclamation":
             return territory.cultivated_hectares is not None
 

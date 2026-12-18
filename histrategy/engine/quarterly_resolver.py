@@ -583,7 +583,7 @@ class QuarterlyResolver:
                     cmd = {**cmd, "faction_id": faction_id}
                 elif (
                     not getattr(cmd, "faction_id", None) and getattr(cmd, "type", None) == "develop"
-                    and cmd.params.get("focus") == "reclamation"
+                    and cmd.params.get("focus") in ("reclamation", "fortification")
                 ):
                     cmd = Command(type="develop", params=cmd.params, faction_id=faction_id, notes=cmd.notes)
                 combined_commands.append(cmd)

@@ -12,10 +12,9 @@
       "ruler": "liubei",
       "capital": "xinye",
       "territories": [
-        "xinye",
-        "jiangxia"
+        "xinye"
       ],
-      "treasury": 5000,
+      "treasury": 12000,
       "food": 5000,
       "strength": 10000,
       "prestige": 35,
@@ -48,18 +47,17 @@
       "ruler": "caocao",
       "capital": "xuchang",
       "territories": [
-        "xuchang",
-        "wancheng",
-        "luoyang",
-        "ye",
-        "ji",
-        "puyang",
         "beihai",
-        "xiapi",
         "changshan",
-        "fancheng",
+        "ji",
         "shouchun",
+        "luoyang",
+        "puyang",
+        "wancheng",
+        "xiapi",
         "hefei",
+        "xuchang",
+        "ye",
         "changan",
         "hongnong",
         "pingyuan",
@@ -67,7 +65,9 @@
         "pengcheng",
         "runan",
         "linzi",
-        "guangling"
+        "guangling",
+        "chenliu",
+        "jinyang"
       ],
       "treasury": 100000,
       "food": 50000,
@@ -99,17 +99,16 @@
       "name": "孙权",
       "name_en": "Sun Quan",
       "ruler": "sunquan",
-      "capital": "jianye",
+      "capital": "jingkou",
       "territories": [
-        "jianye",
-        "wu",
         "chaisang",
-        "lujiang",
-        "kuaiji",
-        "yuzhang",
         "danyang",
-        "xiling",
-        "nanchang"
+        "jianye",
+        "kuaiji",
+        "lujiang",
+        "wu",
+        "yuzhang",
+        "jingkou"
       ],
       "treasury": 27000,
       "food": 20000,
@@ -143,13 +142,16 @@
       "ruler": "liubiao",
       "capital": "xiangyang",
       "territories": [
-        "xiangyang",
-        "jiangling",
-        "jiangkou",
         "changsha",
         "guiyang",
         "lingling",
-        "wuling"
+        "jiangkou",
+        "jiangling",
+        "wuling",
+        "jiangxia",
+        "xiangyang",
+        "fancheng",
+        "xiling"
       ],
       "treasury": 10000,
       "food": 8000,
@@ -184,9 +186,7 @@
       "capital": "chengdu",
       "territories": [
         "chengdu",
-        "hanshui",
-        "jiangzhou",
-        "nanjun"
+        "jiangzhou"
       ],
       "treasury": 12000,
       "food": 15000,
@@ -204,6 +204,29 @@
         "cao": -10,
         "liubiao": 20
       }
+    },
+    "zhanglu": {
+      "name": "张鲁",
+      "name_en": "Zhang Lu",
+      "ruler": "zhanglu",
+      "capital": "hanshui",
+      "territories": [
+        "hanshui"
+      ],
+      "treasury": 8000,
+      "food": 10000,
+      "strength": 20000,
+      "morale_actual": 65,
+      "tax_rate": 0.25,
+      "tech_levels": {
+        "agriculture": 2,
+        "commerce": 1,
+        "military": 2
+      },
+      "relations": {
+        "liuzhang": -70,
+        "cao": -10
+      }
     }
   },
   "territories": {
@@ -218,7 +241,7 @@
     },
     "jiangxia": {
       "name": "江夏",
-      "owner": "shu",
+      "owner": "liubiao",
       "population": 70000,
       "development": 30,
       "terrain": "river",
@@ -257,7 +280,7 @@
     "jiangling": {
       "name": "江陵",
       "owner": "liubiao",
-      "population": 60000,
+      "population": 110000,
       "development": 50,
       "terrain": "plains",
       "climate_zone": "central",
@@ -265,9 +288,9 @@
       "fertility": 8
     },
     "jianye": {
-      "name": "建业",
+      "name": "秣陵",
       "owner": "wu",
-      "population": 70000,
+      "population": 40000,
       "development": 55,
       "terrain": "plains",
       "climate_zone": "south",
@@ -297,7 +320,7 @@
     },
     "hanshui": {
       "name": "汉中",
-      "owner": "liuzhang",
+      "owner": "zhanglu",
       "population": 40000,
       "development": 35,
       "terrain": "mountain",
@@ -307,7 +330,7 @@
     "changan": {
       "name": "长安",
       "owner": "cao",
-      "population": 90000,
+      "population": 60000,
       "development": 55,
       "terrain": "plains",
       "climate_zone": "north",
@@ -382,7 +405,7 @@
     },
     "xiling": {
       "name": "西陵",
-      "owner": "wu",
+      "owner": "liubiao",
       "population": 20000,
       "development": 30,
       "terrain": "river",
@@ -390,12 +413,48 @@
       "fertility": 5,
       "has_river": true
     },
-    "nanchang": {
+    "fancheng": {
+      "name": "樊城",
+      "owner": "liubiao",
+      "population": 35000,
+      "development": 40,
+      "terrain": "plains",
+      "climate_zone": "central",
+      "fertility": 6
+    },
+    "yuzhang": {
       "name": "南昌",
       "owner": "wu",
-      "population": 40000,
-      "development": 30,
+      "population": 85000,
+      "development": 35,
       "terrain": "hills",
+      "climate_zone": "south",
+      "fertility": 6
+    },
+    "chenliu": {
+      "name": "陈留",
+      "owner": "cao",
+      "population": 22000,
+      "development": 45,
+      "terrain": "plains",
+      "climate_zone": "north",
+      "fertility": 6
+    },
+    "jinyang": {
+      "name": "晋阳",
+      "owner": "cao",
+      "population": 30000,
+      "development": 40,
+      "terrain": "hills",
+      "climate_zone": "north",
+      "fertility": 7
+    },
+    "jingkou": {
+      "name": "京口",
+      "owner": "wu",
+      "population": 30000,
+      "development": 45,
+      "terrain": "plains",
       "climate_zone": "south",
       "fertility": 7
     }

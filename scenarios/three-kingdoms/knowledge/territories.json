@@ -34,7 +34,6 @@
       "lujiang",
       "yuzhang",
       "jiangxia",
-      "nanchang",
       "xiling"
     ],
     "has_river": true,
@@ -89,7 +88,7 @@
       "wuling",
       "changsha",
       "guiyang",
-      "nanchang"
+      "yuzhang"
     ],
     "cultivated_hectares": 9625,
     "cultivable_hectares": 12994
@@ -105,7 +104,8 @@
     "development": 30,
     "neighbors": [
       "ye",
-      "ji"
+      "ji",
+      "jinyang"
     ],
     "cultivated_hectares": 11440,
     "cultivable_hectares": 15444
@@ -125,7 +125,8 @@
     ],
     "has_river": true,
     "cultivated_hectares": 35200,
-    "cultivable_hectares": 58080
+    "cultivable_hectares": 58080,
+    "fortification": 40
   },
   {
     "id": "danyang",
@@ -147,7 +148,7 @@
   {
     "id": "hanshui",
     "name": "汉中",
-    "owner_id": "liuzhang",
+    "owner_id": "zhanglu",
     "fertility": 6,
     "terrain": "mountain",
     "climate_zone": "central",
@@ -159,7 +160,8 @@
       "changan"
     ],
     "cultivated_hectares": 11880,
-    "cultivable_hectares": 16038
+    "cultivable_hectares": 16038,
+    "fortification": 50
   },
   {
     "id": "ji",
@@ -172,7 +174,8 @@
     "development": 40,
     "neighbors": [
       "ye",
-      "changshan"
+      "changshan",
+      "jinyang"
     ],
     "cultivated_hectares": 18480,
     "cultivable_hectares": 30492
@@ -204,18 +207,18 @@
     "fertility": 8,
     "terrain": "plains",
     "climate_zone": "central",
-    "population": 60000,
+    "population": 110000,
     "development": 50,
     "neighbors": [
       "xiangyang",
       "jiangkou",
-      "nanjun",
       "jiangzhou",
       "wuling"
     ],
     "has_river": true,
-    "cultivated_hectares": 19800,
-    "cultivable_hectares": 32670
+    "cultivated_hectares": 35750,
+    "cultivable_hectares": 58988,
+    "fortification": 40
   },
   {
     "id": "wuling",
@@ -237,7 +240,7 @@
   {
     "id": "jiangxia",
     "name": "江夏",
-    "owner_id": "shu",
+    "owner_id": "liubiao",
     "fertility": 7,
     "terrain": "river",
     "climate_zone": "central",
@@ -270,7 +273,8 @@
     ],
     "has_river": true,
     "cultivated_hectares": 19140,
-    "cultivable_hectares": 31581
+    "cultivable_hectares": 31581,
+    "fortification": 40
   },
   {
     "id": "jiangzhou",
@@ -283,32 +287,32 @@
     "development": 35,
     "neighbors": [
       "chengdu",
-      "jiangling",
-      "nanjun"
+      "jiangling"
     ],
     "cultivated_hectares": 13365,
     "cultivable_hectares": 18043
   },
   {
     "id": "jianye",
-    "name": "建业",
+    "name": "秣陵",
     "owner_id": "wu",
     "fertility": 7,
     "terrain": "plains",
     "climate_zone": "south",
-    "population": 70000,
+    "population": 40000,
     "development": 55,
     "neighbors": [
       "wu",
       "chaisang",
       "lujiang",
       "danyang",
-      "hefei"
+      "hefei",
+      "jingkou"
     ],
     "has_river": true,
     "has_coast": true,
-    "cultivated_hectares": 23870,
-    "cultivable_hectares": 39386
+    "cultivated_hectares": 13640,
+    "cultivable_hectares": 22506
   },
   {
     "id": "kuaiji",
@@ -361,26 +365,11 @@
       "xuchang",
       "ye",
       "hanshui",
-      "hongnong"
+      "hongnong",
+      "chenliu"
     ],
     "cultivated_hectares": 28160,
     "cultivable_hectares": 46464
-  },
-  {
-    "id": "nanjun",
-    "name": "南郡",
-    "owner_id": "liuzhang",
-    "fertility": 7,
-    "terrain": "plains",
-    "climate_zone": "south",
-    "population": 50000,
-    "development": 45,
-    "neighbors": [
-      "jiangling",
-      "jiangzhou"
-    ],
-    "cultivated_hectares": 15950,
-    "cultivable_hectares": 26318
   },
   {
     "id": "puyang",
@@ -389,7 +378,7 @@
     "fertility": 6,
     "terrain": "plains",
     "climate_zone": "north",
-    "population": 50000,
+    "population": 28000,
     "development": 45,
     "neighbors": [
       "ye",
@@ -397,10 +386,11 @@
       "beihai",
       "pingyuan",
       "pengcheng",
-      "linzi"
+      "linzi",
+      "chenliu"
     ],
-    "cultivated_hectares": 15950,
-    "cultivable_hectares": 26318
+    "cultivated_hectares": 8932,
+    "cultivable_hectares": 14738
   },
   {
     "id": "wancheng",
@@ -418,7 +408,8 @@
       "runan"
     ],
     "cultivated_hectares": 15950,
-    "cultivable_hectares": 26318
+    "cultivable_hectares": 26318,
+    "fortification": 40
   },
   {
     "id": "wu",
@@ -431,7 +422,8 @@
     "development": 45,
     "neighbors": [
       "jianye",
-      "kuaiji"
+      "kuaiji",
+      "jingkou"
     ],
     "has_coast": true,
     "cultivated_hectares": 15950,
@@ -457,12 +449,13 @@
     ],
     "has_river": true,
     "cultivated_hectares": 27280,
-    "cultivable_hectares": 45012
+    "cultivable_hectares": 45012,
+    "fortification": 40
   },
   {
     "id": "fancheng",
     "name": "樊城",
-    "owner_id": "cao",
+    "owner_id": "liubiao",
     "fertility": 6,
     "terrain": "plains",
     "climate_zone": "central",
@@ -474,7 +467,8 @@
     ],
     "has_river": true,
     "cultivated_hectares": 10780,
-    "cultivable_hectares": 17787
+    "cultivable_hectares": 17787,
+    "fortification": 50
   },
   {
     "id": "xiapi",
@@ -511,7 +505,8 @@
       "jianye"
     ],
     "cultivated_hectares": 13860,
-    "cultivable_hectares": 18711
+    "cultivable_hectares": 18711,
+    "fortification": 50
   },
   {
     "id": "xinye",
@@ -545,10 +540,12 @@
       "luoyang",
       "puyang",
       "xiapi",
-      "runan"
+      "runan",
+      "chenliu"
     ],
     "cultivated_hectares": 37400,
-    "cultivable_hectares": 61710
+    "cultivable_hectares": 61710,
+    "fortification": 40
   },
   {
     "id": "ye",
@@ -564,27 +561,29 @@
       "ji",
       "puyang",
       "changshan",
-      "nanpi"
+      "nanpi",
+      "jinyang"
     ],
     "cultivated_hectares": 46200,
-    "cultivable_hectares": 76230
+    "cultivable_hectares": 76230,
+    "fortification": 40
   },
   {
     "id": "yuzhang",
-    "name": "豫章",
+    "name": "南昌",
     "owner_id": "wu",
     "fertility": 6,
     "terrain": "hills",
     "climate_zone": "south",
-    "population": 45000,
+    "population": 85000,
     "development": 35,
     "neighbors": [
       "chaisang",
       "changsha",
-      "nanchang"
+      "lingling"
     ],
-    "cultivated_hectares": 13365,
-    "cultivable_hectares": 18043
+    "cultivated_hectares": 24805,
+    "cultivable_hectares": 33487
   },
   {
     "id": "changan",
@@ -593,14 +592,16 @@
     "fertility": 7,
     "terrain": "plains",
     "climate_zone": "north",
-    "population": 90000,
+    "population": 60000,
     "development": 55,
     "neighbors": [
       "hongnong",
-      "hanshui"
+      "hanshui",
+      "jinyang"
     ],
-    "cultivated_hectares": 30690,
-    "cultivable_hectares": 50638
+    "cultivated_hectares": 20460,
+    "cultivable_hectares": 33759,
+    "fortification": 40
   },
   {
     "id": "hongnong",
@@ -678,7 +679,8 @@
     "development": 30,
     "neighbors": [
       "xuchang",
-      "wancheng"
+      "wancheng",
+      "chenliu"
     ],
     "cultivated_hectares": 11440,
     "cultivable_hectares": 15444
@@ -711,7 +713,8 @@
     "development": 35,
     "neighbors": [
       "lujiang",
-      "danyang"
+      "danyang",
+      "jingkou"
     ],
     "has_coast": true,
     "has_river": true,
@@ -721,7 +724,7 @@
   {
     "id": "xiling",
     "name": "西陵",
-    "owner_id": "wu",
+    "owner_id": "liubiao",
     "fertility": 5,
     "terrain": "river",
     "climate_zone": "central",
@@ -737,20 +740,60 @@
     "cultivable_hectares": 9438
   },
   {
-    "id": "nanchang",
-    "name": "南昌",
-    "owner_id": "wu",
+    "id": "chenliu",
+    "name": "陈留",
+    "owner_id": "cao",
+    "fertility": 6,
+    "terrain": "plains",
+    "climate_zone": "north",
+    "population": 22000,
+    "development": 45,
+    "neighbors": [
+      "puyang",
+      "xuchang",
+      "luoyang",
+      "runan"
+    ],
+    "cultivated_hectares": 7018,
+    "cultivable_hectares": 11580
+  },
+  {
+    "id": "jinyang",
+    "name": "晋阳",
+    "owner_id": "cao",
     "fertility": 7,
     "terrain": "hills",
-    "climate_zone": "south",
-    "population": 40000,
-    "development": 30,
+    "climate_zone": "north",
+    "population": 30000,
+    "development": 40,
     "neighbors": [
-      "yuzhang",
-      "chaisang",
-      "lingling"
+      "changan",
+      "ye",
+      "changshan",
+      "ji"
     ],
-    "cultivated_hectares": 11440,
-    "cultivable_hectares": 15444
+    "cultivated_hectares": 10230,
+    "cultivable_hectares": 16879,
+    "fortification": 40
+  },
+  {
+    "id": "jingkou",
+    "name": "京口",
+    "owner_id": "wu",
+    "fertility": 7,
+    "terrain": "plains",
+    "climate_zone": "south",
+    "population": 30000,
+    "development": 45,
+    "neighbors": [
+      "jianye",
+      "wu",
+      "guangling"
+    ],
+    "has_river": true,
+    "has_coast": true,
+    "cultivated_hectares": 10230,
+    "cultivable_hectares": 16880,
+    "fortification": 50
   }
 ]

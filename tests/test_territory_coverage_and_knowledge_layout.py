@@ -24,8 +24,12 @@ EXPANDED_OWNERS = {
     "runan": "cao",
     "linzi": "cao",
     "guangling": "cao",
-    "xiling": "wu",
-    "nanchang": "wu",
+    "xiling": "liubiao",
+    "yuzhang": "wu",
+    "chenliu": "cao",
+    "jinyang": "cao",
+    "jingkou": "wu",
+    "hanshui": "zhanglu",
 }
 
 
@@ -45,7 +49,7 @@ def test_expanded_map_nodes_and_initial_ownership_are_consistent():
         faction_territories = next(
             faction["territories"]
             for faction in initial["factions"].values()
-            if faction["name"] == {"cao": "曹操", "wu": "孙权"}[owner]
+            if faction["name"] == {"cao": "曹操", "wu": "孙权", "liubiao": "刘表", "zhanglu": "张鲁"}[owner]
         )
         assert territory_id in faction_territories
 
@@ -76,7 +80,7 @@ def test_expanded_alias_resolution_is_exact_and_schema_advertised():
         "长安城": "changan",
         "chang'an": "changan",
         "西安": "changan",
-        "南昌": "nanchang",
+        "南昌": "yuzhang",
         "徐州": "pengcheng",
         "扬州": "guangling",
         "广陵": "guangling",
@@ -97,7 +101,7 @@ def test_expanded_alias_resolution_is_exact_and_schema_advertised():
 
 def test_nanchang_is_not_chaisang_and_changan_is_not_luoyang():
     catalog = load_territory_catalog(scenario="three-kingdoms")
-    assert catalog.resolve("南昌") == "nanchang"
+    assert catalog.resolve("南昌") == "yuzhang"
     assert catalog.resolve("柴桑") == "chaisang"
     assert catalog.resolve("长安") == "changan"
     assert catalog.resolve("洛阳") == "luoyang"

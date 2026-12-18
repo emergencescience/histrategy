@@ -101,11 +101,11 @@ class MapEngine:
         return _get_mod(terrain, unit_type, mod_type)
 
     def get_fortification_bonus(self, territory_id: str) -> float:
-        """Defender fortification bonus: 1.0 (none) → 1.5 (max fort)."""
+        """Square-law parity modifier for reduced attacker lethality at walls."""
         t = self._territories.get(territory_id)
         if not t:
             return 1.0
-        return 1.0 + t.fortification / 200.0
+        return (1.0 + t.fortification / 100.0) ** 0.5
 
     # ── Movement cost ──
 
