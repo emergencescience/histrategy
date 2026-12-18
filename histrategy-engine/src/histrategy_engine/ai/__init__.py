@@ -241,12 +241,7 @@ class DecisionEngine:
 
                 # Attack if we have superiority or at least parity
                 # (enemy/my_strength < 1.0 means we are stronger)
-                if strength_ratio < 1.0:
-                    score = 0.7 * (1.0 - strength_ratio)
-                elif strength_ratio < 1.3:
-                    # Rough parity — worth considering
-                    score = 0.3 * (1.3 - strength_ratio)
-                else:
+                if strength_ratio >= 1.3:
                     continue
 
                 opportunities.append(
@@ -315,10 +310,7 @@ class DecisionEngine:
         # Historical dampening: reduced to avoid total passivity.
         # Aggressive NPCs (>0.7) are unaffected; cautious NPCs get ×0.85 instead of ×0.7.
         if is_historical:
-            if aggression > 0.7:
-                effective_aggression = aggression * 0.95
-            else:
-                effective_aggression = aggression * 0.85
+            effective_aggression = aggression * 0.95 if aggression > 0.7 else aggression * 0.85
         else:
             effective_aggression = aggression
 
@@ -410,7 +402,7 @@ class DecisionEngine:
         """H35z: NPC recruitment is handled deterministically by
         QuarterlyEngine.execute_npc_recruitment(). This function is
         kept for player factions only.
-        
+
         Returns a no-op develop command instead of recruit for NPCs."""
         return Command(
             type="develop",

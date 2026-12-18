@@ -1,5 +1,9 @@
 {
   "scenario_id": "208_spring",
+  "resource_units": {
+    "food": "tonne",
+    "treasury": "kg_gold_equivalent"
+  },
   "name": "赤壁前夜",
   "year": 208,
   "season": "spring",
@@ -14,8 +18,8 @@
       "territories": [
         "xinye"
       ],
-      "treasury": 12000,
-      "food": 5000,
+      "treasury": 12,
+      "food": 12000,
       "strength": 10000,
       "prestige": 35,
       "tax_rate": 0.2,
@@ -39,7 +43,10 @@
         "development": 0.8,
         "mercy": 0.95
       },
-      "advisor": "zhugeliang"
+      "advisor": "zhugeliang",
+      "field_army_location": "xinye",
+      "morale_baseline": 70,
+      "baseline_tax_rate": 0.2
     },
     "cao": {
       "name": "曹操",
@@ -69,11 +76,11 @@
         "chenliu",
         "jinyang"
       ],
-      "treasury": 100000,
-      "food": 50000,
+      "treasury": 100,
+      "food": 150000,
       "strength": 150000,
       "prestige": 90,
-      "tax_rate": 0.4,
+      "tax_rate": 0.35,
       "morale_actual": 80,
       "tech_levels": {
         "agriculture": 3,
@@ -93,7 +100,10 @@
         "diplomacy": 0.5,
         "development": 0.6,
         "mercy": 0.2
-      }
+      },
+      "field_army_location": "ye",
+      "morale_baseline": 80,
+      "baseline_tax_rate": 0.35
     },
     "wu": {
       "name": "孙权",
@@ -110,8 +120,8 @@
         "yuzhang",
         "jingkou"
       ],
-      "treasury": 27000,
-      "food": 20000,
+      "treasury": 27,
+      "food": 50000,
       "strength": 50000,
       "prestige": 60,
       "tax_rate": 0.3,
@@ -134,7 +144,10 @@
         "diplomacy": 0.6,
         "development": 0.6,
         "mercy": 0.5
-      }
+      },
+      "field_army_location": "chaisang",
+      "morale_baseline": 75,
+      "baseline_tax_rate": 0.3
     },
     "liubiao": {
       "name": "刘表",
@@ -153,7 +166,7 @@
         "fancheng",
         "xiling"
       ],
-      "treasury": 10000,
+      "treasury": 10.0,
       "food": 8000,
       "strength": 60000,
       "prestige": 50,
@@ -177,7 +190,10 @@
         "shu": 40,
         "cao": -20,
         "wu": -10
-      }
+      },
+      "field_army_location": "xiangyang",
+      "morale_baseline": 50,
+      "baseline_tax_rate": 0.3
     },
     "liuzhang": {
       "name": "刘璋",
@@ -188,7 +204,7 @@
         "chengdu",
         "jiangzhou"
       ],
-      "treasury": 12000,
+      "treasury": 12.0,
       "food": 15000,
       "strength": 50000,
       "prestige": 30,
@@ -203,7 +219,10 @@
         "shu": 10,
         "cao": -10,
         "liubiao": 20
-      }
+      },
+      "field_army_location": "chengdu",
+      "morale_baseline": 55,
+      "baseline_tax_rate": 0.3
     },
     "zhanglu": {
       "name": "张鲁",
@@ -213,7 +232,7 @@
       "territories": [
         "hanshui"
       ],
-      "treasury": 8000,
+      "treasury": 8.0,
       "food": 10000,
       "strength": 20000,
       "morale_actual": 65,
@@ -226,7 +245,10 @@
       "relations": {
         "liuzhang": -70,
         "cao": -10
-      }
+      },
+      "field_army_location": "hanshui",
+      "morale_baseline": 65,
+      "baseline_tax_rate": 0.25
     }
   },
   "territories": {
@@ -237,7 +259,11 @@
       "development": 25,
       "terrain": "plains",
       "climate_zone": "central",
-      "fertility": 6
+      "fertility": 6,
+      "garrison": 3000,
+      "fortification": 25,
+      "food_income_multiplier": 2.65,
+      "tax_income_multiplier": 3.6
     },
     "jiangxia": {
       "name": "江夏",
@@ -247,7 +273,9 @@
       "terrain": "river",
       "climate_zone": "central",
       "has_river": true,
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 4500,
+      "fortification": 25
     },
     "xuchang": {
       "name": "许昌",
@@ -256,7 +284,11 @@
       "development": 70,
       "terrain": "plains",
       "climate_zone": "central",
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 8000,
+      "fortification": 40,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "wancheng": {
       "name": "宛城",
@@ -265,7 +297,11 @@
       "development": 45,
       "terrain": "plains",
       "climate_zone": "central",
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 7500,
+      "fortification": 40,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "xiangyang": {
       "name": "襄阳",
@@ -275,7 +311,9 @@
       "terrain": "plains",
       "climate_zone": "central",
       "has_river": true,
-      "fertility": 8
+      "fertility": 8,
+      "garrison": 6500,
+      "fortification": 40
     },
     "jiangling": {
       "name": "江陵",
@@ -285,7 +323,9 @@
       "terrain": "plains",
       "climate_zone": "central",
       "has_river": true,
-      "fertility": 8
+      "fertility": 8,
+      "garrison": 5000,
+      "fortification": 40
     },
     "jianye": {
       "name": "秣陵",
@@ -296,7 +336,11 @@
       "climate_zone": "south",
       "has_river": true,
       "has_coast": true,
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 1500,
+      "fortification": 15,
+      "food_income_multiplier": 1.28,
+      "tax_income_multiplier": 1.04
     },
     "chaisang": {
       "name": "柴桑",
@@ -306,7 +350,11 @@
       "terrain": "plains",
       "climate_zone": "south",
       "has_river": true,
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 4000,
+      "fortification": 25,
+      "food_income_multiplier": 1.28,
+      "tax_income_multiplier": 1.04
     },
     "chengdu": {
       "name": "成都",
@@ -316,7 +364,9 @@
       "terrain": "mountain",
       "climate_zone": "south",
       "has_river": true,
-      "fertility": 8
+      "fertility": 8,
+      "garrison": 9000,
+      "fortification": 40
     },
     "hanshui": {
       "name": "汉中",
@@ -325,7 +375,9 @@
       "development": 35,
       "terrain": "mountain",
       "climate_zone": "central",
-      "fertility": 5
+      "fertility": 5,
+      "garrison": 7000,
+      "fortification": 50
     },
     "changan": {
       "name": "长安",
@@ -334,7 +386,11 @@
       "development": 55,
       "terrain": "plains",
       "climate_zone": "north",
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 5000,
+      "fortification": 40,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "hongnong": {
       "name": "弘农",
@@ -343,7 +399,11 @@
       "development": 35,
       "terrain": "mountain",
       "climate_zone": "north",
-      "fertility": 5
+      "fertility": 5,
+      "garrison": 1500,
+      "fortification": 15,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "pingyuan": {
       "name": "平原",
@@ -352,7 +412,11 @@
       "development": 35,
       "terrain": "plains",
       "climate_zone": "north",
-      "fertility": 6
+      "fertility": 6,
+      "garrison": 1500,
+      "fortification": 15,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "nanpi": {
       "name": "南皮",
@@ -362,7 +426,11 @@
       "terrain": "plains",
       "climate_zone": "north",
       "fertility": 6,
-      "has_coast": true
+      "has_coast": true,
+      "garrison": 1500,
+      "fortification": 15,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "pengcheng": {
       "name": "彭城",
@@ -371,7 +439,11 @@
       "development": 45,
       "terrain": "plains",
       "climate_zone": "central",
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 2000,
+      "fortification": 20,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "runan": {
       "name": "汝南",
@@ -380,7 +452,11 @@
       "development": 30,
       "terrain": "hills",
       "climate_zone": "central",
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 2000,
+      "fortification": 20,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "linzi": {
       "name": "临淄",
@@ -390,7 +466,11 @@
       "terrain": "plains",
       "climate_zone": "north",
       "fertility": 7,
-      "has_coast": true
+      "has_coast": true,
+      "garrison": 1500,
+      "fortification": 15,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "guangling": {
       "name": "广陵",
@@ -401,7 +481,11 @@
       "climate_zone": "central",
       "fertility": 6,
       "has_coast": true,
-      "has_river": true
+      "has_river": true,
+      "garrison": 3000,
+      "fortification": 25,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "xiling": {
       "name": "西陵",
@@ -411,7 +495,9 @@
       "terrain": "river",
       "climate_zone": "central",
       "fertility": 5,
-      "has_river": true
+      "has_river": true,
+      "garrison": 2500,
+      "fortification": 25
     },
     "fancheng": {
       "name": "樊城",
@@ -420,7 +506,9 @@
       "development": 40,
       "terrain": "plains",
       "climate_zone": "central",
-      "fertility": 6
+      "fertility": 6,
+      "garrison": 5500,
+      "fortification": 50
     },
     "yuzhang": {
       "name": "南昌",
@@ -429,7 +517,11 @@
       "development": 35,
       "terrain": "hills",
       "climate_zone": "south",
-      "fertility": 6
+      "fertility": 6,
+      "garrison": 2000,
+      "fortification": 20,
+      "food_income_multiplier": 1.28,
+      "tax_income_multiplier": 1.04
     },
     "chenliu": {
       "name": "陈留",
@@ -438,7 +530,11 @@
       "development": 45,
       "terrain": "plains",
       "climate_zone": "north",
-      "fertility": 6
+      "fertility": 6,
+      "garrison": 2000,
+      "fortification": 20,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "jinyang": {
       "name": "晋阳",
@@ -447,7 +543,11 @@
       "development": 40,
       "terrain": "hills",
       "climate_zone": "north",
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 3000,
+      "fortification": 40,
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
     },
     "jingkou": {
       "name": "京口",
@@ -456,7 +556,132 @@
       "development": 45,
       "terrain": "plains",
       "climate_zone": "south",
-      "fertility": 7
+      "fertility": 7,
+      "garrison": 3500,
+      "fortification": 50,
+      "food_income_multiplier": 1.28,
+      "tax_income_multiplier": 1.04
+    },
+    "ye": {
+      "garrison": 7000,
+      "fortification": 40,
+      "owner": "cao",
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
+    },
+    "hefei": {
+      "garrison": 5000,
+      "fortification": 50,
+      "owner": "cao",
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
+    },
+    "shouchun": {
+      "garrison": 4000,
+      "fortification": 40,
+      "owner": "cao",
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
+    },
+    "luoyang": {
+      "garrison": 3000,
+      "fortification": 25,
+      "owner": "cao",
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
+    },
+    "ji": {
+      "garrison": 2000,
+      "fortification": 20,
+      "owner": "cao",
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
+    },
+    "beihai": {
+      "garrison": 2000,
+      "fortification": 20,
+      "owner": "cao",
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
+    },
+    "changshan": {
+      "garrison": 2500,
+      "fortification": 25,
+      "owner": "cao",
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
+    },
+    "puyang": {
+      "garrison": 2000,
+      "fortification": 20,
+      "owner": "cao",
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
+    },
+    "xiapi": {
+      "garrison": 2500,
+      "fortification": 25,
+      "owner": "cao",
+      "food_income_multiplier": 1.1,
+      "tax_income_multiplier": 0.95
+    },
+    "lujiang": {
+      "garrison": 3000,
+      "fortification": 25,
+      "owner": "wu",
+      "food_income_multiplier": 1.28,
+      "tax_income_multiplier": 1.04
+    },
+    "wu": {
+      "garrison": 2000,
+      "fortification": 20,
+      "owner": "wu",
+      "food_income_multiplier": 1.28,
+      "tax_income_multiplier": 1.04
+    },
+    "kuaiji": {
+      "garrison": 2000,
+      "fortification": 20,
+      "owner": "wu",
+      "food_income_multiplier": 1.28,
+      "tax_income_multiplier": 1.04
+    },
+    "danyang": {
+      "garrison": 1500,
+      "fortification": 15,
+      "owner": "wu",
+      "food_income_multiplier": 1.28,
+      "tax_income_multiplier": 1.04
+    },
+    "jiangkou": {
+      "garrison": 1000,
+      "fortification": 15,
+      "owner": "liubiao"
+    },
+    "changsha": {
+      "garrison": 2500,
+      "fortification": 25,
+      "owner": "liubiao"
+    },
+    "guiyang": {
+      "garrison": 1500,
+      "fortification": 15,
+      "owner": "liubiao"
+    },
+    "lingling": {
+      "garrison": 1500,
+      "fortification": 15,
+      "owner": "liubiao"
+    },
+    "wuling": {
+      "garrison": 1500,
+      "fortification": 15,
+      "owner": "liubiao"
+    },
+    "jiangzhou": {
+      "garrison": 6000,
+      "fortification": 25,
+      "owner": "liuzhang"
     }
   },
   "initial_events": [

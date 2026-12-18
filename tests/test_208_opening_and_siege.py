@@ -19,7 +19,9 @@ def test_opening_ownership_and_stationed_strength_are_coherent():
     assert world.territories["jiangxia"].owner_id == "liubiao"
     assert "nanjun" not in world.territories and "nanchang" not in world.territories
     for fid, faction in world.factions.items():
-        assert sum(a.total_troops for a in world.armies.values() if a.faction_id == fid) == faction.strength_actual
+        armies = [a for a in world.armies.values() if a.faction_id == fid]
+        assert sum(a.total_troops for a in armies) == faction.strength_actual
+        assert 0 < sum(a.stationed_garrison for a in armies) < faction.strength_actual
 
     # A prior room retains its independently modeled districts and exact aliases.
     legacy = deepcopy(world.territories["yuzhang"])
@@ -107,3 +109,64 @@ def test_turns_returns_saved_q0_separately_for_new_and_legacy_rooms(monkeypatch)
     legacy = client.get("/api/rooms/test/turns").json()["opening_faction_stats"]
     assert set(legacy) == {"shu"} and legacy["shu"]["troops"] == 10_000
     assert "loyalty" not in legacy["shu"]
+
+
+def test_normal_v2_opening_balances_eight_quarters(monkeypatch):
+    from histrategy_engine.economy import QuarterlyEngine
+    from histrategy_engine.world import ClimateEvent
+
+    world = ScenarioLoader("three-kingdoms").build_world_state("shu")
+    assert world.resource_units == {"food": "tonne", "treasury": "gram_gold_equivalent"}
+    assert world.factions["cao"].treasury == 100_000
+    assert world.factions["shu"].food == 12_000
+    controller = EngineServices(scenario=world.scenario).turn_controller
+    monkeypatch.setattr(controller.domestic_engine.climate, "roll_all",
+                        lambda territories, *args: dict.fromkeys(territories, ClimateEvent.NORMAL))
+    monkeypatch.setattr(controller.char_engine, "check_natural_death", lambda *args: False)
+    monkeypatch.setattr(controller.char_engine, "check_defections", lambda *args: [])
+    penalties = QuarterlyEngine(scenario=world.scenario)
+    opening = {fid: deepcopy(world.factions[fid]) for fid in world.settled_faction_ids}
+    for quarter in range(1, 9):
+        result = controller.execute_turn(world, [], world.year, world.turn_number)
+        penalties.execute_treasury_penalties(world, result, apply_to_player=True)
+        assert not result.battles
+        for fid, baseline in opening.items():
+            faction = world.factions[fid]
+            ledger = result.resource_changes[fid]
+            assert not ledger["food_unmet"] and not ledger["recurring_treasury_unpaid"]
+            assert faction.strength_actual == baseline.strength_actual
+            assert abs(faction.morale_actual - baseline.morale_actual) <= 2
+            assert faction.legitimacy == baseline.legitimacy
+            if quarter == 1:
+                assert abs(faction.food - baseline.food) <= baseline.food * .10
+                assert abs(faction.treasury - baseline.treasury) <= baseline.treasury * .10
+            if quarter in (4, 8):
+                assert abs(faction.food - baseline.food) <= baseline.food * .04
+                assert abs(faction.treasury - baseline.treasury) <= baseline.treasury * .04
+
+    # Serialization never multiplies a saved gram balance by 1,000 a second time.
+    snapshot = _serialize_world_state(world)
+    restored = deserialize_world_state(snapshot)
+    assert restored.resource_units == world.resource_units
+    assert restored.factions["shu"].treasury == world.factions["shu"].treasury
+    snapshot.pop("resource_units")
+    legacy = deserialize_world_state(snapshot)
+    assert legacy.resource_units == world.resource_units
+    assert legacy.factions["shu"].treasury == world.factions["shu"].treasury
+
+
+def test_moving_field_troops_leaves_garrison_and_can_assign_defense():
+    world = ScenarioLoader("three-kingdoms").build_world_state("cao")
+    controller = EngineServices(scenario=world.scenario).turn_controller
+    controller.map_engine.load_territories(world.territories)
+    source = next(army for army in world.armies.values() if army.faction_id == "cao" and army.location == "ye")
+    before = source.stationed_garrison
+    assert source.total_troops - before > 1000
+    order = Command("move", {"source_territory": "ye", "destination": "changshan", "amount": 1000}, "cao")
+    outcome = controller._execute_move(order, world)
+    assert outcome["success"] and source.stationed_garrison == before
+    destination = world.armies[outcome["army_id"]]
+    assert destination.total_troops > destination.stationed_garrison
+    guard = Command("defend", {"territory": destination.location, "amount": destination.total_troops}, "cao")
+    assert controller._execute_move(guard, world)["success"]
+    assert destination.stationed_garrison == destination.total_troops

@@ -247,7 +247,7 @@ class MilitaryEngine:
             army_id = f"army_{faction_id}_{territory_id}"
             if army_id in world_state.armies:
                 return RecruitResult(territory_id,unit_type,0,0,False,"军队标识冲突")
-            army = Army(id=army_id,faction_id=faction_id,location=territory_id)
+            army = Army(id=army_id,faction_id=faction_id,location=territory_id,garrison_troops=0)
         # Consume exactly the accepted amount, never the requested amount.
         faction.treasury -= result.cost
         faction.food -= result.food_cost
@@ -489,11 +489,15 @@ class MilitaryEngine:
     def _apply_casualties(self, army: Army, loss_pct: float) -> dict[UnitType, int]:
         """Apply percentage losses to an army, distributed across unit types."""
         casualties: dict[UnitType, int] = {}
+        before = army.total_troops
+        garrison_before = army.stationed_garrison
         for unit_type, count in list(army.units.items()):
             lost = int(count * loss_pct)
             if lost > 0:
                 casualties[unit_type] = lost
                 army.units[unit_type] = count - lost
+        if army.garrison_troops is not None and before:
+            army.garrison_troops = round(garrison_before * army.total_troops / before)
         return casualties
 
     # ── Supply ──

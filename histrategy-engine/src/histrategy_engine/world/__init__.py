@@ -144,6 +144,8 @@ class Territory:
     siege_quarters: int = 0
     siege_food: float = 0.0
     siege_breached: bool = False
+    food_income_multiplier: float = 1.0
+    tax_income_multiplier: float = 1.0
 
     @property
     def is_occupied(self) -> bool:
@@ -294,6 +296,10 @@ class FactionState:
     economy: InitVar[int | None] = None
     morale: InitVar[int | None] = None
 
+    # Calibrated income and peace-time morale for explicitly configured openings.
+    morale_baseline: int | None = None
+    baseline_tax_rate: float | None = None
+
     def __post_init__(self, strength, economy, morale):
         if strength is not None:
             self.strength_actual = strength
@@ -346,6 +352,11 @@ class Army:
     training: float = 1.0  # 0.5 (raw) → 1.0 (trained)
     supply: int = 30  # turns of supply remaining
     siege_target: str = ""
+    garrison_troops: int | None = None  # None preserves legacy stationary-army interpretation.
+
+    @property
+    def stationed_garrison(self) -> int:
+        return self.total_troops if self.garrison_troops is None else max(0, min(self.total_troops, self.garrison_troops))
 
     @property
     def total_troops(self) -> int:
@@ -492,6 +503,7 @@ class WorldState:
     event_history: list[dict] = field(default_factory=list)
     completed_events: list[str] = field(default_factory=list)
     averted_events: list[str] = field(default_factory=list)
+    resource_units: dict[str, str] = field(default_factory=dict)
 
 
 WORLD_STATE_SNAPSHOT_SCHEMA_VERSION = 1
@@ -552,6 +564,12 @@ class WorldStateSnapshot:
         if version > WORLD_STATE_SNAPSHOT_SCHEMA_VERSION:
             raise ValueError(f"unsupported world_state snapshot schema_version: {version}")
         data = {key: value for key, value in payload.items() if key != "schema_version"}
+        if "resource_units" not in data and data.get("scenario") == "three-kingdoms" and any(
+            territory.get("cultivated_hectares") is not None
+            for territory in (data.get("territories") or {}).values()
+            if isinstance(territory, dict)
+        ):
+            data["resource_units"] = {"food": "tonne", "treasury": "gram_gold_equivalent"}
         return cls(WORLD_STATE_SNAPSHOT_SCHEMA_VERSION, data)
 
     def to_dict(self) -> dict[str, Any]:
@@ -637,6 +655,7 @@ def _worldstate_from_dict(self, data: dict) -> None:
     self.season_index = si
     self.player_faction_id = data.get("player_faction_id", "")
     self.scenario = data.get("scenario", "three-kingdoms")
+    self.resource_units = data.get("resource_units", {})
     self.player_deviation = data.get("player_deviation", 0.0)
     self.completed_events = data.get("completed_events", [])
     self.event_history = data.get("event_log", data.get("event_history", []))
@@ -660,6 +679,8 @@ def _worldstate_from_dict(self, data: dict) -> None:
             tax_rate=fd.get("tax_rate", 0.3),
             policies=fd.get("policies", {}),
             prestige=fd.get("prestige", 50),
+            morale_baseline=fd.get("morale_baseline"),
+            baseline_tax_rate=fd.get("baseline_tax_rate"),
             last_quarter_food_demand=fd.get("last_quarter_food_demand"),
             last_quarter_treasury_spent=fd.get("last_quarter_treasury_spent"),
             loyalty=fd.get("loyalty", 50),
@@ -696,6 +717,8 @@ def _worldstate_from_dict(self, data: dict) -> None:
             siege_quarters=td.get("siege_quarters", 0),
             siege_food=td.get("siege_food", 0),
             siege_breached=td.get("siege_breached", False),
+            food_income_multiplier=td.get("food_income_multiplier", 1.0),
+            tax_income_multiplier=td.get("tax_income_multiplier", 1.0),
             garrison=td.get("garrison", 1000),
             fortification=td.get("fortification", 20),
             unrest=td.get("unrest", 0),
@@ -735,6 +758,8 @@ def _worldstate_to_dict(self) -> dict:
             "is_active": fs.is_active,
             "tax_rate": fs.tax_rate,
             "prestige": fs.prestige,
+            "morale_baseline": fs.morale_baseline,
+            "baseline_tax_rate": fs.baseline_tax_rate,
             "personality": {
                 "aggression": fs.aggression,
                 "cunning": fs.cunning,
@@ -769,6 +794,8 @@ def _worldstate_to_dict(self) -> dict:
             "siege_quarters": t.siege_quarters,
             "siege_food": t.siege_food,
             "siege_breached": t.siege_breached,
+            "food_income_multiplier": t.food_income_multiplier,
+            "tax_income_multiplier": t.tax_income_multiplier,
             "garrison": t.garrison,
             "fortification": t.fortification,
             "unrest": t.unrest,
@@ -782,6 +809,7 @@ def _worldstate_to_dict(self) -> dict:
         "season_index": self.season_index,
         "player_faction_id": self.player_faction_id,
         "scenario": self.scenario,
+        "resource_units": self.resource_units,
         "player_deviation": self.player_deviation,
         "completed_events": list(self.completed_events),
         "event_log": list(self.event_history),
@@ -809,6 +837,7 @@ def _armies_to_dict(ws) -> dict:
             "training": a.training,
             "supply": a.supply,
             "siege_target": a.siege_target,
+            "garrison_troops": a.garrison_troops,
         }
     return result
 
@@ -844,6 +873,7 @@ def _armies_from_dict(ws, data: dict) -> None:
             training=ad.get("training", 1.0),
             supply=ad.get("supply", 30),
             siege_target=ad.get("siege_target", ""),
+            garrison_troops=ad.get("garrison_troops"),
         )
 
 

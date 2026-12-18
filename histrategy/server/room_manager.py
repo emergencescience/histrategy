@@ -653,8 +653,13 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
                     "population": row.get("population", 0),
                     "treasury": row.get("treasury", 0),
                     "food": row.get("food", 0),
-                    "morale": row.get("morale", 50) or 50,
+                    "morale": row.get("morale", 50),
                     "loyalty": getattr(_fobj, "loyalty", 50) if _fobj else (row.get("loyalty", 50) or 50),
+                    "legitimacy": getattr(_fobj, "legitimacy", None),
+                    "treasury_gold_kg": (row.get("treasury") or 0) / 1000
+                    if getattr(room.world_state, "resource_units", {}).get("treasury") == "gram_gold_equivalent" else None,
+                    "food_tonnes": row.get("food", 0)
+                    if getattr(room.world_state, "resource_units", {}).get("food") == "tonne" else None,
                     "territories": len(
                         _json.loads(row.get("territories", "[]"))
                         if isinstance(row.get("territories"), str)
@@ -683,21 +688,25 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
     city_details = {}
     if world is not None:
         stationed_troops: dict[str, int] = {}
+        field_troops: dict[str, int] = {}
         for army in world.armies.values():
             territory = world.territories.get(army.location)
             if territory is not None and territory.owner_id == army.faction_id:
-                stationed_troops[army.location] = stationed_troops.get(army.location, 0) + army.total_troops
+                stationed_troops[army.location] = stationed_troops.get(army.location, 0) + army.stationed_garrison
+                field_troops[army.location] = field_troops.get(army.location, 0) + army.total_troops - army.stationed_garrison
         for tid, territory in world.territories.items():
             owner = world.factions.get(territory.owner_id)
             garrison = stationed_troops.get(tid, 0)
             city_details[tid] = {
                 "population": territory.population,
                 "garrison": garrison,
+                "field_troops": field_troops.get(tid, 0),
                 "fortification": territory.fortification,
                 "pending_fortification": territory.pending_fortification,
                 "siege_quarters": territory.siege_quarters,
                 "siege_food": territory.siege_food if territory.siege_attacker_id else None,
                 "owner_food": owner.food if owner else None,
+                "food_unit": getattr(world, "resource_units", {}).get("food"),
                 "neighbors": territory.neighbors,
             }
     status["territory_details"] = city_details
@@ -2000,7 +2009,7 @@ def build_faction_status_for_api(room, faction_id: str) -> dict:
             logger.debug("[room=%s] Population sum lookup failed: %s", room.id, e)
 
     # ── Build stat concern hints for frontend tooltips ──
-    morale_val = getattr(faction, "morale_actual", 50) or 50
+    morale_val = getattr(faction, "morale_actual", 50)
     food_val = int(getattr(faction, "food", 0) or 0)
     treasury_val = int(getattr(faction, "treasury", 0) or 0)
     tax_rate = getattr(faction, "tax_rate", 0.3) or 0.3
@@ -2033,9 +2042,7 @@ def build_faction_status_for_api(room, faction_id: str) -> dict:
             "hint": f"兵力占人口{strength_val / pop_sum * 100:.1f}%，接近动员上限。征兵过多压缩劳动力影响粮食产出。",
         }
 
-    uses_farmland_economy = ws.scenario == "three-kingdoms" and any(
-        getattr(territory, "cultivated_hectares", None) is not None for territory in ws.territories.values()
-    )
+    resource_units = getattr(ws, "resource_units", {})
     food_demand = getattr(faction, "last_quarter_food_demand", None)
     treasury_spent = getattr(faction, "last_quarter_treasury_spent", None)
 
@@ -2045,15 +2052,16 @@ def build_faction_status_for_api(room, faction_id: str) -> dict:
         "strength": strength_val,
         "food": food_val,
         "treasury": treasury_val,
-        "food_tonnes": food_val if uses_farmland_economy else None,
-        "treasury_gold_kg": treasury_val / 1000 if uses_farmland_economy else None,
+        "food_tonnes": food_val if resource_units.get("food") == "tonne" else None,
+        "treasury_gold_kg": treasury_val / 1000 if resource_units.get("treasury") == "gram_gold_equivalent" else None,
         "food_reserve_quarters": round(food_val / food_demand, 1) if food_demand else None,
         "treasury_reserve_quarters": round(treasury_val / treasury_spent, 1) if treasury_spent else None,
         "territories": territories,
         "morale": morale_val,
         "is_active": getattr(faction, "is_active", True),
         "population": pop_sum,
-        "loyalty": getattr(faction, "loyalty", 50) or 50,
+        "loyalty": getattr(faction, "loyalty", 50),
+        "legitimacy": getattr(faction, "legitimacy", None),
         "tax_rate": tax_rate,
         "stat_concerns": stat_concerns,
         "year": room.year,

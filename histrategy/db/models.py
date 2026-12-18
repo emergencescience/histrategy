@@ -259,6 +259,7 @@ def deserialize_world_state(ws_data: dict) -> WorldState:
     if "scenario" not in ws_data:
         raise ValueError("world_state missing required field 'scenario'")
     ws.scenario = ws_data["scenario"]
+    ws.resource_units = dict(ws_data.get("resource_units", {}))
     ws.player_faction_id = ws_data.get("player_faction_id", "")
     ws.player_deviation = ws_data.get("player_deviation", 0.0)
     ws.completed_events = list(ws_data.get("completed_events", []) or [])

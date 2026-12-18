@@ -31,8 +31,8 @@ class PolicyDefinition:
 
 POLICY_CATALOG = {p.id: p for p in (
     PolicyDefinition(
-        "agricultural_settlement", "农垦政策", "Agricultural settlement",
-        "组织农垦：每季粮食产出增加10%，税收减少5%。",
+        "agricultural_settlement", "屯田与农垦", "Tuntian agricultural settlement",
+        "组织军民屯田、农垦：每季粮食产出增加10%，税收减少5%。",
         "Organize farming: seasonal food production +10%, tax revenue -5%.",
         "agriculture", 300, food_multiplier=1.10, tax_multiplier=0.95,
     ),
@@ -51,6 +51,13 @@ POLICY_CATALOG = {p.id: p for p in (
         "实行专卖：每季税收增加15%，民心减少2；与休养生息互斥。",
         "State monopoly: seasonal tax revenue +15%, morale -2; conflicts with tax relief.",
         "taxation", 200, tax_multiplier=1.15, morale_per_turn=-2,
+    ),
+    PolicyDefinition(
+        "household_registration", "清查隐匿户口", "Household registration survey",
+        "重新核实户籍及赋役登记：四季内税收增加12%，每季民心减少1（总人口不变）。",
+        "Audit household and tax registers: tax revenue +12% and morale -1 each quarter for four quarters.",
+        "administration", 600, tax_multiplier=1.12, morale_per_turn=-1, duration_turns=4,
+        scenarios=("three-kingdoms",),
     ),
     PolicyDefinition(
         "emergency_taxation", "临时加征", "Emergency taxation",

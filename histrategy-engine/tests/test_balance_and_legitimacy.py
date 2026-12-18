@@ -91,7 +91,7 @@ def test_turn_controller_famine_and_legitimacy(opening_food, famine):
     # Population uses actual rations; military penalties run later, exactly once.
     assert faction.morale_actual == 71
     assert faction.legitimacy == 50
-    assert world.territories["t1"].population == (29991 if famine else 30150)
+    assert world.territories["t1"].population == (29991 if famine else 30030)
     assert world.armies["army_shu_1"].total_troops == 5000
 
     from histrategy_engine.economy import QuarterlyEngine

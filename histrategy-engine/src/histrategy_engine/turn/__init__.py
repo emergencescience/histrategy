@@ -252,6 +252,14 @@ class TurnController:
             faction = world_state.factions[fid]
             delta = round(weighted / weight)
             before = faction.morale_actual
+            if faction.morale_baseline is not None:
+                # Routine peace-time conditions set a target rather than accumulating
+                # the same tax, harvest and governance bonuses indefinitely.
+                normal_tax = faction.baseline_tax_rate if faction.baseline_tax_rate is not None else faction.tax_rate
+                ordinary = self.domestic_engine.calculate_tax_morale_impact(faction.tax_rate) + 1
+                target = (faction.morale_baseline + 50 * (normal_tax - faction.tax_rate) - ordinary * 2 + delta * 2
+                          + 4 * morale_state_effect(faction.legitimacy, faction.economy_actual))
+                delta = round((max(0, min(100, target)) - before) / 4)
             faction.morale_actual = max(0, min(100, before + delta))
             resource_changes[fid]["domestic_morale"] = faction.morale_actual - before
 
@@ -259,7 +267,8 @@ class TurnController:
         for fid, faction in world_state.factions.items():
             if not faction.is_active or not is_settled(world_state, fid):
                 continue
-            effect = morale_state_effect(faction.legitimacy, getattr(faction, "economy_actual", 50))
+            effect = (0 if faction.morale_baseline is not None else
+                      morale_state_effect(faction.legitimacy, getattr(faction, "economy_actual", 50)))
             faction.morale_actual = max(0, min(100, faction.morale_actual + effect))
             if fid not in resource_changes:
                 resource_changes[fid] = {"food_delta": 0, "tax_revenue": 0}
@@ -666,6 +675,11 @@ class TurnController:
             will_accept = bool(rel >= 0 or (rel > -30 and getattr(target, "diplomacy", 0.5) > 0.6))
 
             if will_accept:
+                newly_formed = target_id not in source.allies or source_id not in target.allies
+                if newly_formed:
+                    for faction in (source, target):
+                        if faction.morale_baseline is not None:
+                            faction.morale_actual = min(100, faction.morale_actual + 2)
                 # Form mutual alliance
                 if target_id not in source.allies:
                     source.allies.append(target_id)
@@ -697,7 +711,7 @@ class TurnController:
 
         # ── Apply alliance morale bonus ──
         for _fid, faction in world_state.factions.items():
-            if not faction.is_active:
+            if not faction.is_active or faction.morale_baseline is not None:
                 continue
             ally_count = len(
                 [
@@ -831,6 +845,17 @@ class TurnController:
         if not armies:
             return {**outcome, "reason": "no_army_at_source"}
         if source == target:
+            if cmd.type == "defend":
+                amount = cmd.params.get("amount", sum(a.total_troops for a in armies))
+                if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0 or amount > sum(a.total_troops for a in armies):
+                    return {**outcome, "reason": "invalid_amount"}
+                if amount == sum(a.stationed_garrison for a in armies):
+                    return {**outcome, "success": True, "reason": "已有驻军防守", "amount": 0}
+                remaining = amount
+                for army in armies:
+                    army.garrison_troops = min(army.total_troops, remaining)
+                    remaining -= army.garrison_troops
+                return {**outcome, "success": True, "reason": "garrison_assigned", "amount": amount}
             if attacking_in_place:
                 for army in armies:
                     army.siege_target = target if cmd.params.get("mode") == "siege" else ""
@@ -843,7 +868,10 @@ class TurnController:
             return {**outcome, "reason": "invalid_unit_type"}
         available = sum(count for a in armies for unit, count in a.units.items()
                         if "all" in names or unit.value in names)
-        requested = cmd.params.get("amount", available)
+        mobile = sum(min(a.total_troops - a.stationed_garrison,
+                         sum(count for unit, count in a.units.items() if "all" in names or unit.value in names))
+                     for a in armies)
+        requested = cmd.params.get("amount", mobile or available)
         if isinstance(requested, bool) or not isinstance(requested, int) or requested <= 0:
             return {**outcome, "reason": "invalid_amount"}
         if requested > available:
@@ -866,13 +894,19 @@ class TurnController:
         while force.id in world_state.armies:
             force.id += "_next"
         force.units = units
+        force.garrison_troops = 0
         force.location = source
         force.siege_target = target if cmd.type == "attack" and cmd.params.get("mode") == "siege" else ""
         result = self.military_engine.move_army(force, target, self.map_engine)
         if not result.success:
             return {**outcome, "reason": result.reason}
         for army, unit, take in allocations:
+            garrison_before = army.stationed_garrison
             army.units[unit] -= take
+            # Move the mobile share first; orders exceeding it withdraw garrison troops.
+            army.garrison_troops = min(garrison_before, army.total_troops)
+        if cmd.type == "defend" and force.location == target and world_state.territories[target].owner_id == faction_id:
+            force.garrison_troops = force.total_troops
         if armies[0].total_troops > 0:
             force.commander_id = ""
         # Consolidate friendly reinforcements so combat sees the entire defending force.
@@ -880,8 +914,10 @@ class TurnController:
         if existing:
             if cmd.type == "attack":
                 existing.siege_target = force.siege_target
+            garrison = existing.stationed_garrison + force.stationed_garrison
             for unit, count in force.units.items():
                 existing.units[unit] = existing.units.get(unit, 0) + count
+            existing.garrison_troops = garrison
             force = existing
         else:
             world_state.armies[force.id] = force
@@ -937,6 +973,13 @@ class TurnController:
             if not results:
                 return {**record, "status": "rejected", "reason": "invalid_amount"}
             result = results[0]
+            if result.accepted and cmd.type == "conscript" and world_state.resource_units and faction.territories:
+                location = cmd.params.get("territory") or faction.capital
+                if location not in faction.territories:
+                    location = faction.territories[0]
+                army = self._find_or_create_army(faction_id, location, world_state)
+                army.garrison_troops = army.stationed_garrison
+                army.units[UnitType.INFANTRY] = army.units.get(UnitType.INFANTRY, 0) + result.amount
             changes = resource_changes.setdefault(faction_id, {"food_delta": 0, "tax_revenue": 0})
             changes["treasury_spent"] = changes.get("treasury_spent", 0) - result.treasury_delta
             changes["food_spent"] = changes.get("food_spent", 0) - result.food_delta
@@ -1206,6 +1249,7 @@ class TurnController:
                                         if (world_state.territories[tid].owner_id == defeated.faction_id or
                                             self._are_allies(world_state, defeated.faction_id, world_state.territories[tid].owner_id))), None)
                         defeated.siege_target = ""
+                        defeated.garrison_troops = 0
                         if retreat:
                             defeated.location = retreat
                         else:
@@ -1340,6 +1384,9 @@ class TurnController:
         if not faction_armies:
             return None
 
+        mobile_armies = [a for a in faction_armies if a.total_troops > a.stationed_garrison]
+        if mobile_armies:
+            return max(mobile_armies, key=lambda a: a.total_troops - a.stationed_garrison)
         if prefer_border:
             borders = self.map_engine.get_border_territories(faction_id)
             border_armies = [a for a in faction_armies if a.location in borders]
@@ -1374,6 +1421,7 @@ class TurnController:
             id=army_id,
             faction_id=faction_id,
             location=territory_id,
+            garrison_troops=0,
         )
         world_state.armies[army_id] = army
         return army
