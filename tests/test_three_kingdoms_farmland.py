@@ -54,7 +54,7 @@ def test_atlas_uses_opening_data():
     assert response.status_code == 200
     snapshot = response.json()
     assert (snapshot["year"], snapshot["season"]) == (208, "spring")
-    assert len(snapshot["territories"]) == 42
+    assert len(snapshot["territories"]) == 43
     xinye = next(t for t in snapshot["territories"] if t["id"] == "xinye")
     assert xinye["population"] == 30_000
     assert 0 < xinye["cultivated_hectares"] < xinye["cultivable_hectares"]
@@ -104,6 +104,14 @@ def test_wancheng_attack_settles_the_committed_force_once(
     committed, winner, attacker_losses, defender_losses, macro_reason
 ):
     world = ScenarioLoader("three-kingdoms").build_world_state("cao")
+    from histrategy_engine.world import UnitType
+
+    attacker = next(a for a in world.armies.values() if a.faction_id == "cao" and a.location == "wancheng")
+    defender = next(a for a in world.armies.values() if a.faction_id == "shu" and a.location == "xinye")
+    attacker.units = {UnitType.INFANTRY: 3375, UnitType.CAVALRY: 2625, UnitType.ARCHER: 1500}
+    defender.units = {UnitType.INFANTRY: 2750, UnitType.ARCHER: 1250, UnitType.CAVALRY: 1000}
+    for fid in ("cao", "shu"):
+        world.factions[fid].strength_actual = sum(a.total_troops for a in world.armies.values() if a.faction_id == fid)
     services = EngineServices(scenario=world.scenario)
     command = Command(
         "attack",

@@ -270,6 +270,12 @@ def create_room(
     _init_world_state(room)
     _cr_timings["init_world"] = _cr_time.time() - _cr_t1
     room.phase = RoomPhase.WAITING
+    from histrategy.engine.quarterly_resolver import _extract_state_changes
+
+    room.metadata["opening_faction_stats"] = {
+        fid: {key: value for key, value in stats.items() if key != "territory_names"}
+        for fid, stats in _extract_state_changes(room.world_state, {})["faction_stats"].items()
+    }
     # NPC decisions are deferred to the first turn cycle — no blocking LLM calls during room creation
     ws_dict = _serialize_world_state(room.world_state)
     _cr_t2 = _cr_time.time()
@@ -684,13 +690,15 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
         for tid, territory in world.territories.items():
             owner = world.factions.get(territory.owner_id)
             garrison = stationed_troops.get(tid, 0)
-            if not _is_settled_faction(world, territory.owner_id) and tid not in stationed_troops:
-                garrison = territory.garrison
             city_details[tid] = {
                 "population": territory.population,
                 "garrison": garrison,
                 "fortification": territory.fortification,
+                "pending_fortification": territory.pending_fortification,
+                "siege_quarters": territory.siege_quarters,
+                "siege_food": territory.siege_food if territory.siege_attacker_id else None,
                 "owner_food": owner.food if owner else None,
+                "neighbors": territory.neighbors,
             }
     status["territory_details"] = city_details
     status["territory_populations"] = {tid: city["population"] for tid, city in city_details.items()}

@@ -48,7 +48,27 @@
     "description": "乱世奸雄，奉天子以令不臣。势力代表曹魏政权，不以个人生死为限。",
     "capital": "xuchang",
     "starting_territories": [
-      "yanzhou"
+      "beihai",
+      "changshan",
+      "ji",
+      "shouchun",
+      "luoyang",
+      "puyang",
+      "wancheng",
+      "xiapi",
+      "hefei",
+      "xuchang",
+      "ye",
+      "changan",
+      "hongnong",
+      "pingyuan",
+      "nanpi",
+      "pengcheng",
+      "runan",
+      "linzi",
+      "guangling",
+      "chenliu",
+      "jinyang"
     ],
     "strength": 150000,
     "economy": 55,
@@ -66,8 +86,7 @@
     "description": "汉室宗亲，以仁德取天下。势力代表蜀汉政权，匡扶汉室为旗帜。",
     "capital": "xinye",
     "starting_territories": [
-      "xinye",
-      "jiangxia"
+      "xinye"
     ],
     "strength": 10000,
     "economy": 35,
@@ -83,10 +102,16 @@
     "ruler_id": "sunquan",
     "color": "cyan",
     "description": "江东基业，据长江天险。势力代表东吴政权，历经孙坚、孙策、孙权三代。",
-    "capital": "changsha",
+    "capital": "jingkou",
     "starting_territories": [
-      "changsha",
-      "yuzhang"
+      "chaisang",
+      "danyang",
+      "jianye",
+      "kuaiji",
+      "lujiang",
+      "wu",
+      "yuzhang",
+      "jingkou"
     ],
     "strength": 50000,
     "economy": 50,
@@ -123,7 +148,16 @@
     "description": "荆州牧，保境安民。次要势力，不参与AI决策。",
     "capital": "xiangyang",
     "starting_territories": [
-      "jingzhou"
+      "changsha",
+      "guiyang",
+      "lingling",
+      "jiangkou",
+      "jiangling",
+      "wuling",
+      "jiangxia",
+      "xiangyang",
+      "fancheng",
+      "xiling"
     ],
     "strength": 60000,
     "economy": 70,
@@ -169,9 +203,25 @@
     "capital": "chengdu",
     "starting_territories": [
       "chengdu",
-      "hanshui",
-      "jiangzhou",
-      "nanjun"
+      "jiangzhou"
     ]
+  },
+  {
+    "id": "zhanglu",
+    "name": "张鲁",
+    "name_en": "Zhang Lu",
+    "ruler_id": "zhanglu",
+    "npc_only": true,
+    "color": "purple",
+    "description": "据汉中，以五斗米道治民。",
+    "capital": "hanshui",
+    "starting_territories": [
+      "hanshui"
+    ],
+    "strength": 20000,
+    "economy": 50,
+    "morale": 65,
+    "aggression": 30,
+    "diplomacy_tendency": "defensive"
   }
 ]

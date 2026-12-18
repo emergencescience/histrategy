@@ -81,23 +81,23 @@ def test_partial_transfer_uses_explicit_source_and_preserves_total_troops():
     def at(tid):
         return sum(a.total_troops for a in ws.armies.values() if a.faction_id == "shu" and a.location == tid)
 
-    before = (at("jiangxia"), at("xinye"))
+    before = (at("xinye"), at("jiangxia"))
     result = services.turn_controller._execute_move(
         Command(
             type="move",
             faction_id="shu",
             params={
-                "source_territory": "jiangxia",
-                "destination": "xinye",
+                "source_territory": "xinye",
+                "destination": "jiangxia",
                 "amount": 1000,
                 "unit_type": "infantry",
             },
         ),
         ws,
     )
-    assert result["success"] and result["from"] == "jiangxia"
+    assert result["success"] and result["from"] == "xinye"
     assert result["amount"] == 1000
-    assert (at("jiangxia"), at("xinye")) == (before[0] - 1000, before[1] + 1000)
+    assert (at("xinye"), at("jiangxia")) == (before[0] - 1000, before[1] + 1000)
 
 
 def test_failed_transfer_is_atomic_and_receipt_explains_why():
@@ -161,8 +161,8 @@ def test_map_refreshes_and_unreachable_transfer_does_not_remove_troops():
                 type="move",
                 faction_id="shu",
                 params={
-                    "source_territory": "jiangxia",
-                    "destination": "xinye",
+                    "source_territory": "xinye",
+                    "destination": "jiangxia",
                     "amount": 100,
                 },
             )
@@ -173,7 +173,7 @@ def test_map_refreshes_and_unreachable_transfer_does_not_remove_troops():
     order = next(c for c in result.command_outcomes if c.get("command_type") == "move")
     assert not order["success"] and order["reason"] == "无法到达目的地"
     assert not any(a.id.startswith("order_") for a in ws.armies.values())
-    assert services.map_engine.get_neighbors("jiangxia") == []
+    assert services.map_engine.get_neighbors("xinye") == []
 
 
 def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_path, monkeypatch):
@@ -221,6 +221,10 @@ def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_p
             },
         ).json()
         rid = start["game_id"]
+        opening_stats = client.get(f"/api/rooms/{rid}/turns").json()["opening_faction_stats"]
+        assert opening_stats["shu"]["troops"] == 10_000
+        assert opening_stats["shu"]["territories"] == 1
+        assert opening_stats["shu"]["cultivated_hectares"] > 0
         for quarter in range(1, 5):
             room = room_manager._get_room(rid)
             sid = str(uuid.uuid4())

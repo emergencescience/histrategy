@@ -259,14 +259,18 @@ class DomesticEngine:
 
         Returns integer food amount.
         """
+        construction_workers = territory.pending_fortification * self._rules.get_constant(
+            "fortification.construction.workers_per_point", 100
+        )
+        productive_population = max(0, territory.population - construction_workers)
         base = (
-            territory.population
+            productive_population
             * _FOOD_YIELD_PER_CAPITA
             * (territory.fertility / 5.0)
             * (1.0 + territory.development / 100.0)
         )
         if territory.cultivated_hectares is not None:
-            labor_capacity = territory.population * self._rules.get_constant(
+            labor_capacity = productive_population * self._rules.get_constant(
                 "farmland.hectares_per_resident", 0.55
             )
             worked_hectares = min(territory.cultivated_hectares, labor_capacity)
@@ -310,6 +314,22 @@ class DomesticEngine:
             },
         )
         return int(civ + troop)
+
+    def plan_fortification(self, territory: Territory) -> tuple[int, int, int]:
+        """Plan one quarter of wall construction with a limited civilian labor pool."""
+        if territory.pending_fortification:
+            return 0, 0, 0
+        workers = self._rules.get_constant("fortification.construction.workers_per_point", 100)
+        worker_fraction = self._rules.get_constant("fortification.construction.max_worker_fraction", 0.05)
+        capacity = int(territory.population * worker_fraction / workers)
+        points = max(0, min(100 - territory.fortification, capacity, int(self._rules.get_constant(
+            "fortification.construction.points_per_quarter", 5
+        ))))
+        return (
+            points,
+            ceil(points * self._rules.get_constant("fortification.construction.treasury_per_point", 100)),
+            ceil(points * self._rules.get_constant("fortification.construction.food_per_point", 10)),
+        )
 
     def plan_reclamation(self, territory: Territory) -> tuple[int, int, int]:
         """Return a capped seasonal project's hectares, treasury cost and food cost."""
@@ -481,20 +501,28 @@ class DomesticEngine:
         consumption = {}
         supplies = dict(faction_food or {})
         demand = {}
+        ration_groups = {}
         for tid, territory in territories.items():
             owner = territory.owner_id
+            group = (owner, tid) if territory.siege_attacker_id else owner
+            ration_groups[tid] = group
+            if territory.siege_attacker_id:
+                supplies[group] = territory.siege_food
             governor = int((char_engine.get_governor_bonus(tid, owner) - 1.0) * 200) if char_engine and owner else 0
             agriculture = (tech_levels or {}).get(owner, {}).get("agriculture", 0)
             raw = self.calculate_food_production(
                 territory, season, climate_events.get(tid, ClimateEvent.NORMAL), governor, agriculture
             )
+            if territory.siege_attacker_id:
+                # Farmland outside the walls is largely inaccessible during a blockade.
+                raw = int(raw * 0.3)
             multiplier = (faction_policy_modifiers or {}).get(owner, {}).get("food_multiplier", 1.0)
             production[tid] = (int(raw * multiplier), int(raw * multiplier) - raw)
             consumption[tid] = self.calculate_food_consumption(
                 territory, (territory_troops or {}).get(tid, 0), season.supply_multiplier
             )
-            supplies[owner] = supplies.get(owner, 0) + production[tid][0]
-            demand[owner] = demand.get(owner, 0) + consumption[tid]
+            supplies[group] = supplies.get(group, 0) + production[tid][0]
+            demand[group] = demand.get(group, 0) + consumption[tid]
         ratios = {owner: min(1.0, max(0.0, supplies[owner]) / max(1, need)) for owner, need in demand.items()}
 
         for tid, territory in territories.items():
@@ -517,7 +545,7 @@ class DomesticEngine:
             pop_delta = self.calculate_population_growth(
                 territory, food_delta,
                 morale=(faction_morale or {}).get(owner_id, 50),
-                ration_ratio=ratios[owner_id],
+                ration_ratio=ratios[ration_groups[tid]],
             )
             modifiers = (faction_policy_modifiers or {}).get(owner_id, {})
             tax_rev = self.calculate_tax_revenue(territory, tax_rate, gov_pol)
@@ -527,6 +555,8 @@ class DomesticEngine:
                 tax_rev = int(tax_rev * gross_factor * season_factor)
             if faction_tax_factors and owner_id in faction_tax_factors:
                 tax_rev = int(tax_rev * max(0.5, min(1.5, faction_tax_factors[owner_id])))
+            if territory.siege_attacker_id:
+                tax_rev = 0  # a blockaded city cannot remit taxes to the capital
             policy_tax_delta = int(tax_rev * modifiers.get("tax_multiplier", 1.0)) - tax_rev
             tax_rev += policy_tax_delta
             morale_change = self.calculate_tax_morale_impact(tax_rate)
@@ -543,7 +573,7 @@ class DomesticEngine:
                 morale_change += 1
 
             # Calculate unrest and fortification changes
-            food_ratio = ratios[owner_id]
+            food_ratio = ratios[ration_groups[tid]]
             unrest_delta = int(
                 self._rules.evaluate(
                     "unrest.formula",
@@ -571,7 +601,7 @@ class DomesticEngine:
                         ),
                         "maintenance": self._rules.get_constant(
                             "fortification.constants.maintenance"
-                        ),
+                        ) * (1 if food_ratio >= 1 else 0),
                     },
                 )
             )

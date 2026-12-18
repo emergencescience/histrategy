@@ -92,7 +92,7 @@ def resolve_siege_tick(
     attacker_troops: int,
     defender_troops: int,
     fortification: int,
-    defender_food: int,
+    defender_food: float,
     defender_morale: int,
     has_gunpowder: bool = False,
     relief_army_nearby: bool = False,
@@ -103,32 +103,29 @@ def resolve_siege_tick(
     Returns the results: casualties, breach progress, surrender check.
     """
     state.turns_under_siege += 1
-    resistance = calculate_siege_resistance(fortification, defender_food > 0)
 
     # ── Food exhaustion ──
-    food_exhausted = state.turns_under_siege > resistance
+    food_exhausted = defender_food <= 0
     if food_exhausted and not state.food_exhausted:
         state.food_exhausted = True
 
     # ── Wall breach ──
-    breach_chance = BASE_BREACH_CHANCE
+    breach_chance = BASE_BREACH_CHANCE + (100 - max(0, min(100, fortification))) / 500
     if has_gunpowder:
         breach_chance += GUNPOWDER_BREACH_BONUS
     # Higher after food runs out (defenders weakened)
     if food_exhausted:
         breach_chance += 0.10
 
-    walls_breached = state.walls_breached or (
-        state.turns_under_siege >= 2 and _seeded_check(state, breach_chance)
+    previously_breached = state.walls_breached
+    walls_breached = state.walls_breached or fortification <= 0 or (
+        state.turns_under_siege >= 2 and _seeded_check(state, breach_chance, "breach")
     )
     if walls_breached and not state.walls_breached:
         state.walls_breached = True
 
     # ── Attrition ──
-    if food_exhausted:
-        attrition = SIEGE_ATTRITION_STARVATION
-    else:
-        attrition = SIEGE_ATTRITION_BASE
+    attrition = SIEGE_ATTRITION_STARVATION if food_exhausted else SIEGE_ATTRITION_BASE
 
     # Winter: worse attrition (cold, no shelter)
     if season and season.value == "winter":
@@ -162,20 +159,18 @@ def resolve_siege_tick(
         if relief_army_nearby:
             surrender_chance += SURRENDER_RELIEF_HOPE_BONUS  # negative → less likely
 
-        defender_surrendered = _seeded_check(state, max(0.0, min(0.95, surrender_chance)))
+        defender_surrendered = _seeded_check(state, max(0.0, min(0.95, surrender_chance)), "surrender")
 
     # ── Narrative ──
     parts = []
-    if food_exhausted and state.turns_under_siege == resistance + 1:
+    if food_exhausted:
         parts.append("城中粮尽，守军开始宰杀战马充饥。")
-    if walls_breached and not state.walls_breached:
+    if walls_breached and not previously_breached:
         parts.append(f"城墙被{'火炮轰塌' if has_gunpowder else '撞车攻破'}一个缺口。")
     if defender_surrendered:
         parts.append("守军士气崩溃，开城投降。")
-    elif food_exhausted and state.turns_under_siege > resistance + 2:
-        parts.append("城内饿殍遍野，守军仍在苦撑。")
 
-    narrative = " ".join(parts) if parts else f"围城第{state.turns_under_siege}日，守军仍在坚守。"
+    narrative = " ".join(parts) if parts else f"围城第{state.turns_under_siege}季，守军仍在坚守。"
 
     return SiegeResult(
         city_id=state.city_id,
@@ -191,11 +186,11 @@ def resolve_siege_tick(
     )
 
 
-def _seeded_check(state: SiegeState, probability: float) -> bool:
+def _seeded_check(state: SiegeState, probability: float, event: str) -> bool:
     """Deterministic check using hash of siege state (no random)."""
     import hashlib
 
-    seed = f"{state.city_id}:{state.attacker_faction_id}:{state.turns_under_siege}:breach"
+    seed = f"{state.city_id}:{state.attacker_faction_id}:{state.turns_under_siege}:{event}"
     seed_hash = hashlib.sha256(seed.encode()).digest()
     seed_int = int.from_bytes(seed_hash[:8], "big")
     return (seed_int % 10000) / 10000 < probability

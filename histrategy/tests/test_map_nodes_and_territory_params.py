@@ -23,7 +23,7 @@ from histrategy.parser.intent import normalize_territory_params
 REPO = Path(__file__).resolve().parents[2]
 SCEN = REPO / "scenarios" / "three-kingdoms" / "knowledge"
 NEW_NODES = {
-    "fancheng": ("樊城", "cao"),
+    "fancheng": ("樊城", "liubiao"),
     "shouchun": ("寿春", "cao"),
     "hefei": ("合肥", "cao"),
     "guiyang": ("桂阳", "liubiao"),
@@ -70,8 +70,8 @@ def test_initial_state_lists_new_nodes(initial_state):
     factions = initial_state["factions"]
     cao = set(factions["cao"]["territories"])
     liubiao = set(factions["liubiao"]["territories"])
-    assert {"fancheng", "shouchun", "hefei"} <= cao
-    assert {"guiyang", "lingling", "wuling"} <= liubiao
+    assert {"shouchun", "hefei", "chenliu", "jinyang"} <= cao
+    assert {"guiyang", "lingling", "wuling", "fancheng", "jiangxia", "xiling"} <= liubiao
 
 
 def test_initial_state_territories_all_exist(territories):
@@ -149,11 +149,11 @@ def test_loader_gives_cao_the_eastern_anchor():
     from histrategy.engine.scenario_loader import ScenarioLoader
 
     ws = ScenarioLoader("three-kingdoms").build_world_state("shu")
-    for tid in ("hefei", "shouchun", "fancheng"):
+    for tid in ("hefei", "shouchun", "chenliu", "jinyang"):
         assert tid in ws.territories, f"{tid} not in world state"
         assert ws.territories[tid].owner_id == "cao"
-    assert {"hefei", "shouchun", "fancheng"} <= set(ws.factions["cao"].territories)
-    for tid in ("guiyang", "lingling", "wuling"):
+    assert {"hefei", "shouchun", "chenliu", "jinyang"} <= set(ws.factions["cao"].territories)
+    for tid in ("guiyang", "lingling", "wuling", "fancheng", "jiangxia", "xiling"):
         assert ws.territories[tid].owner_id == "liubiao"
 
 

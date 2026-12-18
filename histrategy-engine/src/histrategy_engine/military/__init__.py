@@ -354,8 +354,10 @@ class MilitaryEngine:
         if char_engine and defender.commander_id:
             def_power *= char_engine.get_commander_bonus(defender.commander_id)
 
-        # Apply fortification bonus to defender
-        def_power *= map_engine.get_fortification_bonus(location)
+        # Only the local owner can use the city walls in an assault.
+        territory = map_engine.territories.get(location)
+        if territory and territory.owner_id == defender.faction_id:
+            def_power *= map_engine.get_fortification_bonus(location)
 
         # ── Terrain defense modifier ──
         # Mountainous/hill terrain favors defenders (historical: Sichuan basin,
@@ -415,6 +417,8 @@ class MilitaryEngine:
         def_casualties = self._apply_casualties(defender, def_loss_pct)
 
         territory_captured = result in (BattleResult.DECISIVE_VICTORY, BattleResult.VICTORY)
+        if territory and territory.owner_id == defender.faction_id and territory_captured:
+            territory.fortification = max(0, territory.fortification - 10)
 
         battle_id = f"battle_{uuid.uuid4().hex[:8]}"
 

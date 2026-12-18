@@ -164,6 +164,12 @@ unrest:
     food_unrest_factor: 10
 
 fortification:
+  construction:
+    points_per_quarter: 5
+    workers_per_point: 100
+    max_worker_fraction: 0.05
+    treasury_per_point: 100
+    food_per_point: 10
   formula: "base_decay + maintenance"
   # Gunpowder-era fortification: walls are less effective against cannon
   era_modifiers:

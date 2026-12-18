@@ -685,20 +685,23 @@ class ScenarioLoader:
             # reconciliation then synced strength_actual DOWN to the capped deployed
             # count every turn, causing the observed -60%/turn troop crash.
             # Remove the cap so deployed == strength_actual exactly.
-            troops_per_territory = max(3000, faction.strength_actual // num_territories)
+            troops_per_territory, remainder = divmod(max(0, faction.strength_actual), num_territories)
 
             for i, tid in enumerate(faction.territories):
                 army_id = f"army_{fid}_{army_idx}"
-                # Build unit composition
+                # Distribute every soldier, including the division remainder.
+                stationed = troops_per_territory + int(i < remainder)
+                if not stationed:
+                    continue
                 units = {}
-                remaining = troops_per_territory
+                remaining = stationed
                 unit_types = sorted(comp.keys(), key=lambda ut: comp[ut], reverse=True)
                 for j, ut in enumerate(unit_types):
                     if j == len(unit_types) - 1:
                         units[ut] = remaining
                         remaining = 0  # All remaining troops assigned to last unit type
                     else:
-                        n = int(troops_per_territory * comp[ut])
+                        n = int(stationed * comp[ut])
                         units[ut] = max(0, n)
                         remaining -= n
                 # Ensure no negative remaining

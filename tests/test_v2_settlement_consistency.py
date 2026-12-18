@@ -134,7 +134,7 @@ def test_allied_co_location_and_attack_do_not_fight_or_transfer_ownership(asymme
     if asymmetric:
         world.factions["wu"].allies = []
     army = next(a for a in world.armies.values() if a.faction_id == "wu")
-    army.location = "jiangxia"
+    army.location = "xinye"
     controller = EngineServices(None).turn_controller
     controller.map_engine.load_territories(world.territories)
     before = deepcopy(world)
@@ -142,7 +142,7 @@ def test_allied_co_location_and_attack_do_not_fight_or_transfer_ownership(asymme
     assert world == before
     outcome = controller._execute_move(Command(
         type="attack", faction_id="wu",
-        params={"source_territory": "jiangxia", "target_territory": "xinye", "amount": 100},
+        params={"source_territory": "xinye", "target_territory": "xinye", "amount": 100},
     ), world)
     assert not outcome["success"] and outcome["reason"] == "allied_target"
     assert world == before
@@ -151,7 +151,7 @@ def test_allied_co_location_and_attack_do_not_fight_or_transfer_ownership(asymme
 def test_breaking_alliance_explicitly_allows_combat():
     world = ScenarioLoader("three-kingdoms").build_world_state("wu")
     army = next(a for a in world.armies.values() if a.faction_id == "wu")
-    army.location = "jiangxia"
+    army.location = "xinye"
     for faction in world.factions.values():
         faction.food = 1000000
     result = EngineServices(None).turn_controller.execute_turn(world, [Command(
@@ -167,7 +167,7 @@ def test_twenty_quarter_peaceful_campaign_preserves_allied_city_and_food_account
     for faction in world.factions.values():
         faction.food = faction.treasury = 1000000
     allied = next(a for a in world.armies.values() if a.faction_id == "wu")
-    allied.location = "jiangxia"
+    allied.location = "xinye"
     owners = {tid: t.owner_id for tid, t in world.territories.items()}
     for quarter in range(20):
         before = deepcopy(world)
@@ -204,14 +204,14 @@ def test_alliance_formed_this_turn_blocks_an_attack_in_same_turn():
     commands = [
         Command(type="negotiate", faction_id="wu", params={"target_faction": "shu", "action": "form_alliance"}),
         Command(type="attack", faction_id="wu", params={
-            "source_territory": "chaisang", "target_territory": "jiangxia", "amount": 100,
+            "source_territory": "chaisang", "target_territory": "xinye", "amount": 100,
         }),
     ]
     result = EngineServices(None).turn_controller.execute_turn(world, commands, year=208, turn_number=1)
     assert not result.battles
     attack = next(c for c in result.command_outcomes if c.get("action") == "attack")
     assert not attack["success"] and attack["reason"] == "allied_target"
-    assert world.territories["jiangxia"].owner_id == "shu"
+    assert world.territories["xinye"].owner_id == "shu"
 
 
 def test_frozen_factions_do_not_report_trial_income_as_applied():
