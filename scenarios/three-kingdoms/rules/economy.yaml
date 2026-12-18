@@ -1,7 +1,7 @@
 # ============================================================
 # Economy Rules — Three Kingdoms v2 Deterministic Engine
 #
-# All values in abstracted units (折算数值).
+# Food is measured in tonnes and treasury in grams of gold equivalent at runtime.
 # Canonical source for DomesticEngine formulas and faction recruitment.
 # Runtime formula keys: food_production, food_consumption, population_growth,
 # tax.revenue_formula/constants/moral_thresholds, development.cost_formula/constants.
@@ -136,8 +136,8 @@ food_consumption:
 population_growth:
   surplus_threshold_high: 1.2
   surplus_threshold_low: 1.0
-  rate_healthy: 0.015
-  rate_slow: 0.005
+  rate_healthy: 0.0015
+  rate_slow: 0.001
   rate_shortage: -0.01
   rate_famine: -0.03
   # Refugee/war migration

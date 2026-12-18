@@ -381,6 +381,15 @@ class ScenarioLoader:
     ) -> WorldState:
         """Build WorldState from a modern initial_state.json."""
         factions_data = _coerce_factions_to_dict(init.get("factions", {}))
+        resource_units = dict(init.get("resource_units", {}))
+        if resource_units.get("treasury") == "kg_gold_equivalent":
+            # Use integer grams in settlement and persistence for exact small costs.
+            factions_data = {
+                fid: {**data, "treasury": round(data.get("treasury", 5) * 1000),
+                      "off_territory_income": round(data.get("off_territory_income", 0) * 1000)}
+                for fid, data in factions_data.items()
+            }
+            resource_units["treasury"] = "gram_gold_equivalent"
         factions = self._build_factions(factions_data)
 
         # Override territory ownership from faction data
@@ -401,6 +410,10 @@ class ScenarioLoader:
                         t.population = td["population"]
                     if "development" in td:
                         t.development = td["development"]
+                    if "fortification" in td:
+                        t.fortification = max(0, min(100, int(td["fortification"])))
+                    t.food_income_multiplier = td.get("food_income_multiplier", 1.0)
+                    t.tax_income_multiplier = td.get("tax_income_multiplier", 1.0)
                     if "terrain" in td:
                         from ..engine.loader import TERRAIN_MAP
 
@@ -465,7 +478,7 @@ class ScenarioLoader:
             year = toml_meta["start_year"]
 
         # Create armies
-        armies = self._create_armies(factions)
+        armies = self._create_armies(factions, factions_data, init_territories)
 
         # Compute faction.population.
         # 2026-10-04: a faction may DECLARE its own population (retainers /
@@ -490,6 +503,7 @@ class ScenarioLoader:
             season=season,
             turn_number=1,
             scenario=self.scenario_id,
+            resource_units=resource_units,
             player_faction_id=player_faction_id,
             territories=territories,
             characters=characters,
@@ -597,6 +611,9 @@ class ScenarioLoader:
                 strength_actual=fd.get("strength_actual", fd.get("strength", 5000)),
                 economy_actual=fd.get("economy_actual", fd.get("economy", 50)),
                 morale_actual=fd.get("morale_actual", fd.get("morale", 50)),
+                morale_baseline=fd.get("morale_baseline"),
+                baseline_tax_rate=fd.get("baseline_tax_rate"),
+                loyalty=fd.get("loyalty", 50),
                 treasury=fd.get("treasury", 5000),
                 food=fd.get("food", 3000),
                 # 2026-10-04: population MUST be read here. It previously was not
@@ -635,7 +652,9 @@ class ScenarioLoader:
 
         return factions
 
-    def _create_armies(self, factions: dict[str, FactionState]) -> dict[str, Army]:
+    def _create_armies(
+        self, factions: dict[str, FactionState], faction_data=None, territory_data=None
+    ) -> dict[str, Army]:
         """Create initial armies for active factions.
 
         Troops are spread proportionally across territories with faction-specific
@@ -670,27 +689,30 @@ class ScenarioLoader:
             if not faction.is_active or not faction.territories:
                 continue
 
-            num_territories = len(faction.territories)
-            if num_territories <= 0:
-                num_territories = 1
-
             comp = _FACTION_UNIT_COMP.get(fid, {UnitType.INFANTRY: 1.0})
             training = _FACTION_TRAINING.get(fid, 1.0)
             base_morale = _FACTION_MORALE.get(fid, 80)
-
-            # Deploy the FULL faction strength, spread across territories
-            # H37c-fix: the old `min(..., 30000)` cap silently dropped troops for
-            # factions with few territories + large armies (e.g. nongminjun 90k in
-            # 2 territories → capped to 60k deployed). The TurnController's periodic
-            # reconciliation then synced strength_actual DOWN to the capped deployed
-            # count every turn, causing the observed -60%/turn troop crash.
-            # Remove the cap so deployed == strength_actual exactly.
-            troops_per_territory, remainder = divmod(max(0, faction.strength_actual), num_territories)
+            field_location = (faction_data or {}).get(fid, {}).get("field_army_location")
+            if field_location:
+                if field_location not in faction.territories:
+                    raise ValueError(f"Invalid field army location for {fid}: {field_location}")
+                deployment = {tid: (territory_data or {}).get(tid, {}).get("garrison", 0)
+                              for tid in faction.territories}
+                if any(isinstance(value, bool) or not isinstance(value, int) or value < 0
+                       for value in deployment.values()):
+                    raise ValueError(f"Invalid opening garrison for {fid}")
+                field_strength = faction.strength_actual - sum(deployment.values())
+                if field_strength < 0:
+                    raise ValueError(f"Opening garrisons exceed total strength for {fid}")
+            else:
+                per_city, remainder = divmod(max(0, faction.strength_actual), len(faction.territories))
+                deployment = {tid: per_city + int(i < remainder) for i, tid in enumerate(faction.territories)}
+                field_strength = 0
 
             for i, tid in enumerate(faction.territories):
                 army_id = f"army_{fid}_{army_idx}"
-                # Distribute every soldier, including the division remainder.
-                stationed = troops_per_territory + int(i < remainder)
+                garrison = deployment[tid]
+                stationed = garrison + (field_strength if tid == field_location else 0)
                 if not stationed:
                     continue
                 units = {}
@@ -717,6 +739,7 @@ class ScenarioLoader:
                     morale=base_morale,
                     training=training,
                     supply=30,
+                    garrison_troops=garrison if field_location else None,
                 )
                 army_idx += 1
         return armies

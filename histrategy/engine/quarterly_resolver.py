@@ -1074,6 +1074,7 @@ def _extract_state_changes(
             "morale": getattr(faction, "morale_actual", 50),
             "territories": len(owned),
             "loyalty": getattr(faction, "loyalty", None),
+            "legitimacy": getattr(faction, "legitimacy", None),
             "cultivated_hectares": sum(cultivated) if owned and all(v is not None for v in cultivated) else None,
             "territory_names": [_resolve_territory_name(tid, ws) for tid in owned],
         }

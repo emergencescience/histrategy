@@ -193,7 +193,10 @@ def apply_recruitment_commands(world_state, faction_id, commands, rules, *, budg
             reductions = _army_reductions(armies, faction_id, max(0, result.amount - int(reserve)))
         # All checks and the complete integer army plan precede mutation.
         for army, unit, loss in reductions:
+            garrison = getattr(army, "garrison_troops", None)
             army.units[unit] -= loss
+            if garrison is not None:
+                army.garrison_troops = min(garrison, army.total_troops)
         faction.strength_actual += -result.amount if action.kind == "disband" else result.amount
         faction.treasury += result.treasury_delta
         if result.food_delta:

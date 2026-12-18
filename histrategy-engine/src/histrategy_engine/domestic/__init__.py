@@ -513,9 +513,10 @@ class DomesticEngine:
             raw = self.calculate_food_production(
                 territory, season, climate_events.get(tid, ClimateEvent.NORMAL), governor, agriculture
             )
+            raw = int(raw * territory.food_income_multiplier)
             if territory.siege_attacker_id:
                 # Farmland outside the walls is largely inaccessible during a blockade.
-                raw = int(raw * 0.3)
+                raw = int(raw * 0.15)
             multiplier = (faction_policy_modifiers or {}).get(owner, {}).get("food_multiplier", 1.0)
             production[tid] = (int(raw * multiplier), int(raw * multiplier) - raw)
             consumption[tid] = self.calculate_food_consumption(
@@ -555,6 +556,7 @@ class DomesticEngine:
                 tax_rev = int(tax_rev * gross_factor * season_factor)
             if faction_tax_factors and owner_id in faction_tax_factors:
                 tax_rev = int(tax_rev * max(0.5, min(1.5, faction_tax_factors[owner_id])))
+            tax_rev = int(tax_rev * territory.tax_income_multiplier)
             if territory.siege_attacker_id:
                 tax_rev = 0  # a blockaded city cannot remit taxes to the capital
             policy_tax_delta = int(tax_rev * modifiers.get("tax_multiplier", 1.0)) - tax_rev

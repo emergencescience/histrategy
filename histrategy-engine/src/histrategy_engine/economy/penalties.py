@@ -90,7 +90,7 @@ class PenaltyPlan:
     reconciled_units: int = 0
 
 
-def plan_penalties(*, treasury, food, strength, morale, rules, starvation_fraction=None):
+def plan_penalties(*, treasury, food, strength, morale, rules, starvation_fraction=None, solvent_morale=True):
     """Loss branches compose on remaining troops; bankruptcy suppresses rout."""
     if any(
         isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v < 0
@@ -133,7 +133,7 @@ def plan_penalties(*, treasury, food, strength, morale, rules, starvation_fracti
                 "裁军转为预备役",
                 max(rules.forced_disband_minimum, int(strength * rules.forced_disband_rate)),
             )
-    else:
+    elif solvent_morale:
         ratio = treasury / max(strength, 1)
         morale_delta += next((delta for limit, delta in rules.morale_bands if ratio > limit), 0)
     if starving and remaining > rules.food_strength_threshold:
@@ -174,6 +174,7 @@ def apply_treasury_penalties(world_state, rules, result=None, apply_to_player=Fa
             strength=faction.strength_actual,
             morale=faction.morale_actual,
             rules=rules, starvation_fraction=fraction,
+            solvent_morale=getattr(faction, "morale_baseline", None) is None,
         )
         armies = getattr(world_state, "armies", {})
         deployed = sum(a.total_troops for a in armies.values() if a.faction_id == fid)
@@ -185,7 +186,10 @@ def apply_treasury_penalties(world_state, rules, result=None, apply_to_player=Fa
     events = []
     for fid, faction, plan, reductions in plans:
         for army, unit, loss in reductions:
+            garrison = getattr(army, "garrison_troops", None)
             army.units[unit] -= loss
+            if garrison is not None:
+                army.garrison_troops = min(garrison, army.total_troops)
         faction.strength_actual = plan.after_strength
         faction.morale_actual = plan.after_morale
         events.extend(f"{fid}{label}{amount}人" for label, amount in plan.losses)
