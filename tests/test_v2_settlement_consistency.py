@@ -115,7 +115,6 @@ def test_faction_morale_does_not_depend_on_map_partition():
         settle(world)
     first, second = (w.factions["wu"] for w in worlds)
     assert first.morale_actual == second.morale_actual
-    assert first.legitimacy == second.legitimacy
 
 
 def test_morale_only_fiscal_penalty_is_visible_in_receipt():

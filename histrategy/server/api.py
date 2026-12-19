@@ -102,7 +102,7 @@ def create_app(llm_provider: str | None = None) -> Any:
     app = FastAPI(
         title="三國志略 API",
         description="Histrategy — Multiplayer Three Kingdoms Strategy Game Engine API",
-        version="0.3.0",
+        version="1.0.0",
     )
 
     # ── Database initialization ─────────────────────────

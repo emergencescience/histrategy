@@ -56,6 +56,7 @@ class EngineServices:
                 self.rules.get_constant("territory_recruitment")
             ),
             recruitment_rules=RecruitmentRules.from_mapping(self.rules.get_constant("recruitment")),
+            march_rules=self.rules.get_constant("quarterly_march", {}),
         )
         self.decision_engine = DecisionEngine()
 

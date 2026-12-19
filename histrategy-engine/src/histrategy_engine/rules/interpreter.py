@@ -80,6 +80,12 @@ class RuleInterpreter:
             # Military YAML has a different schema and may reuse root names.
             # Do not flatten unrelated rule families into the economy mapping.
             self._load_file(override)
+        military = selected / "military.yaml"
+        if military.is_file():
+            with military.open(encoding="utf-8") as handle:
+                march = (yaml.safe_load(handle) or {}).get("quarterly_march")
+            if march:
+                self._rules["quarterly_march"] = march
 
     @staticmethod
     def scenario_root() -> Path:

@@ -135,10 +135,12 @@ class CommandValidator:
         if self.map_engine:
             faction = world_state.factions.get(cmd.faction_id)
             if faction and faction.territories:
+                allies = {fid for fid, other in world_state.factions.items()
+                          if fid in faction.allies or cmd.faction_id in other.allies}
                 # Find a path from any owned territory
                 reachable = False
                 for tid in faction.territories:
-                    path = self.map_engine.find_path(tid, target, cmd.faction_id)
+                    path = self.map_engine.find_path(tid, target, cmd.faction_id, allied_factions=allies)
                     if path.path and path.total_cost != float("inf"):
                         reachable = True
                         break

@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 from ..rules.interpreter import RuleInterpreter
 from ..settlement_factors import (
     conscript_with_resources,
-    morale_state_effect,
+    economy_support_effect,
+    public_support_index,
     tax_realization_factor,
 )
 from ..world import is_settled
@@ -226,7 +227,7 @@ class QuarterlyEngine:
 
             # ── Tax Revenue ──
             revenue = (total_pop * p.base_tax_revenue_per_pop * tax_rate
-                       * tax_realization_factor(faction.legitimacy, getattr(faction, "economy_actual", 50)))
+                       * tax_realization_factor(public_support_index(faction), getattr(faction, "economy_actual", 50)))
             result.tax_revenue[fid] = revenue
 
             # ── Food ──
@@ -268,7 +269,7 @@ class QuarterlyEngine:
             result.food_delta[fid] = food_delta
 
             # ── Morale ──
-            morale_change = morale_state_effect(faction.legitimacy, getattr(faction, "economy_actual", 50))
+            morale_change = economy_support_effect(getattr(faction, "economy_actual", 50))
             # Tax effect
             if tax_rate > 0.2:
                 morale_change -= int((tax_rate - 0.2) * 100 * p.morale_tax_penalty)

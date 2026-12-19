@@ -9,11 +9,12 @@ from __future__ import annotations
 import math
 import uuid
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ..settlement_factors import recruitment_factor, recruitment_food_per_unit
-from ..world import Army, BattleResult, CombatResult, Season, TerrainType, Territory, UnitType
+from ..settlement_factors import public_support_index, recruitment_factor, recruitment_food_per_unit
+from ..world import Army, BattleResult, CombatResult, Season, TerrainType, Territory, UnitType, WorldState
+from .march import MarchRules, plan_march
 
 if TYPE_CHECKING:
     from ..character import CharacterEngine
@@ -71,6 +72,11 @@ class MoveResult:
     distance_tiles: int
     success: bool
     reason: str = ""
+    path: list[str] = field(default_factory=list)
+    travel_days: float = 0.0
+    food_required: int = 0
+    food_spent: int = 0
+    troops_lost: int = 0
 
 
 @dataclass
@@ -89,7 +95,7 @@ class SupplyStatus:
 class MilitaryEngine:
     """Handles recruitment, movement, combat resolution, and supply."""
 
-    def __init__(self, territory_recruitment_rules=None, recruitment_rules=None):
+    def __init__(self, territory_recruitment_rules=None, recruitment_rules=None, march_rules=None):
         from ..rules.interpreter import RuleInterpreter
         from .recruitment import RecruitmentRules, TerritoryRecruitmentRules
 
@@ -98,6 +104,7 @@ class MilitaryEngine:
             rules.get_constant("territory_recruitment")
         )
         self.recruitment_rules = recruitment_rules or RecruitmentRules.from_mapping(rules.get_constant("recruitment"))
+        self.march_rules = MarchRules(**march_rules) if march_rules else None
 
     # ── Recruitment ──
 
@@ -234,7 +241,7 @@ class MilitaryEngine:
         result = self.recruit(
             territory, unit_type, amount, faction.treasury, territory.population,
             food=faction.food,
-            recruitment_factor=recruitment_factor(faction.legitimacy, getattr(faction, "economy_actual", 50)),
+            recruitment_factor=recruitment_factor(public_support_index(faction), getattr(faction, "economy_actual", 50)),
             remaining=remaining,
         )
         if not result.success:
@@ -265,6 +272,9 @@ class MilitaryEngine:
         army: Army,
         destination: str,
         map_engine: MapEngine,
+        *,
+        world_state: WorldState | None = None,
+        elapsed_days: float = 0.0,
     ) -> MoveResult:
         if army.location == destination:
             return MoveResult(
@@ -275,6 +285,16 @@ class MilitaryEngine:
                 success=True,
                 reason="已在目标位置",
             )
+
+        if self.march_rules and world_state is not None:
+            origin = army.location
+            plan = plan_march(army, destination, map_engine, world_state, self.march_rules, elapsed_days)
+            if not plan.path:
+                return MoveResult(army.id, origin, origin, 0, False, plan.reason)
+            army.location = plan.path[-1]
+            losses = self._apply_casualties(army, plan.attrition)
+            return MoveResult(army.id, origin, army.location, len(plan.path) - 1, True, plan.reason,
+                              plan.path, plan.days, plan.food_required, plan.food_spent, sum(losses.values()))
 
         path_result = map_engine.find_path(army.location, destination, army.faction_id)
 
@@ -415,6 +435,15 @@ class MilitaryEngine:
         # Apply casualties
         atk_casualties = self._apply_casualties(attacker, atk_loss_pct)
         def_casualties = self._apply_casualties(defender, def_loss_pct)
+
+        # Military morale belongs to the fighting formations, separate from
+        # faction public support and its domestic effects.
+        if result in (BattleResult.VICTORY, BattleResult.DECISIVE_VICTORY):
+            attacker.morale = min(100, attacker.morale + 5)
+            defender.morale = max(0, defender.morale - 8)
+        elif result in (BattleResult.DEFEAT, BattleResult.DECISIVE_DEFEAT):
+            attacker.morale = max(0, attacker.morale - 8)
+            defender.morale = min(100, defender.morale + 5)
 
         territory_captured = result in (BattleResult.DECISIVE_VICTORY, BattleResult.VICTORY)
         if territory and territory.owner_id == defender.faction_id and territory_captured:

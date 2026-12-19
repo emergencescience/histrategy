@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use Histrategy in research or teaching, please cite the software and identify the scenario, release, and model parameters used in your experiment."
+type: software
+version: "1.0.0"
+title: "Histrategy: An LLM Historical Strategy Sandbox Engine"
+authors:
+  - given-names: Yulin
+    family-names: Shi
+    orcid: "https://orcid.org/0009-0006-2303-4571"
+    affiliation: "Emergence Science"
+repository-code: "https://github.com/emergencescience/histrategy"
+url: "https://emergence.science/play/histrategy"
+license: MIT
+keywords:
+  - historical simulation
+  - computational history
+  - strategy games
+  - macro simulation
+  - counterfactual history

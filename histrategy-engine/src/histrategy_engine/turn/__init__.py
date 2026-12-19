@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ..settlement_factors import morale_state_effect, tax_realization_factor
+from ..settlement_factors import economy_support_effect, public_support_index, tax_realization_factor
 from ..world import (
     Army,
     BattleResult,
@@ -103,6 +103,7 @@ class TurnController:
     ):
         self._territory_recruitment_budgets = {}
         self._mobilization_budgets = {}
+        self._march_days: dict[str, float] = {}
         self.map_engine = map_engine
         self.char_engine = char_engine
         self.domestic_engine = domestic_engine
@@ -133,6 +134,7 @@ class TurnController:
         """
         self._territory_recruitment_budgets = {}
         self._mobilization_budgets = {}
+        self._march_days = {}
         season = world_state.season
         self.map_engine.load_territories(world_state.territories)
         self.char_engine.load_characters(world_state.characters)
@@ -190,7 +192,7 @@ class TurnController:
         tax_rates = {fid: f.tax_rate for fid, f in world_state.factions.items() if f.is_active}
         tech_levels = {fid: f.tech_levels for fid, f in world_state.factions.items() if f.is_active}
         faction_tax_factors = {
-            fid: tax_realization_factor(f.legitimacy, getattr(f, "economy_actual", 50))
+            fid: tax_realization_factor(public_support_index(f), getattr(f, "economy_actual", 50))
             for fid, f in world_state.factions.items()
             if f.is_active and is_settled(world_state, fid)
         }
@@ -258,7 +260,7 @@ class TurnController:
                 normal_tax = faction.baseline_tax_rate if faction.baseline_tax_rate is not None else faction.tax_rate
                 ordinary = self.domestic_engine.calculate_tax_morale_impact(faction.tax_rate) + 1
                 target = (faction.morale_baseline + 50 * (normal_tax - faction.tax_rate) - ordinary * 2 + delta * 2
-                          + 4 * morale_state_effect(faction.legitimacy, faction.economy_actual))
+                          + 4 * economy_support_effect(faction.economy_actual))
                 delta = round((max(0, min(100, target)) - before) / 4)
             faction.morale_actual = max(0, min(100, before + delta))
             resource_changes[fid]["domestic_morale"] = faction.morale_actual - before
@@ -268,7 +270,7 @@ class TurnController:
             if not faction.is_active or not is_settled(world_state, fid):
                 continue
             effect = (0 if faction.morale_baseline is not None else
-                      morale_state_effect(faction.legitimacy, getattr(faction, "economy_actual", 50)))
+                      economy_support_effect(getattr(faction, "economy_actual", 50)))
             faction.morale_actual = max(0, min(100, faction.morale_actual + effect))
             if fid not in resource_changes:
                 resource_changes[fid] = {"food_delta": 0, "tax_revenue": 0}
@@ -425,6 +427,12 @@ class TurnController:
                                "territory": result.get("to", ""),
                                "status": "applied" if result["success"] else "rejected"})
                 move_results.append(result)
+                if result.get("food_required"):
+                    changes = resource_changes.setdefault(cmd.faction_id, {"food_delta": 0, "tax_revenue": 0})
+                    spent = result["march_food_spent"]
+                    changes["march_food_spent"] = changes.get("march_food_spent", 0) + spent
+                    changes["food_spent"] = changes.get("food_spent", 0) + spent
+                    changes["march_troops_lost"] = changes.get("march_troops_lost", 0) + result["march_troops_lost"]
 
         # ── Step 6: Battle resolution ──
         food_before_battles = {fid: f.food for fid, f in world_state.factions.items()}
@@ -460,7 +468,7 @@ class TurnController:
                 if char.alive and char.faction_id:
                     faction = world_state.factions.get(char.faction_id)
                     if faction:
-                        delta = calculate_loyalty_change(faction.legitimacy, char.politics)
+                        delta = calculate_loyalty_change(faction.morale_actual, char.politics)
                         if delta != 0:
                             char.loyalty = max(0, min(100, char.loyalty + delta))
                             character_events.append(
@@ -470,7 +478,7 @@ class TurnController:
                                     "character_name": char.name,
                                     "delta": delta,
                                     "new_loyalty": char.loyalty,
-                                    "reason": f"势力合法性影响(当前合法性: {faction.legitimacy})",
+                                    "reason": f"势力民心影响(当前民心: {faction.morale_actual})",
                                 }
                             )
 
@@ -525,30 +533,6 @@ class TurnController:
                                 for army in world_state.armies.values():
                                     if army.commander_id == d["character_id"]:
                                         army.commander_id = ""
-
-        # Update faction legitimacy based on events gathered during the turn
-        from histrategy_engine.governance.legitimacy import LegitimacyState, update_legitimacy
-
-        for fid, faction in world_state.factions.items():
-            if not faction.is_active:
-                continue
-
-            events = []
-            if faction.tax_rate >= 0.4:
-                events.append("heavy_tax")
-
-            for combat in battles:
-                if (
-                    combat.attacker_id == fid
-                    and combat.result in (BattleResult.VICTORY, BattleResult.DECISIVE_VICTORY)
-                    or combat.defender_id == fid
-                    and combat.result in (BattleResult.DEFEAT, BattleResult.DECISIVE_DEFEAT)
-                ):
-                    events.append("win_battle")
-
-            leg_state = LegitimacyState(current_score=faction.legitimacy)
-            updated_state = update_legitimacy(leg_state, events)
-            faction.legitimacy = updated_state.current_score
 
         # ── Step 9: State persistence (skip) ──
 
@@ -894,12 +878,18 @@ class TurnController:
         while force.id in world_state.armies:
             force.id += "_next"
         force.units = units
+        force.morale = round(sum(army.morale * take for army, _, take in allocations) / requested)
         force.garrison_troops = 0
         force.location = source
         force.siege_target = target if cmd.type == "attack" and cmd.params.get("mode") == "siege" else ""
-        result = self.military_engine.move_army(force, target, self.map_engine)
+        elapsed_days = max((self._march_days.get(army.id, 0) for army, _, _ in allocations), default=0)
+        result = self.military_engine.move_army(force, target, self.map_engine,
+                                              world_state=world_state, elapsed_days=elapsed_days)
         if not result.success:
             return {**outcome, "reason": result.reason}
+        faction = world_state.factions[faction_id]
+        faction.food -= result.food_spent
+        faction.strength_actual = max(0, faction.strength_actual - result.troops_lost)
         for army, unit, take in allocations:
             garrison_before = army.stationed_garrison
             army.units[unit] -= take
@@ -915,14 +905,22 @@ class TurnController:
             if cmd.type == "attack":
                 existing.siege_target = force.siege_target
             garrison = existing.stationed_garrison + force.stationed_garrison
+            combined_troops = existing.total_troops + force.total_troops
+            existing.morale = round((existing.morale * existing.total_troops + force.morale * force.total_troops)
+                                    / combined_troops)
             for unit, count in force.units.items():
                 existing.units[unit] = existing.units.get(unit, 0) + count
             existing.garrison_troops = garrison
             force = existing
         else:
             world_state.armies[force.id] = force
+        self._march_days[force.id] = max(self._march_days.get(force.id, 0), elapsed_days + result.travel_days)
         return {**outcome, "army_id": force.id, "to": result.to_location,
-                "success": True, "amount": requested, "reason": result.reason}
+                "success": True, "amount": requested, "reason": result.reason,
+                "requested_destination": target, "arrived_troops": requested - result.troops_lost,
+                "path": result.path, "travel_days": round(result.travel_days, 2),
+                "food_required": result.food_required, "march_food_spent": result.food_spent,
+                "march_troops_lost": result.troops_lost}
 
     def _execute_domestic(
         self, cmd: Command, world_state: WorldState, resource_changes: dict
@@ -1201,6 +1199,12 @@ class TurnController:
                     battles.append(CombatResult(f"occupation-{location}-{world_state.turn_number}", location,
                                                 attacker.faction_id, city.owner_id, BattleResult.VICTORY,
                                                 territory_captured=True))
+                    winner = world_state.factions.get(attacker.faction_id)
+                    loser = world_state.factions.get(city.owner_id)
+                    if winner:
+                        winner.morale_actual = min(100, winner.morale_actual + 3)
+                    if loser:
+                        loser.morale_actual = max(0, loser.morale_actual - 5)
                     city.owner_id = attacker.faction_id
                     sync_faction_territories(world_state)
                 continue
@@ -1258,6 +1262,16 @@ class TurnController:
                             for unit, count in remaining.items():
                                 losses[unit] = losses.get(unit, 0) + count
                     battles.append(combat)
+
+                    # Captures already affect public support in the conquest
+                    # settlement below. A repelled assault affects it once here.
+                    if not combat.territory_captured and combat.result in (BattleResult.DEFEAT, BattleResult.DECISIVE_DEFEAT):
+                        winner = world_state.factions.get(defender.faction_id)
+                        loser = world_state.factions.get(attacker.faction_id)
+                        if winner:
+                            winner.morale_actual = min(100, winner.morale_actual + 5)
+                        if loser:
+                            loser.morale_actual = max(0, loser.morale_actual - 5)
 
                     # ── Sync faction.strength_actual with actual army totals ──
                     # Previously strength_actual only increased (via recruit) but never

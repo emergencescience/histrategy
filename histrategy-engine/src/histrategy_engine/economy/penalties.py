@@ -182,9 +182,12 @@ def apply_treasury_penalties(world_state, rules, result=None, apply_to_player=Fa
         # stale army units; reconcile those separately from actual casualties.
         plan = replace(plan, reconciled_units=max(0, deployed - plan.before_strength))
         reductions = _army_reductions(armies, fid, max(0, deployed - plan.after_strength))
-        plans.append((fid, faction, plan, reductions))
+        shortfall = float(faction.food <= 0) if fraction is None else fraction
+        military_morale_loss = ((rules.bankruptcy_morale_loss if faction.treasury <= 0 else 0)
+                                + round(rules.food_morale_loss * shortfall))
+        plans.append((fid, faction, plan, reductions, military_morale_loss))
     events = []
-    for fid, faction, plan, reductions in plans:
+    for fid, faction, plan, reductions, military_morale_loss in plans:
         for army, unit, loss in reductions:
             garrison = getattr(army, "garrison_troops", None)
             army.units[unit] -= loss
@@ -192,12 +195,16 @@ def apply_treasury_penalties(world_state, rules, result=None, apply_to_player=Fa
                 army.garrison_troops = min(garrison, army.total_troops)
         faction.strength_actual = plan.after_strength
         faction.morale_actual = plan.after_morale
+        if military_morale_loss:
+            for army in world_state.armies.values():
+                if army.faction_id == fid and army.total_troops:
+                    army.morale = max(0, army.morale - military_morale_loss)
         events.extend(f"{fid}{label}{amount}人" for label, amount in plan.losses)
         if plan.reconciled_units:
             events.append(f"{fid}单位台账校正{plan.reconciled_units}人（不计为本季伤亡）")
         delta = plan.after_morale - plan.before_morale
         if delta:
-            events.append(f"{fid}财政与粮食结算：士气{delta:+g}")
+            events.append(f"{fid}财政与粮食结算：民心{delta:+g}")
     if result is not None and hasattr(result, "notable_events"):
         result.notable_events.extend(events)
-    return {fid: plan for fid, _, plan, _ in plans}
+    return {fid: plan for fid, _, plan, _, _ in plans}
