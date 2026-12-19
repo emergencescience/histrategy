@@ -80,6 +80,9 @@ class RuleInterpreter:
             # Military YAML has a different schema and may reuse root names.
             # Do not flatten unrelated rule families into the economy mapping.
             self._load_file(override)
+        climate = selected / "climate.yaml"
+        if climate.is_file():
+            self._load_file(climate)
         military = selected / "military.yaml"
         if military.is_file():
             with military.open(encoding="utf-8") as handle:

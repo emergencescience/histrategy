@@ -1,0 +1,7 @@
+# Scenario-owned opening calibration. Local seasonal weather probabilities and
+# the one-disaster-per-quarter limit remain unchanged. This seed selects an event
+# from the existing adverse-event candidates in spring 208 so that the opening
+# does not impose an immediate harvest shock on the single-city Liu Bei faction.
+climate:
+  disaster_selection_seeds:
+    "208:spring": "three-kingdoms-208-opening-v2"
