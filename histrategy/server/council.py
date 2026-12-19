@@ -117,7 +117,7 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
     chunks = advisor._llm.chat_stream(
         [{"role": "system", "content": advisor._system_prompt},
          {"role": "user", "content": context}],
-        temperature=0.4, max_tokens=3000,
+        temperature=0.4, max_tokens=6000,
         metadata={"category": "advisor", "system_prompt_type": "advisor", "faction_id": faction_id},
         response_format=json_schema_response_format("council_proposals", _generation_schema(schema, room, faction_id)),
     )
