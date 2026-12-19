@@ -252,6 +252,17 @@ CREATE TABLE IF NOT EXISTS game_room (
     updated_at      TEXT DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS npc_decision_cache (
+    room_id TEXT NOT NULL REFERENCES game_room(id) ON DELETE CASCADE,
+    quarter_number INTEGER NOT NULL,
+    faction_id TEXT NOT NULL,
+    state_hash TEXT NOT NULL,
+    claim_token TEXT NOT NULL,
+    lease_until REAL NOT NULL,
+    result_json TEXT,
+    PRIMARY KEY (room_id, quarter_number, faction_id, state_hash)
+);
+
 -- faction_slot removed in H20: slots are now stored as JSON in game_room.slots
 
 CREATE TABLE IF NOT EXISTS quarter_turn (

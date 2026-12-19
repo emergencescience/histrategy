@@ -82,9 +82,11 @@ def test_advisor_selection_and_npc_decision_settle_in_v2(database, controller, m
 
     def chat_structured(messages, **kwargs):
         npc_calls.append(messages)
-        response = {"decision": "Ease taxes.", "commands": [
-            {"type": "enact_policy", "params": {"policy_id": "tax_relief"}},
-        ]}
+        marker = "One-quarter V2 forecast (conditional estimates computed by the engine):\n"
+        forecast = json.loads(messages[1]["content"].split(marker)[1])
+        candidate = next(c for c in forecast["candidates"] if c["eligible"] and
+                         any(o["params"].get("policy_id") == "tax_relief" for o in c["orders"]))
+        response = {"decision": "Ease taxes.", "candidate_id": candidate["id"]}
         validate(response, kwargs["response_format"]["json_schema"]["schema"])
         return response
 

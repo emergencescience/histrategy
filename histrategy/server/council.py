@@ -11,7 +11,7 @@ import uuid
 from jsonschema import ValidationError, validate
 
 from histrategy.db.connection import execute_one, execute_write, transaction
-from histrategy.parser.intent import IntentParser, _intent_orders_schema
+from histrategy.parser.intent import IntentParser, _intent_orders_schema, _uses_v2_actions
 from histrategy.parser.territory_catalog import json_schema_response_format, load_territory_catalog
 from histrategy.server.json_markdown import MarkdownFieldDecoder, unique_json_object
 
@@ -24,7 +24,7 @@ def state_hash(room) -> str:
 
 
 def proposal_schema(room) -> dict:
-    orders = _intent_orders_schema(load_territory_catalog(room.scenario, room.world_state))
+    orders = _intent_orders_schema(load_territory_catalog(room.scenario, room.world_state), v2=_uses_v2_actions())
     plan = {
         "type": "object",
         "properties": {
@@ -89,6 +89,12 @@ def checked_commands(commands, room, faction_id, *, tier=None):
         raise ValueError(details)
 
     for command in commands:
+        if _uses_v2_actions():
+            from histrategy_engine.actions import validate_v2_action_type
+
+            reason = validate_v2_action_type(command.get("type"), command.get("params", {}))
+            if reason:
+                reject(f"{command.get('type')}: {reason}")
         if command.get("type") == "research":
             reject("Research does not have an executable settlement mechanism")
         target = command.get("params", {}).get("target_faction")
@@ -237,7 +243,8 @@ def load_proposal(suggestion_id, room, faction_id):
         raise ValueError("Council proposal is stale; ask the council again")
     commands = json.loads(proposal["commands"])
     try:
-        validate({"commands": commands}, _intent_orders_schema(load_territory_catalog(room.scenario, room.world_state)))
+        catalog = load_territory_catalog(room.scenario, room.world_state)
+        validate({"commands": commands}, _intent_orders_schema(catalog, v2=_uses_v2_actions()))
     except ValidationError as exc:
         raise ValueError("Stored council proposal is invalid; ask the council again") from exc
     return proposal["decision"], checked_commands(commands, room, faction_id)

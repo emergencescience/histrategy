@@ -303,10 +303,26 @@ class NPCDecisionEngine:
             L = _NPC_LABELS.get(self.language, _NPC_LABELS["zh"])
             return L["not_active"], []
 
-        # Use LLM for major factions; fall back to heuristic for minor
+        from histrategy_engine.world import WorldState as EngineWorldState
+
+        from histrategy.engine.engine_switch import EngineMode, detect_engine_mode
+
+        planner = None
+        if detect_engine_mode() == EngineMode.V2 and isinstance(world_state, EngineWorldState):
+            from histrategy.engine.npc_forecast import NPCForecast
+
+            try:
+                planner = NPCForecast(world_state, faction_id).build()
+            except Exception:
+                logger.exception("V2 forecast failed for %s; keeping current orders", faction_id)
+                return ("休整，维持现有政务。" if self.language == "zh" else "Hold current policies.", [])
+
+        # Use LLM for major factions; the forecast also provides offline selection.
         use_llm = self.llm_available and self.llm is not None
 
         if not use_llm:
+            if planner is not None:
+                return self._fallback_plan(planner)
             return self._generate_heuristic(world_state, faction_id)
 
         # ── Retry loop with exponential backoff ──────────────────
@@ -322,6 +338,7 @@ class NPCDecisionEngine:
                     room_id,
                     quarter_number,
                     scenario or self.scenario,
+                    planner=planner,
                 )
             except Exception as e:
                 last_error = e
@@ -351,7 +368,15 @@ class NPCDecisionEngine:
 
         # All retries exhausted or non-retryable error → fall back to heuristic
         logger.warning(f"NPCDecisionEngine falling back to heuristic for {faction_id} (last error: {last_error})")
+        if planner is not None:
+            return self._fallback_plan(planner)
         return self._generate_heuristic(world_state, faction_id)
+
+    def _fallback_plan(self, planner):
+        from histrategy.engine.npc_forecast import candidate_decision
+
+        selected = planner.select()
+        return candidate_decision(selected, self.language), selected.commands
 
     def _generate_llm(
         self,
@@ -363,29 +388,43 @@ class NPCDecisionEngine:
         room_id: str = "",
         quarter_number: int = 0,
         scenario: str | None = None,
+        *, planner=None,
     ) -> tuple[str, list]:
         """LLM-generated decision."""
         scenario = scenario or self.scenario or getattr(ws, "scenario", None) or "three-kingdoms"
         from histrategy_engine.policies import policy_context
 
-        context = self._build_context(ws, faction_id, faction, turn_memory)
-        context += policy_context(ws, faction_id, scenario or self.scenario)
-
         temperature = slot.ai_temperature if slot else 0.7
-        system_prompt = _load_npc_prompt(scenario or self.scenario, self.language)
-        system_prompt += (
-            "\nThe response schema also permits enact_policy and repeal_policy. "
-            "Use the authoritative policy catalog in the state context to select helpful policies; "
-            "do not invent laws, policy IDs, or effect coefficients. "
-            "The supplied response schema is the authoritative action and parameter contract."
-        )
+        if planner is not None:
+            from histrategy.parser.territory_catalog import json_schema_response_format
 
-        messages = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": context},
-        ]
+            context = self._build_planning_context(ws, faction_id, faction, turn_memory, planner)
+            system_prompt = (
+                "You are the historical faction's strategic ruler. Select exactly one eligible candidate ID "
+                "from the one-quarter deterministic forecast. Judge survival, local force feasibility, "
+                "recurring treasury and food, diplomatic goals and actor personality. Maintain a useful "
+                "multi-quarter strategy and correct rejected actions. Forecasts are conditional estimates. "
+                "Never claim that forecast results have already happened. Explain the decision briefly in "
+                + ("Chinese." if self.language == "zh" else "English.")
+            )
+            schema = {"type": "object", "properties": {
+                "candidate_id": {"type": "string", "enum": [c.id for c in planner.eligible]},
+                "decision": {"type": "string", "minLength": 1, "maxLength": 240},
+            }, "required": ["candidate_id", "decision"], "additionalProperties": False}
+            response_format = json_schema_response_format("npc_candidate", schema)
+        else:
+            context = self._build_context(ws, faction_id, faction, turn_memory)
+            context += policy_context(ws, faction_id, scenario or self.scenario)
+            system_prompt = _load_npc_prompt(scenario or self.scenario, self.language)
+            system_prompt += (
+                "\nThe response schema also permits enact_policy and repeal_policy. "
+                "Use the authoritative policy catalog in the state context to select helpful policies; "
+                "do not invent laws, policy IDs, or effect coefficients. "
+                "The supplied response schema is the authoritative action and parameter contract."
+            )
+            response_format = _npc_response_format(scenario or self.scenario, ws)
 
-        response_format = _npc_response_format(scenario or self.scenario, ws)
+        messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": context}]
         response = self.llm.chat_structured(
             messages,
             response_format=response_format,
@@ -409,6 +448,16 @@ class NPCDecisionEngine:
         decision = response.get(
             "decision", "观望待机" if self.language == "zh" else "Watching and waiting for the right moment."
         )
+        if planner is not None:
+            from histrategy.engine.npc_forecast import NPCForecast, normalize_v2_orders, observation_hash
+
+            if observation_hash(ws, faction_id) != planner.state_hash:
+                return self._fallback_plan(NPCForecast(ws, faction_id).build())
+            selected = planner.select(response["candidate_id"])
+            commands, rejected = normalize_v2_orders(ws, faction_id, selected.commands)
+            if rejected or len(commands) != len(selected.commands):
+                return self._fallback_plan(NPCForecast(ws, faction_id).build())
+            return decision, commands
         raw_commands = response.get("commands", [])
 
         # Normalize commands to canonical format
@@ -424,6 +473,38 @@ class NPCDecisionEngine:
         # No separate log_llm_call needed here.
 
         return decision, commands
+
+    def _build_planning_context(self, ws, faction_id, faction, turn_memory, planner):
+        """Public ownership, actor-specific state, and real engine forecasts."""
+        from histrategy_engine.policies import active_policy_ids
+
+        from histrategy.engine.strategy_context import military_decision_context
+
+        own = {
+            "actor": faction_id, "name": faction.name, "year": ws.year,
+            "season": ws.season.value, "quarter": ws.turn_number,
+            "resources": {"troops": faction.strength_actual, "treasury": faction.treasury,
+                          "food": faction.food, "population": faction.population, "public_support": faction.morale_actual},
+            "tax_rate": faction.tax_rate, "allies": faction.allies, "relations": faction.relations,
+            "active_policies": active_policy_ids(faction), "units": ws.resource_units,
+            "personality": {key: getattr(faction, key, 0.5) for key in ("aggression", "caution", "diplomacy", "mercy")},
+        }
+        public_map = {fid: sorted(other.territories) for fid, other in planner.world.factions.items() if other.is_active}
+        neighboring = self._get_neighbors(ws, faction_id)
+        estimates = {fid: planner.world.factions[fid].strength_estimated for fid in sorted(fid for fid in neighboring if fid in planner.world.factions)}
+        memory = [{"quarter": item.get("quarter", item.get("turn")), "settled": item.get("npc_public_events", []),
+                   "own_decision": item.get("npc_decisions", {}).get(faction_id, ""),
+                   "own_outcomes": item.get("npc_command_outcomes", {}).get(faction_id, [])}
+                  for item in turn_memory[-3:]]
+        context = json.dumps({"actor_state": own, "public_ownership": public_map,
+                              "neighbor_strength_estimates": estimates, "recent_settled_memory": memory},
+                             ensure_ascii=False)
+        context += military_decision_context(ws, faction_id)
+        if self._history_engine is not None:
+            history = self._history_engine.get_active_context(planner.world)
+            if history:
+                context += "\nHistorical possibilities: " + history
+        return context + planner.prompt()
 
     def _generate_heuristic(
         self,

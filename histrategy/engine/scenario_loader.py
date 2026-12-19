@@ -607,6 +607,7 @@ class ScenarioLoader:
                 territories=faction_territories,
                 is_active=fd.get("is_active", fd.get("is_active_manually", True)),
                 strength_actual=fd.get("strength_actual", fd.get("strength", 5000)),
+                strength_estimated=fd.get("strength_estimated", fd.get("strength_actual", fd.get("strength", 5000))),
                 economy_actual=fd.get("economy_actual", fd.get("economy", 50)),
                 morale_actual=fd.get("morale_actual", fd.get("morale", fd.get("legitimacy", 50))),
                 morale_baseline=fd.get("morale_baseline"),

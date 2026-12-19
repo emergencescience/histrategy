@@ -14,6 +14,26 @@ from histrategy_engine import (
 )
 
 
+def build_turn_controller(rules, *, rng=None, climate_system=None, strict_actions=True, trace_reconciliation=True):
+    """Construct the same domain engines for live settlement and isolated previews."""
+    from histrategy_engine.military.recruitment import RecruitmentRules, TerritoryRecruitmentRules
+
+    return TurnController(
+        map_engine=MapEngine(),
+        char_engine=CharacterEngine(rng=rng),
+        domestic_engine=DomesticEngine(rules=rules, climate_system=climate_system),
+        military_engine=MilitaryEngine(
+            territory_recruitment_rules=TerritoryRecruitmentRules.from_mapping(
+                rules.get_constant("territory_recruitment")
+            ),
+            recruitment_rules=RecruitmentRules.from_mapping(rules.get_constant("recruitment")),
+            march_rules=rules.get_constant("quarterly_march", {}),
+        ),
+        decision_engine=DecisionEngine(), rng=rng, strict_actions=strict_actions,
+        trace_reconciliation=trace_reconciliation,
+    )
+
+
 class EngineServices:
     """Build the service components used by the SQL-backed room server."""
 
@@ -42,31 +62,19 @@ class EngineServices:
 
     def _build_engine_stack(self, llm=None):
         """Initialize deterministic engines, parsers, narration, and macro policy."""
-        # Initialize all 7 engines
-        self.map_engine = MapEngine()
-        self.char_engine = CharacterEngine()
         from histrategy_engine.rules.interpreter import RuleInterpreter
 
+        from .engine_switch import EngineMode, detect_engine_mode
+
         self.rules = RuleInterpreter(scenario=self.scenario)
-        self.domestic_engine = DomesticEngine(rules=self.rules)
-        from histrategy_engine.military.recruitment import RecruitmentRules, TerritoryRecruitmentRules
-
-        self.military_engine = MilitaryEngine(
-            territory_recruitment_rules=TerritoryRecruitmentRules.from_mapping(
-                self.rules.get_constant("territory_recruitment")
-            ),
-            recruitment_rules=RecruitmentRules.from_mapping(self.rules.get_constant("recruitment")),
-            march_rules=self.rules.get_constant("quarterly_march", {}),
+        self.turn_controller = build_turn_controller(
+            self.rules, strict_actions=detect_engine_mode() == EngineMode.V2,
         )
-        self.decision_engine = DecisionEngine()
-
-        self.turn_controller = TurnController(
-            map_engine=self.map_engine,
-            char_engine=self.char_engine,
-            domestic_engine=self.domestic_engine,
-            military_engine=self.military_engine,
-            decision_engine=self.decision_engine,
-        )
+        self.map_engine = self.turn_controller.map_engine
+        self.char_engine = self.turn_controller.char_engine
+        self.domestic_engine = self.turn_controller.domestic_engine
+        self.military_engine = self.turn_controller.military_engine
+        self.decision_engine = self.turn_controller.decision_engine
 
         # Narrative engine (LLM or offline)
         self.narrative_engine = None
@@ -81,8 +89,6 @@ class EngineServices:
         self._knowledge_base = None
 
         # Detect v3 early — needed before IntentParser init
-        from ..engine.engine_switch import EngineMode, detect_engine_mode
-
         engine_mode = detect_engine_mode()
         self._use_v3 = engine_mode == EngineMode.V3
 

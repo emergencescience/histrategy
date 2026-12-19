@@ -6,9 +6,15 @@ Coordinates all engines to process one complete game turn.
 
 from __future__ import annotations
 
+import random
 from typing import TYPE_CHECKING
 
-from ..settlement_factors import economy_support_effect, public_support_index, tax_realization_factor
+from ..actions import DOMESTIC_ACTIONS, MOVE_ACTIONS, diplomacy_action, validate_v2_action_type
+from ..settlement_factors import (
+    economy_support_effect,
+    public_support_index,
+    tax_realization_factor,
+)
 from ..world import (
     Army,
     BattleResult,
@@ -100,7 +106,11 @@ class TurnController:
         domestic_engine: DomesticEngine,
         military_engine: MilitaryEngine,
         decision_engine: DecisionEngine,
+        *, rng=None, strict_actions: bool = True, trace_reconciliation: bool = True,
     ):
+        self._rng = rng if rng is not None else random
+        self.strict_actions = strict_actions
+        self.trace_reconciliation = trace_reconciliation
         self._territory_recruitment_budgets = {}
         self._mobilization_budgets = {}
         self._march_days: dict[str, float] = {}
@@ -406,12 +416,12 @@ class TurnController:
         # decisions. NPC strategy now comes from structured LLM commands.
 
         # Separate commands by type
-        move_commands = [c for c in valid_commands if c.type in ("move", "attack", "defend")]
+        move_commands = [c for c in valid_commands if c.type in MOVE_ACTIONS]
         # Recruitment shares one executor and one set of quarter budgets for all actors.
         domestic_commands = [
             c
             for c in valid_commands
-            if c.type in ("recruit", "conscript", "disband", "develop", "fortify", "tax", "trade", "negotiate")
+            if c.type in DOMESTIC_ACTIONS or (not self.strict_actions and c.type in ("trade", "negotiate"))
         ]
 
         # ── Step 4.5: Alliance Processing ──
@@ -449,9 +459,19 @@ class TurnController:
         command_outcomes = list(move_results)
         command_outcomes.extend({
             "command_type": c.type, "faction_id": c.faction_id,
-            "success": False, "reason": "invalid_command", "params": dict(c.params),
+            "success": False, "reason": (validate_v2_action_type(c.type, c.params) if self.strict_actions else None) or "invalid_command", "params": dict(c.params),
             "faction": c.faction_id, "action": c.type, "status": "rejected",
         } for c in all_commands if c not in valid_commands)
+        command_outcomes.extend({"command_type": "rest", "faction_id": c.faction_id,
+                                 "faction": c.faction_id, "action": "rest", "status": "applied",
+                                 "success": True, "reason": "no_new_orders"}
+                                for c in valid_commands if c.type == "rest")
+        if self.strict_actions:
+            command_outcomes.extend({"command_type": "negotiate", "faction_id": e["source"],
+                                     "faction": e["source"], "action": "negotiate",
+                                     "target_faction": e["target"], "status": "rejected" if e["type"] == "alliance_rejected" else "applied",
+                                     "success": e["type"] != "alliance_rejected", "reason": e["type"]}
+                                    for e in diplomatic_events)
         for cmd in domestic_commands:
             outcome = self._execute_domestic(cmd, world_state, resource_changes)
             if outcome is not None:
@@ -551,20 +571,17 @@ class TurnController:
             deployed = sum(
                 a.total_troops for a in world_state.armies.values() if a.faction_id == fid
             )
-            _n_armies = sum(1 for a in world_state.armies.values() if a.faction_id == fid)
             reserve = getattr(faction, "strength_actual", 0) or 0
             if deployed > 0:
                 new_total = max(deployed, reserve, min_active_troops)
                 faction.strength_actual = new_total
-            import logging as _h37d_logging
+            if self.trace_reconciliation:
+                import logging
 
-            _h37d_logging.getLogger("histrategy.trooptrace").warning(
-                "[TROOPTRACE][reconcile] %s strength_actual=%d deployed=%d armies=%d",
-                fid,
-                getattr(faction, "strength_actual", 0),
-                deployed,
-                _n_armies,
-            )
+                logging.getLogger("histrategy.trooptrace").warning(
+                    "[TROOPTRACE][reconcile] %s strength_actual=%d deployed=%d",
+                    fid, faction.strength_actual, deployed,
+                )
 
         # ── Step 10: Return TurnResult ──
         for fid, changes in resource_changes.items():
@@ -629,13 +646,26 @@ class TurnController:
                 continue
 
             # Check action param (set by intent parser, not keyword matching)
-            action = cmd.params.get("action", "form_alliance")
+            action = diplomacy_action(cmd.params) if self.strict_actions else cmd.params.get("action", "form_alliance")
+            if self.strict_actions and action == "improve_relations":
+                source.relations[target_id] = min(100, source.relations.get(target_id, 0) + 5)
+                target.relations[source_id] = min(100, target.relations.get(source_id, 0) + 5)
+                events.append({"type": "relations_improved", "source": source_id, "target": target_id})
+                continue
+            if self.strict_actions and action == "maintain_alliance":
+                events.append({"type": "alliance_maintained" if self._are_allies(world_state, source_id, target_id)
+                               else "alliance_rejected", "source": source_id, "target": target_id})
+                continue
             is_break = action == "break_alliance"
 
             if is_break:
+                if self.strict_actions and not self._are_allies(world_state, source_id, target_id):
+                    events.append({"type": "alliance_absent", "source": source_id, "target": target_id})
+                    continue
                 # Remove from mutual allies
-                if target_id in source.allies:
-                    source.allies.remove(target_id)
+                if target_id in source.allies or self.strict_actions:
+                    if target_id in source.allies:
+                        source.allies.remove(target_id)
                     events.append(
                         {
                             "type": "alliance_broken",
@@ -735,6 +765,13 @@ class TurnController:
         params = getattr(cmd, "params", None) or (
             cmd.get("params", {}) if isinstance(cmd, dict) else {}
         )
+
+        if getattr(self, "strict_actions", True) and validate_v2_action_type(cmd_type, params):
+            return False
+        if cmd_type == "negotiate" and getattr(self, "strict_actions", True):
+            target = params.get("target_faction")
+            return bool(isinstance(target, str) and target != fid and target in world_state.factions
+                        and world_state.factions[target].is_active)
 
         if cmd_type in ("recruit", "develop", "fortify"):
             tid = (
@@ -1303,9 +1340,7 @@ class TurnController:
                                 # of Ming generals like Wu Sangui, Liu Liangzuo) ──
                                 if combat.result == BattleResult.DECISIVE_VICTORY:
                                     atk_aggression = getattr(atk_faction, "aggression", 0.5)
-                                    import random as _random
-
-                                    if atk_aggression > 0.6 and _random.random() < 0.25:
+                                    if atk_aggression > 0.6 and self._rng.random() < 0.25:
                                         # Find a neighboring territory owned by the defender
                                         # that is weakly defended
                                         for neighbor_id in self.map_engine.get_neighbors(location):
@@ -1337,9 +1372,7 @@ class TurnController:
                                 def_faction = (
                                     world_state.factions.get(old_owner) if old_owner else None
                                 )
-                                import random as _rl
-
-                                if _rl.random() < 0.30:
+                                if self._rng.random() < 0.30:
                                     # Scorched earth: defender destroyed supplies before retreat
                                     loot_food = 0
                                 else:
@@ -1364,7 +1397,7 @@ class TurnController:
                                     def_faction._conquest_streak = 0  # Reset defender's streak
                                     # ── Morale collapse: extended demoralization triggers defection ──
                                     if (def_faction.morale_actual <= 0
-                                        and _rl.random() < 0.15 and len(def_faction.territories) > 1):
+                                        and self._rng.random() < 0.15 and len(def_faction.territories) > 1):
                                         # Find a border territory without garrison
                                         for tid in list(def_faction.territories):
                                             if tid == location:
@@ -1374,7 +1407,7 @@ class TurnController:
                                                 for a in world_state.armies.values()
                                                 if a.location == tid
                                             )
-                                            if not has_garr and _rl.random() < 0.5:
+                                            if not has_garr and self._rng.random() < 0.5:
                                                 # Territory defects to attacker
                                                 t = world_state.territories.get(tid)
                                                 if t:

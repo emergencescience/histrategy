@@ -15,6 +15,7 @@ from __future__ import annotations
 import json as _json
 import logging
 import os
+import threading
 import time
 from typing import TYPE_CHECKING
 
@@ -745,10 +746,19 @@ def _trigger_npc_decisions(room: GameRoom):
     Prefetched orders are merged into the current quarter's persisted slots.
     """
 
-    # ── Re-entry guard ──
-    if room.id in _NPC_DECISION_LOCK:
-        logger.info(f"Room {room.id}: NPC decisions already in-flight, skipping duplicate trigger")
-        return
+    key = (room.id, room.quarter_number)
+    with _NPC_DECISION_GUARD:
+        if key in _NPC_DECISION_LOCK:
+            return
+        _NPC_DECISION_LOCK.add(key)
+    try:
+        _generate_room_npc_decisions(room)
+    finally:
+        with _NPC_DECISION_GUARD:
+            _NPC_DECISION_LOCK.discard(key)
+
+
+def _generate_room_npc_decisions(room: GameRoom):
 
     from histrategy.engine.decision_bus import collect_all_decisions
 
@@ -765,7 +775,7 @@ def _trigger_npc_decisions(room: GameRoom):
         from histrategy.engine.faction_slot import LLM_NPC_FACTIONS
 
         major_ids = LLM_NPC_FACTIONS
-    ai_only = {fid: s for fid, s in room.slots.items() if s.is_ai() and s.is_active and fid in major_ids}
+    ai_only = {fid: s for fid, s in room.slots.items() if s.is_ai() and s.is_active and fid in major_ids and not s.has_submitted()}
 
     if not ai_only:
         return
@@ -794,9 +804,20 @@ def _trigger_npc_decisions(room: GameRoom):
             cached_decisions[fid] = lang_data
         else:
             for fid, lang_data in cached_decisions.items():
-                room.slots[fid].submit_decision(
-                    lang_data["decision_text"], lang_data.get("commands", [])
-                )
+                decision = lang_data["decision_text"]
+                commands = lang_data.get("commands", [])
+                from histrategy_engine.world import WorldState
+
+                from histrategy.engine.engine_switch import EngineMode, detect_engine_mode
+
+                if detect_engine_mode() == EngineMode.V2 and isinstance(ws, WorldState):
+                    from histrategy.engine.npc_forecast import candidate_decision, validate_cached_orders
+
+                    selected = validate_cached_orders(ws, fid, commands)
+                    commands = selected.commands
+                    if selected.id != "cached":
+                        decision = candidate_decision(selected, lang)
+                room.slots[fid].submit_decision(decision, commands)
             logger.info(
                 "Room %s: NPC Q0 decisions loaded from repo — %s",
                 room.id,
@@ -806,7 +827,6 @@ def _trigger_npc_decisions(room: GameRoom):
             return
 
     # ── Acquire lock before LLM generation ──
-    _NPC_DECISION_LOCK.add(room.id)
     try:
         # 临时替换 room.slots 为只含 AI 的版本，避免 DecisionBus 等待人类
         # 使用 collect_all_decisions 为 AI 生成决策
@@ -830,8 +850,6 @@ def _trigger_npc_decisions(room: GameRoom):
         logger.info(f"Room {room.id}: NPC decisions ready — {list(decisions.keys())}")
     except Exception as e:
         logger.error("[room=%s] NPC decision trigger failed: %s", room.id, e)
-    finally:
-        _NPC_DECISION_LOCK.discard(room.id)
 
 
 def _persist_npc_decisions(room: GameRoom, ai_slots: dict) -> None:
@@ -866,7 +884,7 @@ def _get_room(room_id: str) -> GameRoom | None:
             # 需要立即触发 NPC 决策生成。
             # 正常情况下 NPC 决策已随 _resolve_and_advance 同步保存到 DB，
             # 此处只处理异常情况（如 pod 在 _resolve_and_advance 前崩溃）。
-            ai_slots = [s for s in room.slots.values() if s.is_ai() and s.is_active]
+            ai_slots = room.major_ai_slots()
             if room.phase.value == "waiting" and ai_slots:
                 missing = [s.faction_id for s in ai_slots if not s.has_submitted()]
                 if missing:
@@ -892,7 +910,8 @@ def _get_room(room_id: str) -> GameRoom | None:
 # decisions not yet saved) and triggers a fresh round.  This set tracks
 # rooms that currently have an NPC generation in flight so concurrent
 # callers skip instead of duplicating LLM work.
-_NPC_DECISION_LOCK: set[str] = set()
+_NPC_DECISION_LOCK: set[tuple[str, int]] = set()
+_NPC_DECISION_GUARD = threading.Lock()
 
 
 def _init_world_state(room: GameRoom) -> None:
