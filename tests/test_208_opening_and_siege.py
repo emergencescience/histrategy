@@ -136,7 +136,6 @@ def test_normal_v2_opening_balances_eight_quarters(monkeypatch):
             assert not ledger["food_unmet"] and not ledger["recurring_treasury_unpaid"]
             assert faction.strength_actual == baseline.strength_actual
             assert abs(faction.morale_actual - baseline.morale_actual) <= 2
-            assert faction.legitimacy == baseline.legitimacy
             if quarter == 1:
                 assert abs(faction.food - baseline.food) <= baseline.food * .10
                 assert abs(faction.treasury - baseline.treasury) <= baseline.treasury * .10

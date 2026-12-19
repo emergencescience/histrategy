@@ -264,6 +264,8 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
         "invalid_unit_type": ("兵种无效", "Invalid unit type"),
         "invalid_command": ("命令校验失败", "Invalid command"),
         "无法到达目的地": ("无法到达目的地", "No route to destination"),
+        "route_blocked": ("沿途守军或关隘阻断通路", "Route blocked by hostile troops or a controlled crossing"),
+        "quarter_travel_limit": ("本季度行军时间不足", "Insufficient travel time this quarter"),
     }
     for outcome in receipt.get("command_outcomes", []):
         if outcome.get("success") is False:
@@ -272,6 +274,22 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
             action = outcome.get("command_type", "")
             label = "Order rejected" if is_en else "命令未执行"
             lines.append(f"- {label}: {faction_name(outcome.get('faction_id', ''))} {action}: {why}")
+        elif outcome.get("travel_days"):
+            faction = faction_name(outcome["faction_id"])
+            route = " → ".join(territory_name(tid) for tid in outcome["path"])
+            days = outcome["travel_days"]
+            food = outcome["march_food_spent"]
+            required = outcome["food_required"]
+            losses = outcome["march_troops_lost"]
+            if is_en:
+                lines.append(f"- March: {faction} {route}, {days:g} days, extra grain {food}/{required} t, "
+                             f"troops lost {losses:,}.")
+            else:
+                lines.append(f"- 行军：{faction} {route}，耗时 {days:g} 天，额外粮耗 {food}/{required} 吨，"
+                             f"减员 {losses:,} 人。")
+            if outcome.get("reason") == "quarter_travel_limit":
+                target = territory_name(outcome["requested_destination"])
+                lines.append(f"- Remaining destination: {target}." if is_en else f"- 本季尚未到达 {target}。")
     policy_events = receipt.get("policy_events", [])
     if policy_events:
         from histrategy_engine.policies import POLICY_CATALOG
@@ -298,7 +316,7 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
             status = statuses.get(event.get("status"), ("政策", "Policy"))[int(is_en)]
             details = []
             for key, labels in (("food_delta", ("粮食", "Food")), ("treasury_delta", ("库金", "Treasury")),
-                                ("morale_delta", ("民心", "Morale"))):
+                                ("morale_delta", ("民心", "Public support"))):
                 if event.get(key):
                     details.append(f"{labels[int(is_en)]} {event[key]:+,.0f}")
             if event.get("reason") in reasons:

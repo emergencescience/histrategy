@@ -11,23 +11,30 @@ def bounded_stat(value: float | None, default: float = 50.0) -> float:
         return default
 
 
-def tax_realization_factor(legitimacy: float | None, economy_actual: float | None) -> float:
+def public_support_index(faction) -> float:
+    """Return neutral support at a calibrated opening, or the absolute score otherwise."""
+    support = bounded_stat(getattr(faction, "morale_actual", 50))
+    baseline = getattr(faction, "morale_baseline", None)
+    return support if baseline is None else bounded_stat(50 + support - baseline)
+
+
+def tax_realization_factor(public_support: float | None, economy_actual: float | None) -> float:
     """Return a 0.5–1.5 multiplier applied exactly once to realized tax revenue."""
-    average = (bounded_stat(legitimacy) + bounded_stat(economy_actual)) / 2.0
+    average = (bounded_stat(public_support) + bounded_stat(economy_actual)) / 2.0
     return 0.5 + average / 100.0
 
 
-def recruitment_factor(legitimacy: float | None, economy_actual: float | None) -> float:
+def recruitment_factor(public_support: float | None, economy_actual: float | None) -> float:
     """Return a 0.5–1.5 multiplier applied before recruitment resource checks."""
-    average = (bounded_stat(legitimacy) + bounded_stat(economy_actual)) / 2.0
+    average = (bounded_stat(public_support) + bounded_stat(economy_actual)) / 2.0
     return 0.5 + average / 100.0
 
 
-def morale_state_effect(legitimacy: float | None, economy_actual: float | None) -> int:
-    """Return the bounded quarterly morale drift caused by faction-state quality."""
-    effect = (bounded_stat(legitimacy) - 50.0) * 0.04 + (bounded_stat(economy_actual) - 50.0) * 0.02
+def economy_support_effect(economy_actual: float | None) -> int:
+    """Return the quarterly support change due to economic conditions."""
+    effect = (bounded_stat(economy_actual) - 50.0) * 0.02
     rounded = int(effect + (0.500001 if effect >= 0 else -0.500001))
-    return max(-4, min(4, rounded))
+    return max(-1, min(1, rounded))
 
 
 def recruitment_food_per_unit(unit_type: str | None = None) -> int:
@@ -55,7 +62,7 @@ def conscript_with_resources(
     adjusted = int(
         max(0, requested_amount)
         * recruitment_factor(
-            getattr(faction, "legitimacy", 50), getattr(faction, "economy_actual", 50)
+            public_support_index(faction), getattr(faction, "economy_actual", 50)
         )
     )
     adjusted = min(adjusted, max(0, max_amount))

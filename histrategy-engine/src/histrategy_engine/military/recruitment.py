@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from ..settlement_factors import recruitment_factor
+from ..settlement_factors import public_support_index, recruitment_factor
 
 
 @dataclass(frozen=True)
@@ -175,7 +175,7 @@ def apply_recruitment_commands(world_state, faction_id, commands, rules, *, budg
             rules=rules,
             remaining=budgets[action.kind],
             food=getattr(faction, "food", None),
-            factor=recruitment_factor(getattr(faction, "legitimacy", 50), getattr(faction, "economy_actual", 50)),
+            factor=recruitment_factor(public_support_index(faction), getattr(faction, "economy_actual", 50)),
         )
         if not result.accepted:
             results.append(result)

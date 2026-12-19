@@ -8,6 +8,7 @@ strategic choke-points, and visibility/fog-of-war.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from ..world import TerrainType, Territory, UnitType
@@ -122,12 +123,17 @@ class MapEngine:
         destination: str,
         faction_id: str,
         unit_type: UnitType = UnitType.INFANTRY,
+        *,
+        blocked_territories: set[str] | None = None,
+        allied_factions: set[str] | None = None,
+        edge_cost: Callable[[str, str], float] | None = None,
+        ignore_crossings: bool = False,
     ) -> PathResult:
         """
-        A* pathfinding between territories.
+        Find the lowest-cost route between territories.
 
         Returns the shortest path. Path is blocked by:
-        - Enemy territories (cannot pass through)
+        - Explicitly blocked intermediate territories
         - Uncontrolled strategic points at borders
         """
         if origin not in self._territories or destination not in self._territories:
@@ -149,10 +155,12 @@ class MapEngine:
                 break
 
             for neighbor_id in self._adjacency.get(current, []):
-                if not self._can_pass(current, neighbor_id, faction_id):
+                if neighbor_id != destination and neighbor_id in (blocked_territories or ()):
+                    continue
+                if not ignore_crossings and not self._can_pass(current, neighbor_id, faction_id, allied_factions):
                     continue
 
-                move_cost = self.get_move_cost(neighbor_id, unit_type)
+                move_cost = edge_cost(current, neighbor_id) if edge_cost else self.get_move_cost(neighbor_id, unit_type)
                 new_cost = cost_so_far[current] + move_cost
 
                 if neighbor_id not in cost_so_far or new_cost < cost_so_far[neighbor_id]:
@@ -178,26 +186,21 @@ class MapEngine:
 
         return PathResult(path=path, total_cost=total_cost, turns_required=turns)
 
-    def _can_pass(self, from_id: str, to_id: str, faction_id: str) -> bool:
+    def _can_pass(self, from_id: str, to_id: str, faction_id: str, allied_factions: set[str] | None = None) -> bool:
         """Check if faction can move from one territory to its neighbor."""
         from_territory = self._territories.get(from_id)
         to_territory = self._territories.get(to_id)
         if not from_territory or not to_territory:
             return False
 
-        # Cannot pass through enemy territory (explicitly hostile)
-        # Neutral and allied territories are passable
-        # For now, only block if target is an ACTIVE enemy (simplified: just allow non-owned)
-        # TODO: check faction relationships for actual enemy status
-
-        # Check if there's a strategic point blocking
-        crossing_id = from_territory.neighbor_crossings.get(to_id)
-        if crossing_id:
-            for sp in from_territory.strategic_points:
-                if sp.id == crossing_id:
-                    if sp.owner_id and sp.owner_id != faction_id:
-                        return False
-                    break
+        permitted = {faction_id, *(allied_factions or ())}
+        for territory, neighbor in ((from_territory, to_id), (to_territory, from_id)):
+            crossing_id = territory.neighbor_crossings.get(neighbor)
+            if crossing_id and any(
+                point.id == crossing_id and point.owner_id and point.owner_id not in permitted
+                for point in territory.strategic_points
+            ):
+                return False
 
         return True
 

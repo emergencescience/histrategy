@@ -655,7 +655,6 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
                     "food": row.get("food", 0),
                     "morale": row.get("morale", 50),
                     "loyalty": getattr(_fobj, "loyalty", 50) if _fobj else (row.get("loyalty", 50) or 50),
-                    "legitimacy": getattr(_fobj, "legitimacy", None),
                     "treasury_gold_kg": (row.get("treasury") or 0) / 1000
                     if getattr(room.world_state, "resource_units", {}).get("treasury") == "gram_gold_equivalent" else None,
                     "food_tonnes": row.get("food", 0)
@@ -2061,7 +2060,6 @@ def build_faction_status_for_api(room, faction_id: str) -> dict:
         "is_active": getattr(faction, "is_active", True),
         "population": pop_sum,
         "loyalty": getattr(faction, "loyalty", 50),
-        "legitimacy": getattr(faction, "legitimacy", None),
         "tax_rate": tax_rate,
         "stat_concerns": stat_concerns,
         "year": room.year,
@@ -2077,7 +2075,7 @@ def build_aftermath_text(faction_status: dict, lang: str = "zh") -> str:
             f"Troops {faction_status.get('strength', 0):,}. "
             f"Food {faction_status.get('food', 0):,}. "
             f"Treasury {faction_status.get('treasury', 0):,}. "
-            f"Morale {faction_status.get('morale', 50)}. "
+            f"Public support {faction_status.get('morale', 50)}. "
             f"Population {faction_status.get('population', 0):,}."
         )
     return (

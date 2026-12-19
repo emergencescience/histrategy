@@ -2,7 +2,7 @@
   "scenario_id": "208_spring",
   "resource_units": {
     "food": "tonne",
-    "treasury": "kg_gold_equivalent"
+    "treasury": "gram_gold_equivalent"
   },
   "name": "赤壁前夜",
   "year": 208,
@@ -18,7 +18,7 @@
       "territories": [
         "xinye"
       ],
-      "treasury": 12,
+      "treasury": 12000,
       "food": 12000,
       "strength": 10000,
       "prestige": 35,
@@ -76,7 +76,7 @@
         "chenliu",
         "jinyang"
       ],
-      "treasury": 100,
+      "treasury": 100000,
       "food": 150000,
       "strength": 150000,
       "prestige": 90,
@@ -120,7 +120,7 @@
         "yuzhang",
         "jingkou"
       ],
-      "treasury": 27,
+      "treasury": 27000,
       "food": 50000,
       "strength": 50000,
       "prestige": 60,
@@ -166,7 +166,7 @@
         "fancheng",
         "xiling"
       ],
-      "treasury": 10.0,
+      "treasury": 10000,
       "food": 8000,
       "strength": 60000,
       "prestige": 50,
@@ -204,7 +204,7 @@
         "chengdu",
         "jiangzhou"
       ],
-      "treasury": 12.0,
+      "treasury": 12000,
       "food": 15000,
       "strength": 50000,
       "prestige": 30,
@@ -232,7 +232,7 @@
       "territories": [
         "hanshui"
       ],
-      "treasury": 8.0,
+      "treasury": 8000,
       "food": 10000,
       "strength": 20000,
       "morale_actual": 65,

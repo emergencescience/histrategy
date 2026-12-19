@@ -234,7 +234,6 @@ class FactionState:
     territories: list[str] = field(default_factory=list)
     is_active: bool = True
     prestige: int = 50
-    legitimacy: int = 50
 
     # ── Estimated (visible with intel) ──
     strength_estimated: int = 0
@@ -244,7 +243,7 @@ class FactionState:
     # ── Private (only this faction sees) ──
     strength_actual: int = 5000
     economy_actual: int = 50
-    morale_actual: int = 50
+    morale_actual: int | None = None  # faction-wide public support (0-100), distinct from Army.morale
     loyalty: int = 50  # faction-wide obedience to ruler (0-100)
     treasury: int = 5000
     food: int = 3000
@@ -295,18 +294,19 @@ class FactionState:
     strength: InitVar[int | None] = None
     economy: InitVar[int | None] = None
     morale: InitVar[int | None] = None
+    legitimacy: InitVar[int | None] = None  # legacy input only
 
     # Calibrated income and peace-time morale for explicitly configured openings.
     morale_baseline: int | None = None
     baseline_tax_rate: float | None = None
 
-    def __post_init__(self, strength, economy, morale):
+    def __post_init__(self, strength, economy, morale, legitimacy):
         if strength is not None:
             self.strength_actual = strength
         if economy is not None:
             self.economy_actual = economy
-        if morale is not None:
-            self.morale_actual = morale
+        if self.morale_actual is None:
+            self.morale_actual = morale if morale is not None else (legitimacy if legitimacy is not None else 50)
 
 
 # ─── Backward-compat properties on FactionState ────────────────
@@ -322,6 +322,9 @@ def _make_bc_prop(target_attr: str):
 FactionState.strength = _make_bc_prop("strength_actual")  # type: ignore[attr-defined]
 FactionState.economy = _make_bc_prop("economy_actual")  # type: ignore[attr-defined]
 FactionState.morale = _make_bc_prop("morale_actual")  # type: ignore[attr-defined]
+# Legacy engine callers may still read or write the old name. It is not persisted
+# as an independent state variable.
+FactionState.legitimacy = _make_bc_prop("morale_actual")  # type: ignore[attr-defined]
 
 FactionState.personality_applied = property(  # type: ignore[attr-defined]
     lambda self: {
@@ -671,7 +674,7 @@ def _worldstate_from_dict(self, data: dict) -> None:
             territories=fd.get("territories", []),
             strength=fd.get("strength", fd.get("strength_actual", 0)),
             economy=fd.get("economy", fd.get("economy_actual", 0)),
-            morale=fd.get("morale", fd.get("morale_actual", 50)),
+            morale_actual=fd.get("morale_actual", fd.get("morale", fd.get("legitimacy", 50))),
             food=fd.get("food", 0),
             treasury=fd.get("treasury", 0),
             population=fd.get("population", 0),
@@ -723,6 +726,8 @@ def _worldstate_from_dict(self, data: dict) -> None:
             fortification=td.get("fortification", 20),
             unrest=td.get("unrest", 0),
             neighbors=td.get("neighbors", []),
+            neighbor_crossings=td.get("neighbor_crossings", {}),
+            strategic_points=[StrategicPoint(**point) for point in td.get("strategic_points", [])],
         )
         self.territories[tid] = t
 
@@ -800,6 +805,12 @@ def _worldstate_to_dict(self) -> dict:
             "fortification": t.fortification,
             "unrest": t.unrest,
             "neighbors": list(t.neighbors),
+            "neighbor_crossings": dict(t.neighbor_crossings),
+            "strategic_points": [
+                {"id": point.id, "name": point.name, "point_type": point.point_type,
+                 "fortification": point.fortification, "garrison": point.garrison, "owner_id": point.owner_id}
+                for point in t.strategic_points
+            ],
         }
     return {
         "turn": self.turn_number,

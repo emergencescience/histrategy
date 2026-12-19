@@ -89,3 +89,68 @@ march:
   speed_forest: 2
   speed_wetland: 1
   speed_river: 1      # need navy or crossing penalty
+
+# Quarterly strategic marches (V2). Approximate historical city locations,
+# not surveyed road distances. Graph edges represent strategic corridors.
+quarterly_march:
+  quarter_days: 90
+  road_detour_factor: 1.25
+  fallback_leg_km: 150
+  speed_km_per_day: {infantry: 25, archer: 25, cavalry: 35, navy: 30}
+  extra_food_kg_per_soldier_day: 0.15
+  attrition_grace_days: 15
+  attrition_per_day: 0.0005
+  shortage_attrition_per_day: 0.001
+  max_attrition: 0.08
+  # Qinling and Three Gorges corridors: effective terrain multiplier (minimum).
+  difficult_corridors:
+    changan:hanshui: 2.5
+    hanshui:luoyang: 2.5
+    chengdu:hanshui: 2.5
+    jiangling:jiangzhou: 2.0
+    changshan:jinyang: 2.0
+  # Approximate latitude/longitude of the historical seat or representative area.
+  coordinates:
+    beihai: [36.68, 119.16]
+    chaisang: [29.70, 115.99]
+    changsha: [28.20, 112.98]
+    guiyang: [25.80, 113.03]
+    lingling: [26.22, 111.62]
+    changshan: [38.15, 114.57]
+    chengdu: [30.67, 104.07]
+    danyang: [30.95, 118.76]
+    hanshui: [33.07, 107.03]
+    ji: [39.90, 116.39]
+    jiangkou: [30.18, 112.40]
+    jiangling: [30.35, 112.19]
+    wuling: [29.03, 111.70]
+    jiangxia: [30.59, 114.30]
+    shouchun: [32.57, 116.78]
+    jiangzhou: [29.56, 106.55]
+    jianye: [32.04, 118.78]
+    kuaiji: [30.00, 120.58]
+    lujiang: [31.25, 117.29]
+    luoyang: [34.68, 112.45]
+    puyang: [35.76, 115.03]
+    wancheng: [33.00, 112.53]
+    wu: [31.30, 120.62]
+    xiangyang: [32.00, 112.15]
+    fancheng: [32.05, 112.14]
+    xiapi: [34.05, 117.95]
+    hefei: [31.82, 117.23]
+    xinye: [32.52, 112.36]
+    xuchang: [34.02, 113.83]
+    ye: [36.28, 114.62]
+    yuzhang: [28.68, 115.89]
+    changan: [34.27, 108.94]
+    hongnong: [34.53, 110.88]
+    pingyuan: [37.16, 116.43]
+    nanpi: [38.04, 116.71]
+    pengcheng: [34.26, 117.19]
+    runan: [33.00, 114.35]
+    linzi: [36.82, 118.31]
+    guangling: [32.39, 119.42]
+    xiling: [30.66, 114.87]
+    chenliu: [34.72, 114.50]
+    jinyang: [37.73, 112.48]
+    jingkou: [32.20, 119.45]

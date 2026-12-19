@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 from histrategy_engine.military import MilitaryEngine
 from histrategy_engine.settlement_factors import (
     conscript_with_resources,
-    morale_state_effect,
+    economy_support_effect,
+    public_support_index,
     recruitment_factor,
     tax_realization_factor,
 )
@@ -276,9 +277,9 @@ def test_landless_settled_faction_still_has_current_quarter_row(client, monkeypa
 def test_faction_factor_bounds(stat, expected):
     assert tax_realization_factor(stat, stat) == expected
     assert recruitment_factor(stat, stat) == expected
-    assert -3 <= morale_state_effect(stat, stat) <= 3
-    assert morale_state_effect(0, 0) == -3
-    assert morale_state_effect(100, 100) == 3
+    assert -1 <= economy_support_effect(stat) <= 1
+    assert economy_support_effect(0) == -1
+    assert economy_support_effect(100) == 1
 
 
 def _recruit_controller():
@@ -293,7 +294,7 @@ def _recruit_controller():
 
 def test_recruitment_uses_bounded_factors_and_actual_returned_amount():
     controller, ws = _recruit_controller()
-    ws.factions["f"].legitimacy = ws.factions["f"].economy_actual = 100
+    ws.factions["f"].morale_actual = ws.factions["f"].economy_actual = 100
     command = Command(faction_id="f", type="recruit", params={"territory": "t", "amount": 1000})
     outcome = controller._execute_domestic(command, ws, {})
     assert outcome["requested"] == 1000 and outcome["amount"] == 1500
@@ -307,7 +308,7 @@ def test_recruitment_uses_bounded_factors_and_actual_returned_amount():
 
 def test_recruitment_population_cap_follows_bounded_factor():
     controller, ws = _recruit_controller()
-    ws.factions["f"].legitimacy = ws.factions["f"].economy_actual = 100
+    ws.factions["f"].morale_actual = ws.factions["f"].economy_actual = 100
     command = Command(faction_id="f", type="recruit", params={"territory": "t", "amount": 10000})
     controller._execute_domestic(command, ws, {})
     assert ws.factions["f"].strength_actual == 5000
@@ -319,7 +320,7 @@ def test_recruitment_population_cap_follows_bounded_factor():
 def test_factor_adjusted_recruits_share_one_quarter_budget():
     controller, ws = _recruit_controller()
     faction = ws.factions["f"]
-    faction.legitimacy = faction.economy_actual = 100
+    faction.morale_actual = faction.economy_actual = 100
     command = Command(faction_id="f", type="recruit", params={"territory": "t", "amount": 2000})
     ledger = {}
     for _ in range(3):
@@ -335,7 +336,7 @@ def test_factor_adjusted_recruits_share_one_quarter_budget():
 def test_shared_conscription_never_exceeds_population_cap():
     _, ws = _recruit_controller()
     faction = ws.factions["f"]
-    faction.legitimacy = faction.economy_actual = 100
+    faction.morale_actual = faction.economy_actual = 100
     faction.population = 100000
     assert conscript_with_resources(faction, 10000, 5000, 3) == 5000
     assert faction.population == 100000
@@ -363,7 +364,6 @@ def test_standalone_quarterly_tax_and_morale_apply_factors_once():
         id="f",
         ruler_id="r",
         name="F",
-        legitimacy=100,
         economy_actual=100,
         population=100000,
         territories=["t"],
@@ -372,10 +372,9 @@ def test_standalone_quarterly_tax_and_morale_apply_factors_once():
     ws.territories["t"] = Territory(id="t", name="T", owner_id="f", population=100000)
     engine = QuarterlyEngine()
 
-    def run(legitimacy, economy):
-        ws.factions["f"].legitimacy = legitimacy
+    def run(support, economy):
+        ws.factions["f"].morale_actual = support
         ws.factions["f"].economy_actual = economy
-        ws.factions["f"].morale_actual = 50
         population = ws.factions["f"].population
         return engine.execute_quarter(ws, [], 200, 0), population
 
@@ -384,7 +383,7 @@ def test_standalone_quarterly_tax_and_morale_apply_factors_once():
     assert strong.tax_revenue["f"] == pytest.approx(strong_pop * engine.params.base_tax_revenue_per_pop * 0.3 * 1.5)
     assert neutral.tax_revenue["f"] == pytest.approx(neutral_pop * engine.params.base_tax_revenue_per_pop * 0.3)
     assert strong.morale_delta["f"] > neutral.morale_delta["f"]
-    assert strong.morale_delta["f"] - neutral.morale_delta["f"] <= 4
+    assert strong.morale_delta["f"] - neutral.morale_delta["f"] <= 1
 
 
 def test_receipt_reports_actual_losses_after_troop_floor():
@@ -655,3 +654,36 @@ def test_persisted_receipt_contains_evidence_and_prior_quarter(client):
     evidence = delta[RECEIPT_KEY]["narrative_evidence"]
     assert evidence["continuity"][0]["quarter"] == 1
     assert all(row["quarter"] < 2 for row in evidence["continuity"])
+
+
+def test_public_support_unifies_legacy_state_and_preserves_calibrated_opening():
+    from dataclasses import asdict
+
+    from histrategy.db.models import _serialize_world_state, deserialize_world_state
+
+    faction = FactionState(id="f", name="F", ruler_id="r", morale_actual=70, legitimacy=30, morale_baseline=70)
+    assert faction.morale_actual == faction.legitimacy == 70
+    assert public_support_index(faction) == 50
+    faction.morale_actual = 40
+    assert public_support_index(faction) == 20
+    assert "legitimacy" not in asdict(faction)
+    world = WorldState(factions={"f": faction})
+    snapshot = _serialize_world_state(world)
+    assert "legitimacy" not in snapshot["factions"]["f"]
+    snapshot["factions"]["f"]["legitimacy"] = 80
+    assert deserialize_world_state(snapshot).factions["f"].morale_actual == 40
+    snapshot["factions"]["f"].pop("morale_actual")
+    assert deserialize_world_state(snapshot).factions["f"].morale_actual == 80
+
+
+def test_army_morale_changes_with_battle_independently_of_public_support():
+    from histrategy_engine.map import MapEngine
+
+    attacker = Army(id="a", faction_id="a", location="t", units={UnitType.INFANTRY: 10000}, morale=70)
+    defender = Army(id="d", faction_id="d", location="t", units={UnitType.INFANTRY: 1000}, morale=70)
+    world = WorldState(factions={"a": FactionState(id="a", name="a", ruler_id="a", morale_actual=40),
+                                 "d": FactionState(id="d", name="d", ruler_id="d", morale_actual=80)})
+    terrain = Territory(id="t", name="T", owner_id="d")
+    MilitaryEngine().resolve_battle(attacker, defender, "t", MapEngine({"t": terrain}))
+    assert attacker.morale == 75 and defender.morale == 62
+    assert world.factions["a"].morale_actual == 40 and world.factions["d"].morale_actual == 80
