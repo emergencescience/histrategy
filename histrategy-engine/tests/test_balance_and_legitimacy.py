@@ -57,7 +57,6 @@ def test_turn_controller_famine_and_public_support(opening_food, famine):
             food=opening_food,
             tax_rate=0.2,
             morale_actual=70,
-            prestige=35,
         )
     }
 
@@ -124,7 +123,6 @@ def test_turn_controller_heavy_tax_public_support():
             food=100000,  # Plenty of food, no famine
             tax_rate=0.45,  # Heavy tax! (rate >= 0.4)
             morale_actual=70,
-            prestige=35,
         )
     }
 
@@ -170,7 +168,6 @@ def test_winter_loyalty_and_defection():
             food=100000,
             tax_rate=0.2,
             morale_actual=10,  # Very low public support!
-            prestige=35,
         )
     }
 

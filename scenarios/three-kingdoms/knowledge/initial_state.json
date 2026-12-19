@@ -21,7 +21,6 @@
       "treasury": 12000,
       "food": 12000,
       "strength": 10000,
-      "prestige": 35,
       "tax_rate": 0.2,
       "morale_actual": 70,
       "tech_levels": {
@@ -79,7 +78,6 @@
       "treasury": 100000,
       "food": 150000,
       "strength": 150000,
-      "prestige": 90,
       "tax_rate": 0.35,
       "morale_actual": 80,
       "tech_levels": {
@@ -123,7 +121,6 @@
       "treasury": 27000,
       "food": 50000,
       "strength": 50000,
-      "prestige": 60,
       "tax_rate": 0.3,
       "morale_actual": 75,
       "tech_levels": {
@@ -169,7 +166,6 @@
       "treasury": 10000,
       "food": 8000,
       "strength": 60000,
-      "prestige": 50,
       "tax_rate": 0.3,
       "morale_actual": 50,
       "is_active_manually": true,
@@ -207,7 +203,6 @@
       "treasury": 12000,
       "food": 15000,
       "strength": 50000,
-      "prestige": 30,
       "tax_rate": 0.3,
       "morale_actual": 55,
       "tech_levels": {

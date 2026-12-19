@@ -671,7 +671,10 @@ def test_public_support_unifies_legacy_state_and_preserves_calibrated_opening():
     snapshot = _serialize_world_state(world)
     assert "legitimacy" not in snapshot["factions"]["f"]
     snapshot["factions"]["f"]["legitimacy"] = 80
-    assert deserialize_world_state(snapshot).factions["f"].morale_actual == 40
+    snapshot["factions"]["f"]["prestige"] = 90
+    restored = deserialize_world_state(snapshot)
+    assert restored.factions["f"].morale_actual == 40
+    assert "prestige" not in _serialize_world_state(restored)["factions"]["f"]
     snapshot["factions"]["f"].pop("morale_actual")
     assert deserialize_world_state(snapshot).factions["f"].morale_actual == 80
 

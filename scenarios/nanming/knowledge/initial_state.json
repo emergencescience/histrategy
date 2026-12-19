@@ -28,7 +28,6 @@
       "food": 45000,
       "strength": 80000,
       "loyalty": 45,
-      "prestige": 70,
       "tax_rate": 0.3,
       "morale_actual": 65,
       "tech_levels": {
@@ -67,7 +66,6 @@
       "food": 35000,
       "strength": 120000,
       "loyalty": 80,
-      "prestige": 85,
       "tax_rate": 0.3,
       "morale_actual": 72,
       "tech_levels": {
@@ -102,7 +100,6 @@
       "food": 10000,
       "strength": 90000,
       "loyalty": 60,
-      "prestige": 25,
       "tax_rate": 0.1,
       "morale_actual": 70,
       "tech_levels": {
@@ -137,7 +134,6 @@
       "food": 12000,
       "strength": 35000,
       "loyalty": 75,
-      "prestige": 45,
       "tax_rate": 0.2,
       "morale_actual": 60,
       "tech_levels": {
@@ -172,7 +168,6 @@
       "food": 4000,
       "strength": 5000,
       "loyalty": 40,
-      "prestige": 10,
       "tax_rate": 0.1,
       "morale_actual": 40,
       "tech_levels": {
