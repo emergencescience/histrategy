@@ -169,3 +169,37 @@ def test_moving_field_troops_leaves_garrison_and_can_assign_defense():
     guard = Command("defend", {"territory": destination.location, "amount": destination.total_troops}, "cao")
     assert controller._execute_move(guard, world)["success"]
     assert destination.stationed_garrison == destination.total_troops
+
+
+def test_opening_climate_seed_avoids_xinye_harvest_shock_without_changing_later_weather():
+    from histrategy_engine.domestic import ClimateSystem
+    from histrategy_engine.world import ClimateEvent, Season
+
+    world = ScenarioLoader("three-kingdoms").build_world_state("shu")
+    controller = EngineServices(scenario=world.scenario).turn_controller
+    climate = controller.domestic_engine.climate
+    legacy = ClimateSystem()
+    for turn, season in ((1, Season.SPRING), (2, Season.SUMMER)):
+        expected = legacy.roll_all(world.territories, season, 208, turn)
+        actual = climate.roll_all(world.territories, season, 208, turn)
+        assert actual["xinye"] is ClimateEvent.NORMAL
+        assert sum(event.food_modifier < 1 for event in actual.values()) == 1
+        assert actual == climate.roll_all(dict(reversed(list(world.territories.items()))), season, 208, turn)
+        assert all(climate.roll_climate(t, season, 208, turn) == legacy.roll_climate(t, season, 208, turn)
+                   for t in world.territories.values())
+        if turn == 1:
+            assert expected["xinye"] is ClimateEvent.FLOOD
+            assert actual["chaisang"] is ClimateEvent.DROUGHT
+        else:
+            assert actual == expected
+        result = controller.execute_turn(world, [], world.year, world.turn_number)
+        assert result.climate_events == actual
+
+    assert climate.roll_all(world.territories, Season.SPRING, 209, 5) == legacy.roll_all(
+        world.territories, Season.SPRING, 209, 5
+    )
+    for scenario in ("rome-triumvirate", "nanming"):
+        other_climate = EngineServices(scenario=scenario).domestic_engine.climate
+        assert other_climate.roll_all(world.territories, Season.SPRING, 208, 1) == legacy.roll_all(
+            world.territories, Season.SPRING, 208, 1
+        )

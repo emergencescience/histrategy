@@ -141,6 +141,9 @@ def _seeded_random(seed: str) -> random.Random:
 class ClimateSystem:
     """Seasonal climate with deterministic seeded randomness."""
 
+    def __init__(self, disaster_selection_seeds: dict[str, str] | None = None):
+        self._disaster_selection_seeds = dict(disaster_selection_seeds or {})
+
     def roll_climate(
         self, territory: Territory, season: Season, year: int, turn: int
     ) -> ClimateEvent:
@@ -178,7 +181,11 @@ class ClimateSystem:
         events = {tid: self.roll_climate(t, season, year, turn) for tid, t in territories.items()}
         disasters = sorted(tid for tid, event in events.items() if event.food_modifier < 1)
         if len(disasters) > 1:
-            rng = _seeded_random(f"quarter-disaster:{year}:{season.value}:{turn}")
+            seed = f"quarter-disaster:{year}:{season.value}:{turn}"
+            salt = self._disaster_selection_seeds.get(f"{year}:{season.value}")
+            if salt:
+                seed = f"{seed}:{salt}"
+            rng = _seeded_random(seed)
             selected = rng.choice(disasters)
             for tid in disasters:
                 if tid != selected:
@@ -225,8 +232,10 @@ class DomesticEngine:
     def __init__(
         self, climate_system: ClimateSystem | None = None, rules: RuleInterpreter | None = None
     ):
-        self._climate = climate_system or ClimateSystem()
         self._rules = rules or RuleInterpreter()
+        self._climate = climate_system or ClimateSystem(
+            self._rules.get_constant("climate.disaster_selection_seeds", {})
+        )
 
     @property
     def climate(self) -> ClimateSystem:
