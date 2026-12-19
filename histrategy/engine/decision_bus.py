@@ -113,10 +113,22 @@ def collect_all_decisions(
     # 直接复用——避免对 NPC 重复调 LLM
     pre_submitted_ai = [s for s in room.major_ai_slots() if s.faction_id not in results and s.has_submitted()]
     for s in pre_submitted_ai:
+        decision, commands = s.pending_decision or "", s.pending_commands
+        from histrategy_engine.world import WorldState as EngineWorldState
+
+        from histrategy.engine.engine_switch import EngineMode, detect_engine_mode
+
+        if detect_engine_mode() == EngineMode.V2 and isinstance(world_state, EngineWorldState):
+            from histrategy.engine.npc_forecast import candidate_decision, validate_cached_orders
+
+            reviewed = validate_cached_orders(world_state, s.faction_id, commands or [])
+            commands = reviewed.commands
+            if reviewed.id != "cached":
+                decision = candidate_decision(reviewed, lang)
         results[s.faction_id] = DecisionResult(
             faction_id=s.faction_id,
-            decision_text=s.pending_decision or "",
-            commands=s.pending_commands,
+            decision_text=decision,
+            commands=commands,
             source="llm",
         )
     major_ai = [s for s in room.major_ai_slots() if s.faction_id not in results]
@@ -224,13 +236,20 @@ def _collect_ai_decisions_parallel(
     def _generate_one(slot: FactionSlot) -> DecisionResult:
         t0 = time.time()
         try:
-            decision, commands = engine.generate(
-                world_state,
-                slot.faction_id,
-                turn_memory,
-                slot,
-                room_id=room_id,
-                quarter_number=quarter_number,
+            def generate():
+                return engine.generate(
+                    world_state,
+                    slot.faction_id,
+                    turn_memory,
+                    slot,
+                    room_id=room_id,
+                    quarter_number=quarter_number,
+                )
+
+            from histrategy.engine.npc_decision_cache import singleflight_decision
+
+            decision, commands = singleflight_decision(
+                world_state, room_id, quarter_number, slot.faction_id, generate,
             )
             latency = (time.time() - t0) * 1000
             return DecisionResult(
@@ -316,6 +335,18 @@ def _generate_heuristic_decision(
     faction = ws.factions.get(faction_id)
     if not faction or not faction.is_active:
         return "休整", []
+
+    from histrategy_engine.world import WorldState as EngineWorldState
+    from histrategy_engine.world import is_settled
+
+    from histrategy.engine.engine_switch import EngineMode, detect_engine_mode
+
+    if detect_engine_mode() == EngineMode.V2 and isinstance(ws, EngineWorldState):
+        if not is_settled(ws, faction_id):
+            return "休整", []
+        from histrategy.llm.npc_decision_engine import NPCDecisionEngine
+
+        return NPCDecisionEngine(None, scenario=ws.scenario).generate(ws, faction_id, [])
 
     commands: list[dict] = []
     parts: list[str] = []

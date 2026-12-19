@@ -19,8 +19,9 @@ if TYPE_CHECKING:
 class CharacterEngine:
     """Manages all character-related logic."""
 
-    def __init__(self, characters: dict[str, Character] | None = None):
+    def __init__(self, characters: dict[str, Character] | None = None, *, rng=None):
         self._characters: dict[str, Character] = characters or {}
+        self._rng = rng if rng is not None else random
 
     # ── Data loading ──
 
@@ -105,7 +106,7 @@ class CharacterEngine:
             if (
                 char.loyalty < 20
                 and char.id != self._get_ruler_id(faction_id)
-                and random.random() < (20 - char.loyalty) / 100.0
+                and self._rng.random() < (20 - char.loyalty) / 100.0
             ):
                 # Find a neighboring faction to defect to
                 # (simplified: just mark as defected, actual target resolved by caller)
@@ -199,7 +200,7 @@ class CharacterEngine:
         # High deviation → characters live longer (alternate history)
         adjusted_prob = base_prob * (1.0 - deviation * 0.5)
 
-        return random.random() < adjusted_prob
+        return self._rng.random() < adjusted_prob
 
     def kill_character(self, char_id: str) -> list[dict]:
         """Mark a character as dead and trigger relationship effects."""

@@ -180,13 +180,19 @@ class QuarterlyResolver:
         if not callable(getattr(submitted_parser, "revalidate", None)):
             submitted_parser = IntentParser(None, scenario=getattr(room, "scenario", "three-kingdoms"))
 
+        from histrategy.engine.engine_switch import EngineMode, detect_engine_mode
+
+        v2 = detect_engine_mode() == EngineMode.V2
         # ── Step 1: 解析所有势力决策 ──
         all_commands: dict[str, list] = {}
         all_decisions: dict[str, str] = {}
         parse_warnings: dict[str, list] = {}  # H38c: 意图校验警告 → 回显进叙事
         for faction_id, dr in decisions.items():
             all_decisions[faction_id] = dr.decision_text
-            if dr.commands:
+            if v2 and dr.source != "human":
+                # An empty V2 candidate is an intentional hold, never parse its explanation.
+                all_commands[faction_id] = dr.commands
+            elif dr.commands:
                 if dr.source == "human":
                     # Submit-time parsing is reusable, but ownership may have
                     # changed before settlement. Revalidate without another LLM call.
@@ -1126,6 +1132,16 @@ def _build_turn_summary(
 
     return {
         "outcome_summary": " ".join(parts),
+        "npc_decisions": {fid: text[:300] for fid, text in all_decisions.items()},
+        "npc_public_events": [e.get("title", "") for e in results.history_events[:4]],
+        "npc_command_outcomes": {
+            fid: [
+                {key: o[key] for key in ("action", "status", "reason", "territory", "amount", "to", "path") if key in o}
+                for o in getattr(results.baseline, "command_outcomes", [])
+                if o.get("faction", o.get("faction_id")) == fid
+            ][:12]
+            for fid in all_decisions
+        },
         "turn": ws.turn,
         "year": ws.year,
         "season": season_cn,

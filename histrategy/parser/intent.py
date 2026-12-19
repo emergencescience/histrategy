@@ -52,7 +52,13 @@ _INTENT_COMMAND_TYPES = (
 )
 
 
-def _intent_orders_schema(catalog: TerritoryCatalog) -> dict:
+def _uses_v2_actions():
+    from histrategy.engine.engine_switch import EngineMode, detect_engine_mode
+
+    return detect_engine_mode() == EngineMode.V2
+
+
+def _intent_orders_schema(catalog: TerritoryCatalog, *, v2: bool = False) -> dict:
     """Build the LLM-facing schema from the parser's supported command set."""
     city = territory_value_schema(catalog)
     amount = {"type": "integer", "minimum": 0}
@@ -97,11 +103,20 @@ def _intent_orders_schema(catalog: TerritoryCatalog) -> dict:
 
     for action in POLICY_ACTIONS:
         fields[action] = ({"policy_id": {"type": "string", "enum": sorted(POLICY_CATALOG)}}, ("policy_id",))
+    command_types = _INTENT_COMMAND_TYPES
+    if v2:
+        from histrategy_engine.actions import DIPLOMACY_ACTIONS, V2_ACTIONS
+
+        fields["conscript"] = ({"territory": city, "amount": amount, "unit_type": unit}, ("amount",))
+        fields["disband"] = ({"territory": city, "amount": amount, "unit_type": unit}, ("amount",))
+        fields["fortify"] = ({"territory": city, "amount": amount}, ("territory",))
+        fields["negotiate"][0]["action"] = {"type": "string", "enum": sorted(DIPLOMACY_ACTIONS)}
+        command_types = sorted(V2_ACTIONS)
     return build_orders_schema(
         catalog,
         {
             command_type: {"params": fields[command_type][0], "required": fields[command_type][1]}
-            for command_type in _INTENT_COMMAND_TYPES
+            for command_type in command_types
         },
         schema_name="histrategy_intent_orders",
     )
@@ -649,7 +664,7 @@ class IntentParser:
                     msgs,
                     response_format=json_schema_response_format(
                         "histrategy_intent_orders",
-                        _intent_orders_schema(catalog),
+                        _intent_orders_schema(catalog, v2=_uses_v2_actions()),
                     ),
                     temperature=0.1,
                     max_tokens=4096,
@@ -1049,10 +1064,14 @@ class IntentParser:
         from histrategy_engine.world import Command
 
         cmd_type = cmd_data.get("type", "").strip().lower()
-        if cmd_type not in _INTENT_COMMAND_TYPES:
-            return None
-
         params = cmd_data.get("params", {})
+        if _uses_v2_actions():
+            from histrategy_engine.actions import validate_v2_action_type
+
+            if not isinstance(params, dict) or validate_v2_action_type(cmd_type, params):
+                return None
+        elif cmd_type not in _INTENT_COMMAND_TYPES:
+            return None
         if not isinstance(params, dict):
             params = {}
 
