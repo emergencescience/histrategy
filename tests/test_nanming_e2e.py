@@ -389,11 +389,10 @@ class TestNanmingHeadlessSimulation:
             )
 
     def test_nanming_factionalism_reflected(self):
-        """Nanming has internal strife: morale=55 despite high economy."""
+        """Nanming public support reflects internal factionalism."""
         state = self._load_initial_state()
         nm = state["factions"]["nanming"]
         assert nm["morale_actual"] < 70, f"Nanming morale should reflect factionalism: {nm['morale_actual']}"
-        assert nm["prestige"] >= 60, "But should still have prestige (legitimacy)"
 
     def test_qing_has_highest_military_tech(self):
         """Qing should have the best military tech level."""

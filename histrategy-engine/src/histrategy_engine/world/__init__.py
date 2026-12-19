@@ -233,7 +233,6 @@ class FactionState:
     capital: str = ""
     territories: list[str] = field(default_factory=list)
     is_active: bool = True
-    prestige: int = 50
 
     # ── Estimated (visible with intel) ──
     strength_estimated: int = 0
@@ -681,7 +680,6 @@ def _worldstate_from_dict(self, data: dict) -> None:
             is_active=fd.get("is_active", True),
             tax_rate=fd.get("tax_rate", 0.3),
             policies=fd.get("policies", {}),
-            prestige=fd.get("prestige", 50),
             morale_baseline=fd.get("morale_baseline"),
             baseline_tax_rate=fd.get("baseline_tax_rate"),
             last_quarter_food_demand=fd.get("last_quarter_food_demand"),
@@ -762,7 +760,6 @@ def _worldstate_to_dict(self) -> dict:
             "population": getattr(fs, "population", 0),
             "is_active": fs.is_active,
             "tax_rate": fs.tax_rate,
-            "prestige": fs.prestige,
             "morale_baseline": fs.morale_baseline,
             "baseline_tax_rate": fs.baseline_tax_rate,
             "personality": {
