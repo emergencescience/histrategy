@@ -446,6 +446,7 @@ class TurnController:
 
         # ── Step 6: Battle resolution ──
         food_before_battles = {fid: f.food for fid, f in world_state.factions.items()}
+        self._end_inactive_sieges(world_state)
         battles = self._resolve_all_battles(world_state)
         self._end_inactive_sieges(world_state)
         for fid, faction in world_state.factions.items():
@@ -784,6 +785,12 @@ class TurnController:
                 return False
             return territory.owner_id == fid
 
+        if cmd_type == "withdraw":
+            source = params.get("source_territory")
+            destination = params.get("destination")
+            return (isinstance(source, str) and source in world_state.territories
+                    and (destination is None or isinstance(destination, str) and destination in world_state.territories))
+
         if cmd_type in ("move", "attack", "defend"):
             target = (
                 cmd.params.get("destination")
@@ -831,7 +838,44 @@ class TurnController:
             "aid_request",
         )
 
+    def _execute_withdrawal(self, cmd: Command, world_state: WorldState) -> dict:
+        """Recall the entire expedition from a contested city before combat."""
+        actor = cmd.faction_id
+        source = cmd.params["source_territory"]
+        requested = cmd.params.get("destination")
+        outcome = {"command_type": "withdraw", "faction_id": actor, "from": source,
+                   "to": source, "params": dict(cmd.params), "success": False}
+        armies = [a for a in world_state.armies.values()
+                  if a.faction_id == actor and a.location == source and a.total_troops > 0]
+        if not armies:
+            return {**outcome, "reason": "no_army_at_source"}
+
+        allies = {fid for fid in world_state.factions if self._are_allies(world_state, actor, fid)}
+        hostile = {a.location for a in world_state.armies.values()
+                   if a.faction_id not in {actor, *allies} and a.total_troops > 0}
+        safe = {tid for tid, city in world_state.territories.items()
+                if tid != source and city.owner_id in {actor, *allies} and tid not in hostile}
+        if requested and requested not in safe:
+            return {**outcome, "reason": "unsafe_withdrawal_destination"}
+
+        routes = []
+        for tid in ([requested] if requested else sorted(safe)):
+            route = self.map_engine.find_path(source, tid, actor, blocked_territories=hostile, allied_factions=allies)
+            if route.path:
+                routes.append((route.total_cost, tid))
+        for _, destination in sorted(routes):
+            order = Command("move", {"source_territory": source, "destination": destination,
+                                     "amount": sum(a.total_troops for a in armies), "unit_type": "all"}, actor)
+            result = self._execute_move(order, world_state)
+            if result and result["success"]:
+                return {**result, "command_type": "withdraw", "params": dict(cmd.params)}
+            if requested and result:
+                return {**result, "command_type": "withdraw", "params": dict(cmd.params)}
+        return {**outcome, "reason": "withdrawal_route_unavailable"}
+
     def _execute_move(self, cmd: Command, world_state: WorldState) -> dict | None:
+        if cmd.type == "withdraw":
+            return self._execute_withdrawal(cmd, world_state)
         faction_id = cmd.faction_id
         target = (
             cmd.params.get("destination")

@@ -308,6 +308,14 @@ class NPCForecast:
         def order(kind, **params):
             return {"type": kind, "params": params}
 
+        hostile_expeditions = sorted({
+            army.location for army in world.armies.values()
+            if army.faction_id == actor and army.total_troops > 0 and army.location in world.territories
+            and world.territories[army.location].owner_id not in {actor, *own.allies}
+        })
+        if hostile_expeditions:
+            yield "Recall hostile expeditions", [order("withdraw", source_territory=tid) for tid in hostile_expeditions]
+
         policy_world = deepcopy(world)
         prepare_policies(policy_world, [], world.turn_number)
         policies = {p["id"]: p for p in policy_catalog_for_faction(policy_world, actor, self.scenario)}
@@ -429,6 +437,7 @@ def candidate_decision(candidate, language):
     titles = {
         "Continue current policies and rest": "维持现行政策，休养生息",
         "Reduce military payroll": "适度裁军以减轻军费",
+        "Recall hostile expeditions": "撤回深入敌境的部队",
         "Increase recurring fiscal income": "改善持续财政收入",
         "Invest in agriculture": "发展农业",
         "Ease taxation and improve public support": "减轻税负，改善民心",

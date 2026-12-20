@@ -2,7 +2,7 @@
 
 from .policies import POLICY_ACTIONS
 
-MOVE_ACTIONS = frozenset({"move", "attack", "defend"})
+MOVE_ACTIONS = frozenset({"move", "attack", "defend", "withdraw"})
 DOMESTIC_ACTIONS = frozenset({"recruit", "conscript", "disband", "develop", "fortify", "tax"})
 DIPLOMACY_ACTIONS = frozenset(
     {"form_alliance", "maintain_alliance", "improve_relations", "break_alliance"}

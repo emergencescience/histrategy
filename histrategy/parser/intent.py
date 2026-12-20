@@ -107,6 +107,10 @@ def _intent_orders_schema(catalog: TerritoryCatalog, *, v2: bool = False) -> dic
     if v2:
         from histrategy_engine.actions import DIPLOMACY_ACTIONS, V2_ACTIONS
 
+        fields["withdraw"] = (
+            {"source_territory": city, "destination": city},
+            ("source_territory",),
+        )
         fields["conscript"] = ({"territory": city, "amount": amount, "unit_type": unit}, ("amount",))
         fields["disband"] = ({"territory": city, "amount": amount, "unit_type": unit}, ("amount",))
         fields["fortify"] = ({"territory": city, "amount": amount}, ("territory",))
@@ -399,6 +403,37 @@ class IntentParser:
             for name in names
         ]
 
+    def requested_withdrawal_sources(self, text: str, faction_id: str, ws) -> list[str]:
+        """Recognize explicit cancellation of a currently deployed hostile expedition."""
+        if not _uses_v2_actions() or ws is None:
+            return []
+        faction = ws.factions.get(faction_id)
+        if not faction:
+            return []
+        catalog = self._catalog_for(ws)
+        occupied = {a.location for a in getattr(ws, "armies", {}).values()
+                    if a.faction_id == faction_id and a.total_troops > 0}
+        sources = set()
+        for clause in re.split(r"[。；;，,.!！\n]", text):
+            match = re.fullmatch(
+                r"\s*(?:请|我军)?\s*(?:(?:不再|停止|暂停|放弃|取消|不要|结束)"
+                r"(?:继续)?(?:攻打|进攻|攻击|围攻|围困|攻城|围城|攻)|撤离|撤出|撤军离开)\s*(.+?)\s*",
+                clause, re.IGNORECASE,
+            ) or re.fullmatch(r"\s*(?:stop attacking|stop besieging|withdraw from|abandon the siege of)\s+(.+?)\s*",
+                              clause, re.IGNORECASE)
+            if not match:
+                match = re.fullmatch(r"\s*(?:请)?从(.+?)(?:撤军|撤兵|撤退)\s*", clause)
+            if not match:
+                continue
+            tid = catalog.resolve(match.group(1))
+            if tid not in occupied or tid not in ws.territories:
+                continue
+            owner = ws.territories[tid].owner_id
+            other = ws.factions.get(owner)
+            if owner != faction_id and owner not in faction.allies and not (other and faction_id in other.allies):
+                sources.add(tid)
+        return sorted(sources)
+
     def parse(self, raw_text: str, faction_id: str, ws=None) -> list:
         """Parse natural language text into a list of Command objects.
 
@@ -442,6 +477,25 @@ class IntentParser:
                 collapsed,
                 faction_id,
             )
+
+        if ws is not None:
+            from histrategy_engine.world import Command
+
+            withdrawals = self.requested_withdrawal_sources(text, faction_id, ws)
+            for source in withdrawals:
+                commands = [c for c in commands if not (
+                    c.type in ("attack", "move") and
+                    (c.params.get("target_territory") or c.params.get("destination")) == source
+                )]
+                if not any(c.type == "withdraw" and c.params.get("source_territory") == source for c in commands):
+                    movement = next((c for c in commands if c.type == "move" and
+                                     c.params.get("source_territory") == source), None)
+                    params = {"source_territory": source}
+                    if movement:
+                        if movement.params.get("destination"):
+                            params["destination"] = movement.params["destination"]
+                        commands.remove(movement)
+                    commands.insert(0, Command("withdraw", params, faction_id))
 
         # ── Post-parse validation: reject unknown or non-owned targets ──
         if ws is not None:
@@ -544,11 +598,22 @@ class IntentParser:
             # explicit foreign source must not be replaced by an arbitrary army.
             if isinstance(params, dict):
                 source = params.get("source_territory") or params.get("from_territory")
-                allow_local_source = cmd_type == "move" or (cmd_type == "attack" and source == params.get("target_territory"))
+                allow_local_source = cmd_type in ("move", "withdraw") or (cmd_type == "attack" and source == params.get("target_territory"))
                 own_army_at_source = allow_local_source and any(
                     army.faction_id == faction_id and army.location == source and army.total_troops > 0
                     for army in getattr(ws, "armies", {}).values()
                 )
+                if cmd_type == "withdraw" and not own_army_at_source:
+                    self._validation_warnings.append(f"withdraw: no troops at {source}")
+                    continue
+                if cmd_type == "withdraw" and params.get("destination"):
+                    destination = params["destination"]
+                    owner = ws.territories[destination].owner_id
+                    other = ws.factions.get(owner)
+                    if (destination == source or (owner != faction_id and owner not in getattr(player_faction, "allies", [])
+                            and (not other or faction_id not in getattr(other, "allies", [])))):
+                        self._validation_warnings.append(f"withdraw: unsafe destination {destination}")
+                        continue
                 if source and source not in owned_territories and not own_army_at_source:
                     warning = f"「{cmd_type}」的出发地 {source} 不属于你，命令已作废"
                     self._validation_warnings.append(warning)
@@ -626,6 +691,12 @@ class IntentParser:
             "不是立即执行的命令。不要为了填满结果而补行动。信息不足或没有可执行行动时，"
             '返回 {"commands": []}。军师建议只有经玩家确认后才作为命令。'
         )
+
+        if _uses_v2_actions():
+            system_prompt += (
+                "\n若明确要求停止正在进行的攻打、围城或撤军，使用 withdraw，source_territory 为现有部队所在城池；"
+                "只有不开展新攻势才可以省略攻击令。rest 不会撤离已经深入敌境的部队。"
+            )
 
         # Inject live game state context: territories, alliances
         state_ctx = self._build_state_context(ws, faction_id)
@@ -728,6 +799,13 @@ class IntentParser:
 
         commands: list[Command] = []
         text_lower = text.lower()
+
+        if _uses_v2_actions() and re.match(
+            r"^(?:请|我军)?\s*(?:不再|停止|暂停|放弃|取消|不要|结束)(?:继续)?(?:攻|进攻|攻击|围|建设|发展)",
+            text,
+        ):
+            # Explicit active withdrawals are resolved against the live world in parse().
+            return []
 
         # ── military_posture (全局军事姿态) — 否定词/防守词 → defensive ──
         _negation = any(kw in text_lower for kw in ("不许", "不要", "禁止", "严禁", "不得", "切勿", "避免", "绝不"))
