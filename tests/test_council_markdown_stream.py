@@ -274,3 +274,60 @@ def test_explicit_campaign_cancellation_is_saved_in_both_v2_choices(council, mon
         assert plan["structured_commands"] == expected
         _, commands = load_proposal(plan["suggestion_id"], room, "wu")
         assert commands == expected
+
+
+def test_v2_council_distinguishes_contested_deployment_from_city_ownership(council, monkeypatch):
+    from histrategy_engine.world import Army, UnitType
+    from jsonschema import ValidationError, validate
+
+    from histrategy.engine.scenario_loader import ScenarioLoader
+    from histrategy.server.council import _generation_schema, proposal_schema
+
+    monkeypatch.setenv("HISTRATEGY_ENGINE", "v2")
+    room, data = council
+    world = ScenarioLoader("three-kingdoms").build_world_state("cao")
+    room.world_state = world
+    room.turn_summaries = [{"outcome_summary": "刘备已灭（错误的旧叙事）",
+                            "npc_command_outcomes": {"cao": [{"action": "attack", "status": "rejected"}]}}]
+    world.armies["expedition"] = Army("expedition", "cao", "xinye", units={UnitType.INFANTRY: 5101})
+    # A stale faction cache must never grant command authority.
+    world.factions["cao"].territories.append("xinye")
+    schema = _generation_schema(proposal_schema(room), room, "cao")
+
+    def plan(command):
+        return {"analysis_markdown": "测试", "plans": [
+            {"tier": tier, "title": "测试", "decision": "测试", "commands": [command]}
+            for tier in ("top", "bottom")
+        ]}
+
+    for invalid in (
+        {"type": "attack", "params": {"source_territory": "xinye", "target_territory": "xiangyang", "amount": 4000}},
+        {"type": "develop", "params": {"territory": "xinye", "focus": "agriculture"}},
+        {"type": "attack", "params": {"source_territory": "wancheng", "target_territory": "ye"}},
+    ):
+        with pytest.raises(ValidationError):
+            validate(plan(invalid), schema)
+    for valid in (
+        {"type": "attack", "params": {"source_territory": "wancheng", "target_territory": "xinye"}},
+        {"type": "attack", "params": {"source_territory": "xinye", "target_territory": "xinye", "mode": "siege"}},
+        {"type": "withdraw", "params": {"source_territory": "xinye", "destination": "wancheng"}},
+        {"type": "move", "params": {"source_territory": "xinye", "destination": "wancheng", "amount": 3000}},
+    ):
+        validate(plan(valid), schema)
+
+    data["plans"] = plan({"type": "rest", "params": {}})["plans"]
+
+    def chat_stream(messages, **kwargs):
+        prompt = messages[1]["content"]
+        assert "刘备已灭" not in prompt
+        assert '"xinye": {"name": "新野", "owner_id": "shu"}' in prompt
+        assert '"source_territory": "xinye", "troops": 5101' in prompt
+        assert "Current actor state (authoritative)" in prompt
+        assert "old narrative" not in prompt
+        return iter([json.dumps(data)])
+
+    advisor = SimpleNamespace(_language="zh", _system_prompt="Council",
+                              _build_context=lambda *args: "old narrative",
+                              _llm=SimpleNamespace(chat_stream=chat_stream))
+    result = list(generate_proposals(advisor, room, "cao", {}, {}, "Advice", ""))
+    assert result[-1]["type"] == "strategies"

@@ -20,8 +20,9 @@ def singleflight_decision(world, room_id, quarter, actor, generate):
         return generate()
 
     from histrategy.engine.npc_forecast import observation_hash
+    from histrategy.engine.npc_rollout import configured_horizon
 
-    key = (room_id, quarter, actor, observation_hash(world, actor))
+    key = (room_id, quarter, actor, f"{observation_hash(world, actor)}:p2-h{configured_horizon()}")
     where = "room_id = ? AND quarter_number = ? AND faction_id = ? AND state_hash = ?"
     token = str(uuid.uuid4())
     while True:

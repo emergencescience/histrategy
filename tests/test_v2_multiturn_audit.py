@@ -277,6 +277,13 @@ def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_p
             npc_recruits = [c for c in baseline["command_outcomes"]
                             if c.get("faction") == "cao" and c.get("action") == "recruit"]
             assert len(npc_recruits) == 1 and npc_recruits[0]["status"] == "applied"
+            macro = record["macro_delta"]
+            macro = json.loads(macro) if isinstance(macro, str) else macro
+            metrics = macro["settlement_receipt"]["command_metrics"]
+            assert metrics["by_faction"]["cao"]["accepted"] == 1
+            assert metrics["by_faction"]["cao"]["rejection_rate"] == 0
+            assert metrics["by_source"]["human"]["submitted"] == 1
+            assert metrics["total"]["missing_receipt"] == 0
 
 
 def test_character_engine_binds_live_governors_and_changes_production():

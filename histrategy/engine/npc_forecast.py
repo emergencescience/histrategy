@@ -34,6 +34,7 @@ def observation(ws: WorldState, actor: str) -> WorldState:
     """Copy the actor's situation and replace enemy private state with explicit estimates."""
     projected = deepcopy(ws)
     own = projected.factions[actor]
+    own.territories = sorted(tid for tid, city in projected.territories.items() if city.owner_id == actor)
     projected.settled_faction_ids = [actor]
     projected.armies = {aid: army for aid, army in projected.armies.items() if army.faction_id == actor}
     projected.characters = {cid: char for cid, char in projected.characters.items() if char.faction_id == actor}
@@ -113,12 +114,15 @@ def observation_hash(ws: WorldState, actor: str) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def normalize_v2_orders(ws, actor, commands):
+def normalize_v2_orders(ws, actor, commands, *, parser=None, catalog=None):
     """Normalize unambiguous old names, then check scenario IDs and ownership."""
     normalized = []
     rejected = []
     for command in commands:
-        order = deepcopy(command.to_dict() if hasattr(command, "to_dict") else command)
+        if isinstance(command, Command):
+            order = {"type": command.type, "params": deepcopy(command.params)}
+        else:
+            order = deepcopy(command.to_dict() if hasattr(command, "to_dict") else command)
         if not isinstance(order, dict) or not isinstance(order.get("params"), dict):
             rejected.append("invalid_command")
             continue
@@ -143,8 +147,8 @@ def normalize_v2_orders(ws, actor, commands):
             rejected.append(f"{kind}: {reason}")
             continue
         normalized.append({"type": kind, "params": params, "faction_id": actor})
-    parser = IntentParser(None, scenario=ws.scenario)
-    validated = parser.revalidate(normalized, actor, ws)
+    parser = parser or IntentParser(None, scenario=ws.scenario)
+    validated = parser.revalidate(normalized, actor, ws, catalog=catalog)
     rejected.extend(getattr(parser, "_validation_warnings", []))
     if len(validated) != len(normalized):
         rejected.append("orders_removed_during_validation")
@@ -160,6 +164,7 @@ class Candidate:
     eligible: bool
     reasons: list[str]
     score: float = 0.0
+    rollout: dict | None = None
 
     def packet(self):
         return {
@@ -170,6 +175,7 @@ class Candidate:
             "eligible": self.eligible,
             "reasons": self.reasons,
             "score": round(self.score, 3),
+            **({"rollout": self.rollout} if self.rollout is not None else {}),
         }
 
 
@@ -182,31 +188,42 @@ class NPCForecast:
         self.state_hash = observation_hash(ws, actor)
         self.rules = RuleInterpreter(scenario=ws.scenario)
         self.scenario = ws.scenario
+        self.penalties = QuarterlyEngine(scenario=self.scenario)
+        self.parser = IntentParser(None, scenario=self.scenario)
+        self.catalog = self.parser._catalog_for(self.world)
         own = self.world.factions[actor]
         self.drought_at = own.capital if own.capital in own.territories else next(iter(sorted(own.territories)), None)
         self.seed = int(self.state_hash[:16], 16)
         self.candidates: list[Candidate] = []
+        self.horizon = 1
 
     def _run(self, orders, drought=False):
-        world = deepcopy(self.world)
+        _, metrics = self.simulate(self.world, orders, drought=drought)
+        return metrics
+
+    def simulate(self, snapshot, orders, *, opponent_orders=(), drought=False, depth=0):
+        """Advance an independent projected state and return its actual quarter receipt metrics."""
+        world = deepcopy(snapshot)
         controller = build_turn_controller(
             self.rules,
-            rng=random.Random(self.seed),
+            rng=random.Random(self.seed + depth),
             climate_system=ForecastClimate(self.drought_at if drought else None),
             trace_reconciliation=False,
         )
-        commands = [Command(type=o["type"], params=o["params"], faction_id=self.actor) for o in orders]
+        commands = [Command(type=o["type"], params=deepcopy(o["params"]), faction_id=self.actor) for o in orders]
+        commands.extend(Command(type=o["type"], params=deepcopy(o["params"]), faction_id=o["faction_id"])
+                        for o in opponent_orders)
         before = world.factions[self.actor]
         original = (before.treasury, before.food, before.strength_actual)
         original_cities = set(before.territories)
         result = controller.execute_turn(world, commands, year=world.year, turn_number=world.turn_number)
-        QuarterlyEngine(scenario=self.scenario).execute_treasury_penalties(world, result, apply_to_player=True)
+        self.penalties.execute_treasury_penalties(world, result, apply_to_player=True)
         faction = world.factions[self.actor]
         ledger = result.resource_changes.get(self.actor, {})
         own_outcomes = [o for o in result.command_outcomes if o.get("faction") == self.actor]
         policy_events = [e for e in result.policy_events if e.get("faction_id") == self.actor and e.get("action")]
         rejected = [o.get("reason", "rejected") for o in own_outcomes + policy_events if o.get("status") == "rejected"]
-        return {
+        return world, {
             "treasury": round(faction.treasury, 2),
             "treasury_delta": round(faction.treasury - original[0], 2),
             "food": faction.food,
@@ -265,22 +282,28 @@ class NPCForecast:
             "rejected": rejected,
         }
 
+    @staticmethod
+    def budget_reasons(metrics, base):
+        reasons = []
+        if metrics["food_unmet"] > base["food_unmet"] or metrics["treasury_unpaid"] > base["treasury_unpaid"]:
+            reasons.append("increased_resource_shortfall")
+        if metrics["treasury"] < 2 * metrics["recurring_treasury_due"] and metrics["treasury"] < base["treasury"]:
+            reasons.append("inadequate_treasury_reserve")
+        if metrics["food"] < metrics["food_demand"] and metrics["food"] < base["food"]:
+            reasons.append("inadequate_food_reserve")
+        return reasons
+
+    def normalize(self, world, orders):
+        return normalize_v2_orders(world, self.actor, orders, parser=self.parser, catalog=self.catalog)
+
     def evaluate(self, cid, title, orders, baseline=None):
-        commands, errors = normalize_v2_orders(self.world, self.actor, orders)
+        commands, errors = self.normalize(self.world, orders)
         forecasts = {name: self._run(commands, drought=(name == "adverse")) for name in ("normal", "adverse")}
         reasons = list(errors)
         for name, metrics in forecasts.items():
             reasons.extend(f"{name}: {reason}" for reason in metrics["rejected"])
             if baseline:
-                base = baseline.forecasts[name]
-                if metrics["food_unmet"] > base["food_unmet"] or metrics["treasury_unpaid"] > base["treasury_unpaid"]:
-                    reasons.append(f"{name}: increased_resource_shortfall")
-                # Retain two quarters of recurring expenditure whenever the no-action baseline can afford it.
-                reserve = 2 * metrics["recurring_treasury_due"]
-                if metrics["treasury"] < reserve and metrics["treasury"] < base["treasury"]:
-                    reasons.append(f"{name}: inadequate_treasury_reserve")
-                if metrics["food"] < metrics["food_demand"] and metrics["food"] < base["food"]:
-                    reasons.append(f"{name}: inadequate_food_reserve")
+                reasons.extend(f"{name}: {reason}" for reason in self.budget_reasons(metrics, baseline.forecasts[name]))
         candidate = Candidate(cid, title, commands, forecasts, not reasons, sorted(set(reasons)))
         if baseline:
             own = self.world.factions[self.actor]
@@ -299,8 +322,8 @@ class NPCForecast:
                 candidate.score += own.diplomacy * 0.25
         return candidate
 
-    def _orders(self, baseline):
-        world, actor = self.world, self.actor
+    def _orders(self, baseline_metrics, world=None):
+        world, actor = world if world is not None else self.world, self.actor
         own = world.factions[actor]
         cities = [tid for tid in sorted(world.territories) if world.territories[tid].owner_id == actor]
         city = own.capital if own.capital in cities else next(iter(cities), "")
@@ -319,7 +342,7 @@ class NPCForecast:
         policy_world = deepcopy(world)
         prepare_policies(policy_world, [], world.turn_number)
         policies = {p["id"]: p for p in policy_catalog_for_faction(policy_world, actor, self.scenario)}
-        metrics = baseline.forecasts["normal"]
+        metrics = baseline_metrics
         if metrics["treasury"] < 2 * metrics["recurring_treasury_due"] and own.strength_actual >= 2000:
             yield "Reduce military payroll", [order("disband", amount=max(1, own.strength_actual // 20))]
         for pid in ("trade_monopoly", "emergency_taxation"):
@@ -395,7 +418,7 @@ class NPCForecast:
         baseline = self.evaluate("hold", "Continue current policies and rest", [])
         self.candidates = [baseline]
         seen = {json.dumps([], sort_keys=True)}
-        for title, orders in self._orders(baseline):
+        for title, orders in self._orders(baseline.forecasts["normal"]):
             key = json.dumps(orders, sort_keys=True)
             if key in seen:
                 continue
@@ -431,9 +454,9 @@ class NPCForecast:
         )
 
 
-def candidate_decision(candidate, language):
+def candidate_strategy_label(title, language):
     if language != "zh":
-        return "One-quarter forecast: " + candidate.title
+        return title
     titles = {
         "Continue current policies and rest": "维持现行政策，休养生息",
         "Reduce military payroll": "适度裁军以减轻军费",
@@ -448,7 +471,14 @@ def candidate_decision(candidate, language):
         "Seek a mutually acceptable alliance": "寻求联盟",
         "Limited mobilization": "适度扩军",
     }
-    return "按本季度预演选择：" + titles.get(candidate.title, candidate.title)
+    return titles.get(title, title)
+
+
+def candidate_decision(candidate, language):
+    prefix = ("按多季度预演选择：" if candidate.rollout else "按本季度预演选择：") if language == "zh" else (
+        "Multi-quarter forecast: " if candidate.rollout else "One-quarter forecast: "
+    )
+    return prefix + candidate_strategy_label(candidate.title, language)
 
 
 def validate_cached_orders(ws, actor, orders):

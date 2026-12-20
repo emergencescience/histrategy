@@ -54,6 +54,7 @@ def controller(monkeypatch):
 
 
 def test_advisor_selection_and_npc_decision_settle_in_v2(database, controller, monkeypatch):
+    monkeypatch.setenv("HISTRATEGY_NPC_FORECAST_HORIZON", "1")
     ws = world()
     room = SimpleNamespace(id="policy-room", scenario=ws.scenario, quarter_number=0,
                            world_state=ws, active_slots=lambda: [], turn_summaries=[])

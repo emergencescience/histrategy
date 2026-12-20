@@ -690,3 +690,35 @@ def test_army_morale_changes_with_battle_independently_of_public_support():
     MilitaryEngine().resolve_battle(attacker, defender, "t", MapEngine({"t": terrain}))
     assert attacker.morale == 75 and defender.morale == 62
     assert world.factions["a"].morale_actual == 40 and world.factions["d"].morale_actual == 80
+
+
+def test_command_rejection_metrics_distinguish_accepted_orders_and_missing_receipts():
+    from histrategy.engine.decision_bus import DecisionResult
+    from histrategy.engine.settlement_receipt import summarize_command_execution
+
+    attack = {"type": "attack", "params": {"source_territory": "wancheng", "target_territory": "xinye"}}
+    policy = {"type": "enact_policy", "params": {"policy_id": "irrigation"}}
+    rest = {"type": "rest", "params": {}}
+    decisions = {"cao": DecisionResult("cao", "Attack", [attack, policy, rest], source="llm"),
+                 "shu": DecisionResult("shu", "Rest", [rest], source="human")}
+    receipt = {
+        "command_outcomes": [
+            {"faction": "cao", "action": "attack", "status": "rejected", "reason": "insufficient_troops"},
+            {"faction": "cao", "action": "rest", "status": "applied"},
+            {"faction": "shu", "action": "rest", "status": "applied"},
+        ],
+        "policy_events": [
+            {"faction_id": "cao", "action": "enact_policy", "status": "enacted"},
+            {"faction_id": "cao", "status": "production"},
+        ],
+    }
+    metrics = summarize_command_execution(receipt, {"cao": [attack, policy, rest], "shu": [rest]}, decisions, {})
+    assert metrics["by_source"]["npc"]["rejection_rate"] == 0.5
+    assert metrics["by_source"]["human"]["rejection_rate"] is None
+    assert metrics["by_faction"]["cao"]["rejection_reasons"] == {"insufficient_troops": 1}
+    assert metrics["total"]["submitted"] == 2
+
+    receipt["policy_events"] = []
+    metrics = summarize_command_execution(receipt, {"cao": [attack, policy, rest], "shu": []}, decisions, {})
+    assert metrics["total"]["missing_receipt"] == 1
+    assert metrics["total"]["rejection_rate"] == 1.0

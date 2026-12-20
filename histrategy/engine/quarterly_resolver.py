@@ -467,6 +467,14 @@ class QuarterlyResolver:
             applied_summary,
             state_deltas=_compute_state_deltas(_before_snapshots, world_state),
         )
+        if v2:
+            from .settlement_receipt import summarize_command_execution
+
+            settlement_receipt["command_metrics"] = summarize_command_execution(
+                settlement_receipt, all_commands, decisions, parse_warnings,
+            )
+            logger.info("[room=%s] quarter=%s command_metrics=%s", room.id, room.quarter_number + 1,
+                        settlement_receipt["command_metrics"]["by_source"])
         settlement_receipt["narrative_evidence"] = narrative_evidence.collect(
             world_state, evidence_before, _before_owners, baseline, morale_threshold=morale_threshold,
             prior=prior_evidence, npc_outcomes=[], development_before=development_before,
@@ -1132,7 +1140,11 @@ def _build_turn_summary(
 
     return {
         "outcome_summary": " ".join(parts),
-        "npc_decisions": {fid: text[:300] for fid, text in all_decisions.items()},
+        "npc_decisions": {fid: text[:600] for fid, text in all_decisions.items()},
+        "npc_orders": {
+            fid: [c if isinstance(c, dict) else {"type": c.type, "params": c.params} for c in commands][:12]
+            for fid, commands in (results.all_commands or {}).items()
+        },
         "npc_public_events": [e.get("title", "") for e in results.history_events[:4]],
         "npc_command_outcomes": {
             fid: [

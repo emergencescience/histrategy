@@ -54,6 +54,8 @@ def military_decision_context(ws, faction_id: str) -> str:
             "own_units_by_source": forces,
             "adjacent_non_allied_targets": frontiers,
             **({"active_hostile_expeditions": campaigns,
+                "own_controlled_city_ids": sorted(tid for tid, city in ws.territories.items()
+                                                  if city.owner_id == faction_id),
                 "withdrawal_contract": V2_WITHDRAWAL_CONTRACT}
                if _uses_v2_actions() else {}),
             "constraints": [
@@ -61,6 +63,7 @@ def military_decision_context(ws, faction_id: str) -> str:
                 "Use source_territory and amounts supported by the listed local unit counts.",
                 "Movement and combat occur before this turn's recruitment; newly recruited troops cannot attack yet.",
                 "Orders share troops: a transfer changes availability for later orders. Retain a defensive reserve.",
+                "An army located in a city controlled by another faction has not captured that city.",
                 "An adjacent target is reachable geography, not evidence that an attack will win.",
             ],
         },
