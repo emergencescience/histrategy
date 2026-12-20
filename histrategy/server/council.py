@@ -120,8 +120,43 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
     parser = IntentParser(None, scenario=room.scenario)
     context += "\n\n" + parser._build_state_context(room.world_state, faction_id)
     context += "\n\nPlayer goal (request data): " + json.dumps(goal or None, ensure_ascii=False)
+    withdrawals = parser.requested_withdrawal_sources(goal, faction_id, room.world_state)
+    if withdrawals:
+        context += ("\nEvery selectable plan must honor the player's explicit cancellation of these ongoing "
+                    "campaigns using withdraw with source_territory: " + json.dumps(withdrawals))
+    system_prompt = advisor._system_prompt
+    if _uses_v2_actions():
+        from histrategy.engine.strategy_context import V2_WITHDRAWAL_CONTRACT
+
+        system_prompt += "\n" + V2_WITHDRAWAL_CONTRACT
+
+    def check_plan(plan):
+        # A recommended alternative may differ on economic policy but must honor an
+        # explicitly cancelled campaign, even if the model omitted withdrawal.
+        commands = plan["commands"]
+        if withdrawals:
+            catalog = parser._catalog_for(room.world_state)
+            for source in withdrawals:
+                if any(c["type"] in ("attack", "move") and catalog.resolve(
+                    c["params"].get("target_territory") or c["params"].get("destination")) == source for c in commands):
+                    raise ValueError(f"Plan conflicts with explicit withdrawal from {source}")
+                if not any(c["type"] == "withdraw" and catalog.resolve(
+                    c["params"].get("source_territory")) == source for c in commands):
+                    movement = next((c for c in commands if c["type"] == "move" and
+                                     catalog.resolve(c["params"].get("source_territory")) == source), None)
+                    params = {"source_territory": source}
+                    if movement and movement["params"].get("destination"):
+                        params["destination"] = movement["params"]["destination"]
+                    commands = [c for c in commands if c["type"] != "rest" and c is not movement]
+                    commands.insert(0, {"type": "withdraw", "params": params})
+                    city = room.world_state.territories[source]
+                    prefix = (f"撤离{city.name}的全部己方部队。" if advisor._language == "zh"
+                              else f"Withdraw all own troops from {source}. ")
+                    plan["decision"] = prefix + plan["decision"]
+            plan["commands"] = commands
+        return checked_commands(commands, room, faction_id, tier=plan["tier"])
     chunks = advisor._llm.chat_stream(
-        [{"role": "system", "content": advisor._system_prompt},
+        [{"role": "system", "content": system_prompt},
          {"role": "user", "content": context}],
         temperature=0.4, max_tokens=6000,
         metadata={"category": "advisor", "system_prompt_type": "advisor", "faction_id": faction_id},
@@ -167,7 +202,7 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
     invalid = []
     for p in data["plans"]:
         try:
-            verified[p["tier"]] = checked_commands(p["commands"], room, faction_id, tier=p["tier"])
+            verified[p["tier"]] = check_plan(p)
         except ValueError as exc:
             invalid.append({"plan": p, "validation_error": str(exc)})
     if invalid:
@@ -180,7 +215,7 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
             }, "required": ["plans"], "additionalProperties": False, "$defs": schema["$defs"],
         }
         fixed = repair(
-            [{"role": "system", "content": advisor._system_prompt},
+            [{"role": "system", "content": system_prompt},
              {"role": "user", "content": context + "\nInvalid choices:\n" +
                  json.dumps(invalid, ensure_ascii=False)}],
             response_format=json_schema_response_format(
@@ -196,7 +231,7 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
         if sorted(p["tier"] for p in fixed["plans"]) != needed:
             raise ValueError("Repair duplicated or changed council tiers")
         for p in fixed["plans"]:
-            verified[p["tier"]] = checked_commands(p["commands"], room, faction_id, tier=p["tier"])
+            verified[p["tier"]] = check_plan(p)
         replacements = {p["tier"]: p for p in fixed["plans"]}
         data["plans"] = [replacements.get(p["tier"], p) for p in data["plans"]]
     if room.quarter_number != quarter or state_hash(room) != snapshot:

@@ -67,7 +67,7 @@ def test_siege_is_persisted_blockaded_and_lifted_on_withdrawal():
     controller.execute_turn(world, [], world.year, world.turn_number)
     city = world.territories["xinye"]
     assert city.siege_quarters == 2 and 0 < city.siege_food < stock
-    withdrawal = Command("move", {"source_territory": "xinye", "destination": "wancheng"}, "cao")
+    withdrawal = Command("withdraw", {"source_territory": "xinye", "destination": "wancheng"}, "cao")
     result = controller.execute_turn(world, [withdrawal], world.year, world.turn_number)
     assert result.command_outcomes[0]["success"]
     assert city.siege_quarters == 0 and city.siege_food == 0 and city.owner_id == "shu"
@@ -203,3 +203,64 @@ def test_opening_climate_seed_avoids_xinye_harvest_shock_without_changing_later_
         assert other_climate.roll_all(world.territories, Season.SPRING, 208, 1) == legacy.roll_all(
             world.territories, Season.SPRING, 208, 1
         )
+
+
+def test_withdraw_recalls_an_existing_assault_before_combat(monkeypatch):
+    from histrategy_engine.world import Army
+
+    monkeypatch.setenv("HISTRATEGY_ENGINE", "v2")
+    world = ScenarioLoader("three-kingdoms").build_world_state("wu")
+    # Reproduce the saved room's surviving expedition after several drawn battles.
+    expedition = Army("expedition", "wu", "jiangkou",
+                      units={UnitType.INFANTRY: 1949, UnitType.ARCHER: 802, UnitType.NAVY: 615})
+    world.armies[expedition.id] = expedition
+    world = deserialize_world_state(_serialize_world_state(world))
+    controller = EngineServices(scenario=world.scenario).turn_controller
+    rest = deepcopy(world)
+    result = controller.execute_turn(rest, [Command("rest", {}, "wu")], rest.year, rest.turn_number)
+    assert any(b.location == "jiangkou" and b.attacker_id == "wu" for b in result.battles)
+
+    parser = IntentParser(None, scenario=world.scenario)
+    orders = parser.parse("不再攻打江口。", "wu", ws=world)
+    assert [(o.type, o.params) for o in orders] == [("withdraw", {"source_territory": "jiangkou"})]
+    result = controller.execute_turn(world, orders, world.year, world.turn_number)
+    receipt = next(o for o in result.command_outcomes if o["action"] == "withdraw")
+    assert receipt["success"] and receipt["amount"] == 3366
+    assert world.territories[receipt["to"]].owner_id == "wu"
+    assert not any(b.location == "jiangkou" for b in result.battles)
+    assert not any(a.faction_id == "wu" and a.location == "jiangkou" and a.total_troops
+                   for a in world.armies.values())
+    assert world.territories["jiangkou"].owner_id == "liubiao"
+    assert not any(b.location == "jiangkou" for b in controller.execute_turn(
+        world, [], world.year, world.turn_number).battles)
+
+
+def test_explicit_withdrawal_guard_uses_complete_literal_statements(monkeypatch):
+    from histrategy_engine.world import Army
+
+    monkeypatch.setenv("HISTRATEGY_ENGINE", "v2")
+    world = ScenarioLoader("three-kingdoms").build_world_state("wu")
+    world.armies["expedition"] = Army("expedition", "wu", "jiangkou", units={UnitType.INFANTRY: 3000})
+    parser = IntentParser(None, scenario=world.scenario)
+
+    for request in (
+        "不再攻打江口。暂停水利。",
+        "请停止继续围攻 江口",
+        "从江口撤兵",
+        "  STOP ATTACKING   jiangkou  ",
+        "撤离江口",
+    ):
+        assert parser.requested_withdrawal_sources(request, "wu", world) == ["jiangkou"]
+
+    # A conditional, quoted statement, question, or campaign without deployed
+    # troops is left to semantic interpretation instead of forced withdrawal.
+    for request in (
+        "如果粮草不足，不再攻打江口",
+        "停止攻打江口？",
+        "“撤离江口”",
+        "不再攻打襄阳",
+        "不再" + " " * 200_000,
+        "从" + "从a" * 100_000,
+        " " * 200_000,
+    ):
+        assert parser.requested_withdrawal_sources(request, "wu", world) == []

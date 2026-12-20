@@ -232,3 +232,45 @@ def test_missing_custom_choice_is_generated_by_one_bounded_repair(council):
     assert frames[-1]['custom']['structured_commands'] == [{'type': 'rest', 'params': {}}]
     assert len(calls) == 1
     assert len(connection.execute('SELECT * FROM council_proposal')) == 2
+
+
+def test_explicit_campaign_cancellation_is_saved_in_both_v2_choices(council, monkeypatch):
+    from histrategy_engine.world import Army, UnitType
+    from jsonschema import validate
+
+    from histrategy.engine.scenario_loader import ScenarioLoader
+    from histrategy.server.council import load_proposal
+
+    monkeypatch.setenv("HISTRATEGY_ENGINE", "v2")
+    room, data = council
+    world = ScenarioLoader("three-kingdoms").build_world_state("wu")
+    room.world_state = world
+    world.armies["expedition"] = Army("expedition", "wu", "jiangkou", units={UnitType.INFANTRY: 3366})
+    data["plans"] = [
+        {"tier": tier, "title": "休整", "decision": "暂不攻江口",
+         "commands": [{"type": "rest", "params": {}}]}
+        for tier in ("top", "custom")
+    ]
+
+    def chat_stream(messages, **kwargs):
+        from histrategy.engine.strategy_context import V2_WITHDRAWAL_CONTRACT
+
+        assert V2_WITHDRAWAL_CONTRACT in messages[0]["content"]
+        assert "active_hostile_expeditions" in messages[1]["content"]
+        assert "Every selectable plan must honor" in messages[1]["content"]
+        schema = kwargs["response_format"]["json_schema"]["schema"]
+        sample = json.loads(json.dumps(data))
+        sample["plans"][0]["commands"] = [{"type": "withdraw", "params": {"source_territory": "jiangkou"}}]
+        validate(sample, schema)
+        return iter([json.dumps(data)])
+
+    advisor = SimpleNamespace(_language="zh", _system_prompt="Council", _build_context=lambda *args: "State",
+                              _llm=SimpleNamespace(chat_stream=chat_stream))
+    events = list(generate_proposals(advisor, room, "wu", {}, {}, "Advise",
+                                    "不再攻打江口。暂停水利建设，临时加征税率5%，以恢复财政。"))
+    frame = events[-1]
+    expected = [{"type": "withdraw", "params": {"source_territory": "jiangkou"}}]
+    for plan in (frame["strategies"][0], frame["custom"]):
+        assert plan["structured_commands"] == expected
+        _, commands = load_proposal(plan["suggestion_id"], room, "wu")
+        assert commands == expected

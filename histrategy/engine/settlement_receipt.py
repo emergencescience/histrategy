@@ -265,6 +265,8 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
         "invalid_command": ("命令校验失败", "Invalid command"),
         "unsupported_action": ("当前引擎不支持此命令", "Unsupported action"),
         "unsupported_diplomatic_action": ("当前引擎不支持此外交行动", "Unsupported diplomatic action"),
+        "unsafe_withdrawal_destination": ("撤军目的地不安全", "Unsafe withdrawal destination"),
+        "withdrawal_route_unavailable": ("未找到可撤军路线", "No available withdrawal route"),
         "alliance_rejected": ("结盟未获接受", "Alliance rejected"),
         "无法到达目的地": ("无法到达目的地", "No route to destination"),
         "route_blocked": ("沿途守军或关隘阻断通路", "Route blocked by hostile troops or a controlled crossing"),
@@ -277,6 +279,19 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
             action = outcome.get("command_type", "")
             label = "Order rejected" if is_en else "命令未执行"
             lines.append(f"- {label}: {faction_name(outcome.get('faction_id', ''))} {action}: {why}")
+        elif outcome.get("command_type") == "withdraw":
+            faction = faction_name(outcome["faction_id"])
+            source = territory_name(outcome["from"])
+            destination = territory_name(outcome["to"])
+            count = outcome.get("arrived_troops", outcome.get("amount", 0))
+            spent = outcome.get("march_food_spent", 0)
+            losses = outcome.get("march_troops_lost", 0)
+            if is_en:
+                lines.append(f"- Withdrawal: {faction} recalled troops from {source} to {destination}, "
+                             f"{count:,} arrived, extra grain {spent}, march losses {losses:,}.")
+            else:
+                lines.append(f"- 撤军：{faction}从{source}撤至{destination}，抵达{count:,}人，"
+                             f"额外粮耗{spent}，行军减员{losses:,}人。")
         elif outcome.get("travel_days"):
             faction = faction_name(outcome["faction_id"])
             route = " → ".join(territory_name(tid) for tid in outcome["path"])
