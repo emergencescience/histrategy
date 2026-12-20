@@ -233,3 +233,34 @@ def test_withdraw_recalls_an_existing_assault_before_combat(monkeypatch):
     assert world.territories["jiangkou"].owner_id == "liubiao"
     assert not any(b.location == "jiangkou" for b in controller.execute_turn(
         world, [], world.year, world.turn_number).battles)
+
+
+def test_explicit_withdrawal_guard_uses_complete_literal_statements(monkeypatch):
+    from histrategy_engine.world import Army
+
+    monkeypatch.setenv("HISTRATEGY_ENGINE", "v2")
+    world = ScenarioLoader("three-kingdoms").build_world_state("wu")
+    world.armies["expedition"] = Army("expedition", "wu", "jiangkou", units={UnitType.INFANTRY: 3000})
+    parser = IntentParser(None, scenario=world.scenario)
+
+    for request in (
+        "不再攻打江口。暂停水利。",
+        "请停止继续围攻 江口",
+        "从江口撤兵",
+        "  STOP ATTACKING   jiangkou  ",
+        "撤离江口",
+    ):
+        assert parser.requested_withdrawal_sources(request, "wu", world) == ["jiangkou"]
+
+    # A conditional, quoted statement, question, or campaign without deployed
+    # troops is left to semantic interpretation instead of forced withdrawal.
+    for request in (
+        "如果粮草不足，不再攻打江口",
+        "停止攻打江口？",
+        "“撤离江口”",
+        "不再攻打襄阳",
+        "不再" + " " * 200_000,
+        "从" + "从a" * 100_000,
+        " " * 200_000,
+    ):
+        assert parser.requested_withdrawal_sources(request, "wu", world) == []
