@@ -139,6 +139,56 @@ _ATTACK_VERBS = (
 )
 
 
+# This deliberately narrow guard recognizes a complete, explicit imperative.
+# General phrasing and strategic reasoning continue through the LLM.
+_WITHDRAWAL_STATEMENT_BREAKS = str.maketrans("。；;.!！", "\n" * 6)
+_CANCELLATION_PREFIXES = ("不再", "停止", "暂停", "放弃", "取消", "不要", "结束")
+_CANCELLED_ATTACK_VERBS = ("攻打", "进攻", "攻击", "围攻", "围困", "攻城", "围城", "攻")
+_WITHDRAWAL_ENGLISH_PREFIXES = ("stop attacking", "stop besieging", "withdraw from", "abandon the siege of")
+
+
+def _strip_order_prefix(text: str) -> str:
+    text = text.strip()
+    for prefix in ("请", "我军"):
+        if text.startswith(prefix):
+            text = text.removeprefix(prefix).lstrip()
+    return text
+
+
+def _cancelled_action(text: str) -> str | None:
+    """Return the action explicitly cancelled at the start of a clause."""
+    text = _strip_order_prefix(text)
+    for prefix in _CANCELLATION_PREFIXES:
+        if text.startswith(prefix):
+            return text.removeprefix(prefix).lstrip().removeprefix("继续").lstrip()
+    return None
+
+
+def _explicit_withdrawal_target(text: str) -> str | None:
+    """Recognize a complete simple withdrawal phrase using bounded literal checks."""
+    text = _strip_order_prefix(text)
+    cancelled = _cancelled_action(text)
+    if cancelled is not None:
+        for verb in _CANCELLED_ATTACK_VERBS:
+            if cancelled.startswith(verb):
+                return cancelled.removeprefix(verb).strip()
+        return None
+
+    for verb in ("撤离", "撤出", "撤军离开"):
+        if text.startswith(verb):
+            return text.removeprefix(verb).strip()
+    if text.startswith("从"):
+        for suffix in ("撤军", "撤兵", "撤退"):
+            if text.endswith(suffix):
+                return text.removeprefix("从").removesuffix(suffix).strip()
+
+    text = text.casefold()
+    for prefix in _WITHDRAWAL_ENGLISH_PREFIXES:
+        if text.startswith(prefix) and len(text) > len(prefix) and text[len(prefix)].isspace():
+            return text.removeprefix(prefix).strip()
+    return None
+
+
 def _canonical_territory(
     token: str,
     known_ids: set[str] | None,
@@ -414,18 +464,13 @@ class IntentParser:
         occupied = {a.location for a in getattr(ws, "armies", {}).values()
                     if a.faction_id == faction_id and a.total_troops > 0}
         sources = set()
-        for clause in re.split(r"[。；;，,.!！\n]", text):
-            match = re.fullmatch(
-                r"\s*(?:请|我军)?\s*(?:(?:不再|停止|暂停|放弃|取消|不要|结束)"
-                r"(?:继续)?(?:攻打|进攻|攻击|围攻|围困|攻城|围城|攻)|撤离|撤出|撤军离开)\s*(.+?)\s*",
-                clause, re.IGNORECASE,
-            ) or re.fullmatch(r"\s*(?:stop attacking|stop besieging|withdraw from|abandon the siege of)\s+(.+?)\s*",
-                              clause, re.IGNORECASE)
-            if not match:
-                match = re.fullmatch(r"\s*(?:请)?从(.+?)(?:撤军|撤兵|撤退)\s*", clause)
-            if not match:
+        # Commas may introduce a condition or qualification. Only enforce
+        # independent statements whose entire remaining text resolves to a city.
+        for statement in text.translate(_WITHDRAWAL_STATEMENT_BREAKS).splitlines():
+            target = _explicit_withdrawal_target(statement)
+            if not target:
                 continue
-            tid = catalog.resolve(match.group(1))
+            tid = catalog.resolve(target)
             if tid not in occupied or tid not in ws.territories:
                 continue
             owner = ws.territories[tid].owner_id
@@ -687,16 +732,17 @@ class IntentParser:
         # Build scenario-aware system prompt with territory/faction IDs
         system_prompt = _load_intent_prompt(self.scenario)
         system_prompt += (
-            "\n\n只提取用户明确要求现在执行的行动。否定、撤销、引用、假设、提问和未来条件"
-            "不是立即执行的命令。不要为了填满结果而补行动。信息不足或没有可执行行动时，"
-            '返回 {"commands": []}。军师建议只有经玩家确认后才作为命令。'
+            "\n\nExtract only actions the player explicitly requests to execute now. "
+            "Do not translate negated, quoted, hypothetical, questioned, or future conditional actions "
+            "into new orders. Do not invent orders to fill the response. "
+            'Return {"commands": []} when there is no executable action. '
+            "Council advice becomes an order only after player confirmation."
         )
 
         if _uses_v2_actions():
-            system_prompt += (
-                "\n若明确要求停止正在进行的攻打、围城或撤军，使用 withdraw，source_territory 为现有部队所在城池；"
-                "只有不开展新攻势才可以省略攻击令。rest 不会撤离已经深入敌境的部队。"
-            )
+            from histrategy.engine.strategy_context import V2_WITHDRAWAL_CONTRACT
+
+            system_prompt += "\n" + V2_WITHDRAWAL_CONTRACT
 
         # Inject live game state context: territories, alliances
         state_ctx = self._build_state_context(ws, faction_id)
@@ -800,12 +846,12 @@ class IntentParser:
         commands: list[Command] = []
         text_lower = text.lower()
 
-        if _uses_v2_actions() and re.match(
-            r"^(?:请|我军)?\s*(?:不再|停止|暂停|放弃|取消|不要|结束)(?:继续)?(?:攻|进攻|攻击|围|建设|发展)",
-            text,
-        ):
-            # Explicit active withdrawals are resolved against the live world in parse().
-            return []
+        if _uses_v2_actions():
+            cancelled = _cancelled_action(text)
+            if (_explicit_withdrawal_target(text) is not None
+                    or cancelled is not None and cancelled.startswith(("攻", "进攻", "攻击", "围", "建设", "发展"))):
+                # Explicit active withdrawals are resolved against the live world in parse().
+                return []
 
         # ── military_posture (全局军事姿态) — 否定词/防守词 → defensive ──
         _negation = any(kw in text_lower for kw in ("不许", "不要", "禁止", "严禁", "不得", "切勿", "避免", "绝不"))

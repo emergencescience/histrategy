@@ -126,9 +126,9 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
                     "campaigns using withdraw with source_territory: " + json.dumps(withdrawals))
     system_prompt = advisor._system_prompt
     if _uses_v2_actions():
-        system_prompt += ("\nStopping an ongoing attack or siege requires withdraw. Rest only issues no new orders. "
-                          "Withdraw from the actual occupied hostile city, with an optional friendly destination. "
-                          "Honor explicit cancellations in all selectable strategies.")
+        from histrategy.engine.strategy_context import V2_WITHDRAWAL_CONTRACT
+
+        system_prompt += "\n" + V2_WITHDRAWAL_CONTRACT
 
     def check_plan(plan):
         # A recommended alternative may differ on economic policy but must honor an

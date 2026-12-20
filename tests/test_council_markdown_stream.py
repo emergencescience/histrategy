@@ -253,6 +253,9 @@ def test_explicit_campaign_cancellation_is_saved_in_both_v2_choices(council, mon
     ]
 
     def chat_stream(messages, **kwargs):
+        from histrategy.engine.strategy_context import V2_WITHDRAWAL_CONTRACT
+
+        assert V2_WITHDRAWAL_CONTRACT in messages[0]["content"]
         assert "active_hostile_expeditions" in messages[1]["content"]
         assert "Every selectable plan must honor" in messages[1]["content"]
         schema = kwargs["response_format"]["json_schema"]["schema"]

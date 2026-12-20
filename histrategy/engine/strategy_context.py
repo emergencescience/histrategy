@@ -7,6 +7,14 @@ from __future__ import annotations
 
 import json
 
+V2_WITHDRAWAL_CONTRACT = (
+    "Use withdraw to end an explicitly cancelled ongoing attack or siege. "
+    "Set source_territory to the contested city where the actor's troops are deployed. "
+    "Withdraw recalls all own troops; destination is optional and defaults to an accessible friendly city. "
+    "Rest and omitted attack orders leave existing deployments in place, so combat may continue. "
+    "Honor explicit cancellations in every selectable strategy."
+)
+
 
 def military_decision_context(ws, faction_id: str) -> str:
     forces = {}
@@ -46,9 +54,7 @@ def military_decision_context(ws, faction_id: str) -> str:
             "own_units_by_source": forces,
             "adjacent_non_allied_targets": frontiers,
             **({"active_hostile_expeditions": campaigns,
-                "withdrawal_contract": "Use withdraw with source_territory equal to the contested city to recall "
-                "all own troops; destination is optional and defaults to an accessible friendly city. "
-                "Without withdrawal, rest and omitted attack orders leave existing forces in combat."}
+                "withdrawal_contract": V2_WITHDRAWAL_CONTRACT}
                if _uses_v2_actions() else {}),
             "constraints": [
                 "A faction's total troops cannot be dispatched from a single city unless already stationed there.",
