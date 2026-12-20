@@ -129,6 +129,20 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
         system_prompt += ("\nStopping an ongoing attack or siege requires withdraw. Rest only issues no new orders. "
                           "Withdraw from the actual occupied hostile city, with an optional friendly destination. "
                           "Honor explicit cancellations in all selectable strategies.")
+        from histrategy_engine.world import WorldState
+
+        from histrategy.engine.npc_rollout import build_strategy_planner
+
+        if isinstance(room.world_state, WorldState):
+            try:
+                planner = build_strategy_planner(room.world_state, faction_id)
+                context += planner.prompt()
+                system_prompt += ("\nUse the deterministic candidate forecasts as conditional evidence. "
+                                  "Compare longer-term risks and explain hypothetical followups separately; "
+                                  "only include current-quarter executable orders in the selectable proposals. "
+                                  "Do not apply a forecast to a different set of orders.")
+            except Exception:
+                _log.exception("Council forecast unavailable for room %s faction %s", room.id, faction_id)
 
     def check_plan(plan):
         # A recommended alternative may differ on economic policy but must honor an

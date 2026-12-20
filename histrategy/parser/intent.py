@@ -505,13 +505,10 @@ class IntentParser:
 
     def _validate_territory_ownership(self, commands: list, ws, faction_id: str) -> list:
         """Reject unknown or unauthorized territory targets without rewriting intent."""
+        # Each validation call has its own warnings, including an empty order set.
+        self._validation_warnings = []
         if not commands:
             return commands
-
-        # H38c: 收集本回合校验警告（幻影战场拦截等），供 quarterly_resolver 回显给玩家
-        if not hasattr(self, "_validation_warnings"):
-            self._validation_warnings = []
-        self._validation_warnings = []
 
         player_faction = ws.factions.get(faction_id)
         if not player_faction:
@@ -665,6 +662,8 @@ class IntentParser:
         commands: list,
         faction_id: str,
         world_state,
+        *,
+        catalog=None,
     ) -> list:
         """Recheck cached or pre-parsed commands against the current live map.
 
@@ -672,7 +671,7 @@ class IntentParser:
         This method deliberately does not invoke the keyword or LLM parser.
         """
         known_ids = set(getattr(world_state, "territories", {}) or {})
-        normalize_territory_params(commands, known_ids, self._catalog_for(world_state))
+        normalize_territory_params(commands, known_ids, catalog or self._catalog_for(world_state))
         return self._validate_territory_ownership(commands, world_state, faction_id)
 
     def _llm_parse(self, text: str, faction_id: str, ws=None) -> list:

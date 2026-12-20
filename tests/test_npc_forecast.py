@@ -23,7 +23,8 @@ def world(monkeypatch):
     return ScenarioLoader("three-kingdoms").build_world_state("shu")
 
 
-def test_forecast_is_reproducible_private_and_pure(world):
+def test_forecast_is_reproducible_private_and_pure(world, monkeypatch):
+    monkeypatch.setenv("HISTRATEGY_NPC_FORECAST_HORIZON", "1")
     world.factions["wu"].treasury = 987654321
     before = WorldStateSnapshot.from_world_state(world).to_dict()
     rng_before = random.getstate()

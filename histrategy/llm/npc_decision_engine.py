@@ -310,12 +310,17 @@ class NPCDecisionEngine:
         planner = None
         if detect_engine_mode() == EngineMode.V2 and isinstance(world_state, EngineWorldState):
             from histrategy.engine.npc_forecast import NPCForecast
+            from histrategy.engine.npc_rollout import build_strategy_planner
 
             try:
-                planner = NPCForecast(world_state, faction_id).build()
+                planner = build_strategy_planner(world_state, faction_id)
             except Exception:
-                logger.exception("V2 forecast failed for %s; keeping current orders", faction_id)
-                return ("休整，维持现有政务。" if self.language == "zh" else "Hold current policies.", [])
+                logger.exception("V2 rollout failed for %s; falling back to one quarter", faction_id)
+                try:
+                    planner = NPCForecast(world_state, faction_id).build()
+                except Exception:
+                    logger.exception("V2 forecast failed for %s; keeping current orders", faction_id)
+                    return ("休整，维持现有政务。" if self.language == "zh" else "Hold current policies.", [])
 
         # Use LLM for major factions; the forecast also provides offline selection.
         use_llm = self.llm_available and self.llm is not None
@@ -376,7 +381,31 @@ class NPCDecisionEngine:
         from histrategy.engine.npc_forecast import candidate_decision
 
         selected = planner.select()
-        return candidate_decision(selected, self.language), selected.commands
+        return self._with_future_intent(candidate_decision(selected, self.language), selected), selected.commands
+
+    def _with_future_intent(self, decision, candidate):
+        """Keep the conditional next-quarter plan in the existing actor-specific decision memory."""
+        from histrategy.engine.npc_forecast import candidate_strategy_label
+
+        followups = (candidate.rollout or {}).get("followups", [])
+        if not followups:
+            return decision
+        labels = []
+        for item in followups:
+            label = candidate_strategy_label(item["strategy"], self.language)
+            targets = []
+            for order in item["orders"]:
+                params = order["params"]
+                target = (params.get("target_territory") or params.get("destination") or params.get("territory")
+                          or params.get("target_faction") or params.get("policy_id") or params.get("source_territory"))
+                if target and target not in targets:
+                    targets.append(target)
+            if targets:
+                label += " (" + ", ".join(targets) + ")"
+            labels.append(label)
+        if self.language == "zh":
+            return decision + " 后续拟议（待实际结算后复核）：" + "；".join(labels) + "。"
+        return decision + " Conditional follow-up (replan after settlement): " + "; ".join(labels) + "."
 
     def _generate_llm(
         self,
@@ -401,10 +430,12 @@ class NPCDecisionEngine:
             context = self._build_planning_context(ws, faction_id, faction, turn_memory, planner)
             system_prompt = (
                 "You are the historical faction's strategic ruler. Select exactly one eligible candidate ID "
-                "from the one-quarter deterministic forecast. Judge survival, local force feasibility, "
+                f"from the {planner.horizon}-quarter deterministic forecast. Judge survival, local force feasibility, "
                 "recurring treasury and food, diplomatic goals and actor personality. Maintain a useful "
-                "multi-quarter strategy and correct rejected actions. Forecasts are conditional estimates. "
-                "Never claim that forecast results have already happened. Explain the decision briefly in "
+                "multi-quarter strategy and correct rejected actions. Compare terminal ranges, worst-case deficits "
+                "and the conditional followups. Only submit the selected candidate's first-quarter orders. "
+                "Never claim that forecast results or later actions have already happened. Explain the current "
+                "decision and intended longer-term strategy briefly in "
                 + ("Chinese." if self.language == "zh" else "English.")
             )
             schema = {"type": "object", "properties": {
@@ -449,15 +480,16 @@ class NPCDecisionEngine:
             "decision", "观望待机" if self.language == "zh" else "Watching and waiting for the right moment."
         )
         if planner is not None:
-            from histrategy.engine.npc_forecast import NPCForecast, normalize_v2_orders, observation_hash
+            from histrategy.engine.npc_forecast import normalize_v2_orders, observation_hash
+            from histrategy.engine.npc_rollout import build_strategy_planner
 
             if observation_hash(ws, faction_id) != planner.state_hash:
-                return self._fallback_plan(NPCForecast(ws, faction_id).build())
+                return self._fallback_plan(build_strategy_planner(ws, faction_id))
             selected = planner.select(response["candidate_id"])
             commands, rejected = normalize_v2_orders(ws, faction_id, selected.commands)
             if rejected or len(commands) != len(selected.commands):
-                return self._fallback_plan(NPCForecast(ws, faction_id).build())
-            return decision, commands
+                return self._fallback_plan(build_strategy_planner(ws, faction_id))
+            return self._with_future_intent(decision, selected), commands
         raw_commands = response.get("commands", [])
 
         # Normalize commands to canonical format
@@ -493,7 +525,8 @@ class NPCDecisionEngine:
         neighboring = self._get_neighbors(ws, faction_id)
         estimates = {fid: planner.world.factions[fid].strength_estimated for fid in sorted(fid for fid in neighboring if fid in planner.world.factions)}
         memory = [{"quarter": item.get("quarter", item.get("turn")), "settled": item.get("npc_public_events", []),
-                   "own_decision": item.get("npc_decisions", {}).get(faction_id, ""),
+                   "own_strategy_intent": item.get("npc_decisions", {}).get(faction_id, ""),
+                   "own_submitted_orders": item.get("npc_orders", {}).get(faction_id, []),
                    "own_outcomes": item.get("npc_command_outcomes", {}).get(faction_id, [])}
                   for item in turn_memory[-3:]]
         context = json.dumps({"actor_state": own, "public_ownership": public_map,

@@ -1132,7 +1132,11 @@ def _build_turn_summary(
 
     return {
         "outcome_summary": " ".join(parts),
-        "npc_decisions": {fid: text[:300] for fid, text in all_decisions.items()},
+        "npc_decisions": {fid: text[:600] for fid, text in all_decisions.items()},
+        "npc_orders": {
+            fid: [c if isinstance(c, dict) else {"type": c.type, "params": c.params} for c in commands][:12]
+            for fid, commands in (results.all_commands or {}).items()
+        },
         "npc_public_events": [e.get("title", "") for e in results.history_events[:4]],
         "npc_command_outcomes": {
             fid: [
