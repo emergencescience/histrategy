@@ -142,7 +142,6 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
                                   "Do not apply a forecast to a different set of orders.")
             except Exception:
                 _log.exception("Council forecast unavailable for room %s faction %s", room.id, faction_id)
-
     def check_plan(plan):
         # A recommended alternative may differ on economic policy but must honor an
         # explicitly cancelled campaign, even if the model omitted withdrawal.
