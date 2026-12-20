@@ -467,6 +467,14 @@ class QuarterlyResolver:
             applied_summary,
             state_deltas=_compute_state_deltas(_before_snapshots, world_state),
         )
+        if v2:
+            from .settlement_receipt import summarize_command_execution
+
+            settlement_receipt["command_metrics"] = summarize_command_execution(
+                settlement_receipt, all_commands, decisions, parse_warnings,
+            )
+            logger.info("[room=%s] quarter=%s command_metrics=%s", room.id, room.quarter_number + 1,
+                        settlement_receipt["command_metrics"]["by_source"])
         settlement_receipt["narrative_evidence"] = narrative_evidence.collect(
             world_state, evidence_before, _before_owners, baseline, morale_threshold=morale_threshold,
             prior=prior_evidence, npc_outcomes=[], development_before=development_before,

@@ -34,6 +34,7 @@ def observation(ws: WorldState, actor: str) -> WorldState:
     """Copy the actor's situation and replace enemy private state with explicit estimates."""
     projected = deepcopy(ws)
     own = projected.factions[actor]
+    own.territories = sorted(tid for tid, city in projected.territories.items() if city.owner_id == actor)
     projected.settled_faction_ids = [actor]
     projected.armies = {aid: army for aid, army in projected.armies.items() if army.faction_id == actor}
     projected.characters = {cid: char for cid, char in projected.characters.items() if char.faction_id == actor}

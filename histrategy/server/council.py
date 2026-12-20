@@ -48,6 +48,65 @@ def proposal_schema(room) -> dict:
     }
 
 
+def _v2_location_variants(variant, world, actor):
+    """Restrict model-generated locations to the current executable domain."""
+    action = variant["properties"]["type"]["enum"][0]
+    owned = {tid for tid, city in world.territories.items() if city.owner_id == actor}
+    occupied = {army.location for army in world.armies.values()
+                if army.faction_id == actor and army.total_troops > 0}
+    faction = world.factions[actor]
+    allies = {fid for fid, other in world.factions.items()
+              if fid in faction.allies or actor in other.allies}
+    friendly = {tid for tid, city in world.territories.items() if city.owner_id in {actor, *allies}}
+    hostile = set(world.territories) - friendly
+
+    def restrict(base, field, allowed, *, required=False):
+        params = base["properties"]["params"]
+        if field not in params["properties"]:
+            return True
+        if not allowed:
+            if required or field in params["required"]:
+                return False
+            del params["properties"][field]
+            return True
+        params["properties"][field] = {"type": "string", "enum": sorted(allowed)}
+        if required and field not in params["required"]:
+            params["required"].append(field)
+        return True
+
+    if action == "attack":
+        choices = []
+        if owned and hostile:
+            branch = copy.deepcopy(variant)
+            restrict(branch, "source_territory", owned, required=True)
+            restrict(branch, "target_territory", hostile, required=True)
+            choices.append(branch)
+        # Troops in a contested city may update their existing assault/siege.
+        # They cannot start a new attack on a different city from enemy soil.
+        for tid in sorted(occupied & hostile):
+            branch = copy.deepcopy(variant)
+            restrict(branch, "source_territory", {tid}, required=True)
+            restrict(branch, "target_territory", {tid}, required=True)
+            choices.append(branch)
+        return choices
+    if action == "move":
+        if not restrict(variant, "source_territory", owned | occupied, required=True):
+            return []
+        restrict(variant, "destination", set(world.territories), required=True)
+    elif action == "withdraw":
+        if not restrict(variant, "source_territory", occupied, required=True):
+            return []
+        restrict(variant, "destination", friendly)
+    elif action in {"recruit", "develop", "fortify", "defend", "tax", "conscript", "disband"}:
+        if not restrict(variant, "territory", owned, required=action in {"recruit", "develop", "fortify", "defend"}):
+            return []
+    elif action == "negotiate":
+        targets = {fid for fid, other in world.factions.items() if fid != actor and other.is_active}
+        if not restrict(variant, "target_faction", targets, required=True):
+            return []
+    return [variant]
+
+
 def _generation_schema(schema, room, faction_id):
     """Constrain policy actions to the current settlement's possible IDs."""
     from histrategy_engine.policies import policy_catalog_for_faction, prepare_policies
@@ -74,7 +133,7 @@ def _generation_schema(schema, room, faction_id):
             if not allowed[action]:
                 continue
             variant["properties"]["params"]["properties"]["policy_id"]["enum"] = allowed[action]
-        variants.append(variant)
+        variants.extend(_v2_location_variants(variant, world, faction_id) if _uses_v2_actions() else [variant])
     items["anyOf"] = variants
     return schema
 
@@ -116,8 +175,28 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
     schema["properties"]["plans"]["items"]["properties"]["tier"]["enum"] = expected
     snapshot = state_hash(room)
     quarter = room.quarter_number
-    context = advisor._build_context(local_state, personality, query)
     parser = IntentParser(None, scenario=room.scenario)
+    if _uses_v2_actions():
+        world = room.world_state
+        actor = world.factions[faction_id]
+        # Older narrative summaries contain intentions and model prose. Use current
+        # state and the actor's actual receipts as the factual planning context.
+        state = {
+            "scenario": room.scenario, "turn": world.turn_number, "year": world.year,
+            "season": world.season.value, "actor": faction_id, "name": actor.name,
+            "population": actor.population, "troops": actor.strength_actual,
+            "treasury": actor.treasury, "food": actor.food, "resource_units": world.resource_units,
+            "public_support": actor.morale_actual, "tax_rate": actor.tax_rate,
+            "relations": actor.relations, "personality": personality,
+        }
+        memory = [{"quarter": item.get("turn"),
+                   "own_outcomes": item.get("npc_command_outcomes", {}).get(faction_id, [])}
+                  for item in getattr(room, "turn_summaries", [])[-3:]]
+        context = "Current actor state (authoritative):\n" + json.dumps(
+            {"actor_state": state, "recent_settled_receipts": memory}, ensure_ascii=False,
+        )
+    else:
+        context = advisor._build_context(local_state, personality, query)
     context += "\n\n" + parser._build_state_context(room.world_state, faction_id)
     context += "\n\nPlayer goal (request data): " + json.dumps(goal or None, ensure_ascii=False)
     withdrawals = parser.requested_withdrawal_sources(goal, faction_id, room.world_state)
@@ -132,6 +211,14 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
         from histrategy.engine.strategy_context import V2_WITHDRAWAL_CONTRACT
 
         system_prompt += "\n" + V2_WITHDRAWAL_CONTRACT
+        system_prompt += (
+            "\nThe current territory owner_id map is the only authority for ownership. A troop location in "
+            "enemy territory does not confer ownership. Never treat historical intentions or forecast captures "
+            "as completed events. Use the action-specific city IDs permitted by the schema. "
+            "An existing expedition may withdraw or update its in-place assault; it cannot launch an attack "
+            "from a city controlled by another faction into a different city. If a goal is impossible, "
+            "explain why and offer legal actions (or rest)."
+        )
         if isinstance(room.world_state, WorldState):
             try:
                 planner = build_strategy_planner(room.world_state, faction_id)
@@ -228,7 +315,7 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
         }
         fixed = repair(
             [{"role": "system", "content": system_prompt},
-             {"role": "user", "content": context + "\nInvalid choices:\n" +
+             {"role": "user", "content": context + "\nInvalid choices (these are errors, not current facts):\n" +
                  json.dumps(invalid, ensure_ascii=False)}],
             response_format=json_schema_response_format(
                 "council_repair", _generation_schema(repair_schema, room, faction_id),

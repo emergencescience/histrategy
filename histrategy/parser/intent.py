@@ -387,6 +387,16 @@ class IntentParser:
         from histrategy.engine.strategy_context import military_decision_context
 
         lines = [policy_context(ws, faction_id, self.scenario), military_decision_context(ws, faction_id)]
+        if _uses_v2_actions():
+            ownership = {tid: {"name": city.name, "owner_id": city.owner_id}
+                         for tid, city in sorted(ws.territories.items())}
+            factions = {fid: {"name": f.name, "active": f.is_active}
+                        for fid, f in sorted(ws.factions.items())}
+            actor = ws.factions.get(faction_id)
+            lines.append("Current territory ownership (authoritative owner_id; independent of army locations):\n"
+                         + json.dumps({"territories": ownership, "factions": factions,
+                                       "allies": list(actor.allies) if actor else []}, ensure_ascii=False))
+            return "\n".join(lines)
 
         # ── Player's territories ──
         player_faction = ws.factions.get(faction_id)
@@ -559,7 +569,8 @@ class IntentParser:
         if not player_faction:
             return commands
 
-        owned_territories = set(getattr(player_faction, "territories", []) or [])
+        owned_territories = ({tid for tid, city in ws.territories.items() if city.owner_id == faction_id}
+                             if _uses_v2_actions() else set(getattr(player_faction, "territories", []) or []))
 
         import logging
 

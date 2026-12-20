@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
@@ -150,6 +151,56 @@ def build_settlement_receipt(
         "command_outcomes": deepcopy(getattr(baseline, "command_outcomes", []) or []),
     }
 
+
+
+def summarize_command_execution(receipt, commands_by_faction, decisions, parse_warnings):
+    """Summarize actual V2 command receipts, keeping parser drops and absent receipts visible."""
+
+    def count_orders(commands):
+        return sum((c.get("type") if isinstance(c, dict) else c.type) != "rest" for c in commands or [])
+
+    outcomes = [
+        *receipt.get("command_outcomes", []),
+        *(e for e in receipt.get("policy_events", []) if e.get("action")),
+    ]
+    fields = ("submitted", "accepted", "rejected", "unchanged", "missing_receipt",
+              "prevalidation_dropped", "parse_warnings")
+    by_faction = {}
+    for actor, decision in decisions.items():
+        submitted = count_orders(commands_by_faction.get(actor, []))
+        rows = [o for o in outcomes if o.get("faction", o.get("faction_id")) == actor
+                and o.get("action", o.get("command_type")) != "rest"]
+        rejected = [o for o in rows if o.get("status") == "rejected" or o.get("success") is False]
+        accepted = [o for o in rows if o not in rejected and (
+            o.get("status") in {"applied", "unchanged", "enacted", "revoked"} or o.get("success") is True
+        )]
+        summary = {
+            "source": decision.source, "submitted": submitted, "accepted": len(accepted), "rejected": len(rejected),
+            "unchanged": sum(o.get("status") == "unchanged" for o in accepted),
+            "missing_receipt": max(0, submitted - len(accepted) - len(rejected)),
+            "prevalidation_dropped": max(0, count_orders(decision.commands) - submitted),
+            "parse_warnings": len(parse_warnings.get(actor, [])),
+            "rejection_reasons": dict(Counter(o.get("reason") or "unspecified" for o in rejected)),
+            "rejection_actions": dict(Counter(o.get("action", o.get("command_type", "unknown")) for o in rejected)),
+        }
+        by_faction[actor] = summary
+
+    def aggregate(rows):
+        totals = {field: sum(row[field] for row in rows) for field in fields}
+        observed = totals["accepted"] + totals["rejected"]
+        totals["rejection_rate"] = totals["rejected"] / observed if observed else None
+        return totals
+
+    for summary in by_faction.values():
+        observed = summary["accepted"] + summary["rejected"]
+        summary["rejection_rate"] = summary["rejected"] / observed if observed else None
+    return {
+        "schema_version": 1, "total": aggregate(by_faction.values()), "by_faction": by_faction,
+        "by_source": {
+            "human": aggregate([row for row in by_faction.values() if row["source"] == "human"]),
+            "npc": aggregate([row for row in by_faction.values() if row["source"] != "human"]),
+        },
+    }
 
 def receipt_narrative_facts(receipt: dict, world_state: WorldState | None = None, is_en: bool = False) -> dict:
     """Project a receipt into bounded state facts, excluding all model narrative strings."""

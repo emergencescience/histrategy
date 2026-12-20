@@ -165,3 +165,30 @@ V2 的 NPC 调用现在由 `engine/npc_forecast.py` 构造最多九个候选，�
 同一曹操开局本地纯 Python 预演 H=1／2／3／4 分别约 0.16／0.74／1.51／1.94 秒。紧凑后曹操 H=2 与 H=1 的预演 JSON 约为 11.4k 与 10.6k 字符（不包含其他 prompt）。三国、罗马及南明均通过 H=2 预演冒烟检查。
 
 四季无模型对照中，P1 与 P2 均在第二季攻克新野，均无财粮短缺；Q4 均出现一次因对方真实意愿与估计不同导致的结盟未获接受。P1 国库 101,843 g、粮储 158,097 吨、民心 82；P2 国库 106,345 g、粮储 153,933 吨、民心 79。两者兵力均 145,625。P2 更早预测集结后的攻击，并在攻城后采取财政政策；这一比较显示资源权衡，尚无玩家对抗、多局分布或难度校准证据。
+
+## 10. 线上军师领地校验与执行拒绝率
+
+线上曹操日志 `81fee2e1-eabf-4f62-9c0f-7521507e8ff5` 中，新野仍属刘备，但曹操有 5,101 人驻于新野的战场，军师把参战军队位置当作城池所有权，结合上一季尚未实现的扩张意图得出“刘备已灭”，两份可选方案均从新野进攻襄阳，触发 `advisor_repair`。V2 军师现在用 `Territory.owner_id` 构建唯一的当前归属表，使用本势力实际命令回执代替旧叙事摘要，不再引用过时的静态民心、经济增益估算。当前部队位置与领土归属分别表示，所有预演结果都是条件性未来。军师生成 schema 按命令约束可用 canonical city ID：攻城的出发地为己方城市，已在敌城的军队只允许从该地继续原攻势或撤离（不允许从敌城另起攻势）；募兵、建设、防守限制在己方控制的城池。仍保留确认时的服务器校验与有限修复。
+
+新增 V2 季度执行指标 `quarter_turn.macro_delta.settlement_receipt.command_metrics`，按势力与 human/NPC 来源统计实际执行回执。拒绝率定义为 rejected / (rejected + accepted)，包括政策 enact/repeal 的拒绝，排除自动政策生产、到期及休整命令。执行成功但状态未改变计为 accepted，并单独记录 unchanged。未返回回执的命令数 missing_receipt 与解析/重验时丢弃的已结构化命令数 prevalidation_dropped 单独观测，避免将缺失回执误记为成功。战败仍属于有效执行的攻击命令；战果指标应单独统计。外交遭拒可通过 action 和 reason 区分。零执行命令时拒绝率为 null。不同季度和势力需先合计分子分母，不能直接平均各季比例。
+
+PostgreSQL 查看新记录的 NPC 命令拒绝率：
+
+```sql
+WITH samples AS (
+    SELECT macro_delta::jsonb #> '{settlement_receipt,command_metrics,by_source,npc}' AS m
+    FROM quarter_turn
+    WHERE macro_delta IS NOT NULL
+)
+SELECT sum((m->>'rejected')::int) AS rejected,
+       sum((m->>'accepted')::int) AS accepted,
+       sum((m->>'missing_receipt')::int) AS missing_receipt,
+       round(sum((m->>'rejected')::int)::numeric /
+           nullif(sum((m->>'rejected')::int + (m->>'accepted')::int), 0), 4) AS rejection_rate
+FROM samples
+WHERE m IS NOT NULL;
+```
+
+预期观测目标包括降低 advisor repair 调用占比、降低 NPC 无法执行的命令比例（尤其 insufficient_troops 与 invalid_source），同时监测缺失回执率。不把 repair 调用率等同于最终用户请求失败率；后者需要另行结合 HTTP/SSE 最终状态。新指标以后可用于运营后台读取。
+
+本地按日志重建曹操在宛城 1,500 人、新野 5,101 人及新野归属刘备的状态，并保留一条错误历史叙事用于回归测试。使用已配置的真实 LLM 运行一次完整军师请求，得到两份均通过验证的方案（军师建议屯田与结好张鲁；玩家目标方案改善与刘表关系并从邺城集结 50,000 人至宛城），仅发生 1 次 advisor 调用、0 次 advisor_repair（输入 13,974、输出 521 tokens）。这是一条有针对性的重现样本，不能推断生产整体修复率。
