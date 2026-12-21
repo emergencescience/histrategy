@@ -45,6 +45,8 @@ def build_settlement_receipt(
         captured = bool(location and after.get(location) == attacker and before.get(location) != attacker)
         attacker_losses = int(sum((getattr(combat, "attacker_casualties", {}) or {}).values()))
         defender_losses = int(sum((getattr(combat, "defender_casualties", {}) or {}).values()))
+        support_losses = getattr(combat, "defender_support_casualties", {}) or {}
+        support_factions = getattr(combat, "defender_support_factions", {}) or {}
         entry = {
             "index": index,
             "location": location,
@@ -56,6 +58,10 @@ def build_settlement_receipt(
             "combat_result": getattr(getattr(combat, "result", None), "name", None),
             "attacker_losses": max(0, attacker_losses),
             "defender_losses": max(0, defender_losses),
+            "allied_defender_losses": [
+                {"faction": support_factions[aid], "troops_lost": sum(losses.values())}
+                for aid, losses in support_losses.items()
+            ],
         }
         battles.append(entry)
         if not captured:
@@ -132,7 +138,10 @@ def build_settlement_receipt(
         for fid, faction in world_state.factions.items()
         if getattr(faction, "is_active", True)
     }
-    baseline_losses = sum(item["attacker_losses"] + item["defender_losses"] for item in battles[:baseline_battle_count])
+    baseline_losses = sum(item["attacker_losses"] + item["defender_losses"]
+                          + sum(e["troops_lost"] for e in item["allied_defender_losses"])
+                          for item in battles[:baseline_battle_count])
+    campaign_losses = getattr(baseline, "campaign_losses", []) or []
     return {
         "schema": RECEIPT_SCHEMA,
         "quarter_turn": quarter_turn,
@@ -141,13 +150,16 @@ def build_settlement_receipt(
         "failed_captures": blocked,
         "battles": battles,
         "casualties": {
-            "troops_lost": max(0, int((applied_summary or {}).get("troops_lost", 0) or 0)) + baseline_losses,
+            "troops_lost": max(0, int((applied_summary or {}).get("troops_lost", 0) or 0))
+            + baseline_losses + sum(e["troops_lost"] for e in campaign_losses),
         },
         "final_owners": dict(sorted(after.items())),
         "faction_owners": {fid: faction_owners[fid] for fid in sorted(faction_owners)},
         "faction_states": faction_states,
         "state_deltas": deepcopy(state_deltas or {}),
         "policy_events": deepcopy(getattr(baseline, "policy_events", []) or []),
+        "diplomatic_events": deepcopy(getattr(baseline, "diplomatic_events", []) or []),
+        "campaign_losses": deepcopy(campaign_losses),
         "command_outcomes": deepcopy(getattr(baseline, "command_outcomes", []) or []),
     }
 
@@ -262,7 +274,11 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
         if not changes and before and after and before.keys() == after.keys():
             lines.append("- No ownership changes." if is_en else "- 本季无城池归属变更。")
     else:
+        submissions = {tid for event in receipt.get("diplomatic_events", [])
+                       if event["type"] == "regional_submission" for tid in event["territories"]}
         for capture in receipt.get("captures", []):
+            if capture["territory"] in submissions:
+                continue
             if is_en:
                 lines.append(
                     f"- CAPTURE: {faction_name(capture['attacker'])} took {territory_name(capture['territory'])} "
@@ -307,6 +323,12 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
                 f"- 攻城未果：{faction_name(battle['attacker'])} 未能攻克 {territory_name(battle['location'])}，"
                 f"此地仍属{final_owner}（{battle['reason']}）。"
             )
+    for battle in receipt.get("battles", []):
+        for support in battle.get("allied_defender_losses", []):
+            actor, city = faction_name(support["faction"]), territory_name(battle["location"])
+            count = support["troops_lost"]
+            lines.append(f"- Allied defense: {actor} joined the defense of {city}, losing {count:,} troops."
+                         if is_en else f"- 盟军协防：{actor}参与{city}防御，战损{count:,}人。")
     failures = {
         "invalid_source": ("出发地不属己方", "Source is not owned"),
         "no_army_at_source": ("出发地没有可用部队", "No troops at source"),
@@ -359,6 +381,22 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
             if outcome.get("reason") == "quarter_travel_limit":
                 target = territory_name(outcome["requested_destination"])
                 lines.append(f"- Remaining destination: {target}." if is_en else f"- 本季尚未到达 {target}。")
+    for event in receipt.get("campaign_losses", []):
+        actor, city, losses = faction_name(event["faction"]), territory_name(event["territory"]), event["troops_lost"]
+        lines.append(f"- Southern campaign disease: {actor} lost {losses:,} troops at {city}."
+                     if is_en else f"- 水土不服：{actor}在{city}因疾疫减员{losses:,}人。")
+    for event in receipt.get("diplomatic_events", []):
+        if event["type"] == "regional_influence":
+            observer, candidate = faction_name(event["source"]), faction_name(event["target"])
+            delta = event["relation_delta"]
+            lines.append(f"- Regional relations: {observer} toward {candidate} {delta:+d}."
+                         if is_en else f"- 地方外交：{observer}对{candidate}的好感{delta:+d}。")
+        elif event["type"] == "regional_submission":
+            owner, candidate = faction_name(event["source"]), faction_name(event["target"])
+            cities = ", ".join(territory_name(tid) for tid in event["territories"])
+            troops = event["troops"]
+            lines.append(f"- Political submission: {owner} ceded {cities} and {troops:,} troops to {candidate}."
+                         if is_en else f"- 政治归附：{owner}的{cities}及{troops:,}名将士归附{candidate}。")
     policy_events = receipt.get("policy_events", [])
     if policy_events:
         from histrategy_engine.policies import POLICY_CATALOG

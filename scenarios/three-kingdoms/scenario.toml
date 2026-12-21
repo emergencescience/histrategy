@@ -11,7 +11,7 @@ start_season = "春"
 end_year = 280
 description = """
 群雄割据的三国乱世，扮演一方诸侯逐鹿天下。
-曹操据中原、刘备困新野、孙权守江东。
+曹操据中原、刘备据新野、江夏、孙权守江东。
 官渡之战胜负已分，赤壁烽烟即将燃起。
 """
 
@@ -26,7 +26,7 @@ max_quarters = 60                         # 游戏最大季度数（208春→222
 [factions]
 available = ["cao", "shu", "wu"]          # 可扮演势力
 major_npc = ["cao", "shu", "wu"]          # 主要AI势力（独立LLM决策）
-minor_npc = ["liu_biao", "yuan_shao", "yuan_shu", "dongzhuo", "other"]
+minor_npc = ["liubiao", "liuzhang", "zhanglu", "yuan_shao", "yuan_shu", "dongzhuo", "other"]
 default_player_faction = "shu"            # 默认扮演势力
 
 [display]

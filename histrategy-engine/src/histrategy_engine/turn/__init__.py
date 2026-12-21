@@ -106,11 +106,12 @@ class TurnController:
         domestic_engine: DomesticEngine,
         military_engine: MilitaryEngine,
         decision_engine: DecisionEngine,
-        *, rng=None, strict_actions: bool = True, trace_reconciliation: bool = True,
+        *, rng=None, strict_actions: bool = True, trace_reconciliation: bool = True, regional_diplomacy=None,
     ):
         self._rng = rng if rng is not None else random
         self.strict_actions = strict_actions
         self.trace_reconciliation = trace_reconciliation
+        self.regional_diplomacy = regional_diplomacy or {}
         self._territory_recruitment_budgets = {}
         self._mobilization_budgets = {}
         self._march_days: dict[str, float] = {}
@@ -444,6 +445,23 @@ class TurnController:
                     changes["food_spent"] = changes.get("food_spent", 0) + spent
                     changes["march_troops_lost"] = changes.get("march_troops_lost", 0) + result["march_troops_lost"]
 
+        # Exposure is settled once per formation per quarter, after marching.
+        campaign_losses = []
+        for army in world_state.armies.values():
+            territory = world_state.territories.get(army.location)
+            if territory and army.total_troops:
+                lost = self.military_engine.campaign_attrition(army, territory, season)
+                if lost:
+                    faction = world_state.factions[army.faction_id]
+                    faction.strength_actual = max(0, faction.strength_actual - lost)
+                    changes = resource_changes.setdefault(army.faction_id, {})
+                    changes["campaign_troops_lost"] = changes.get("campaign_troops_lost", 0) + lost
+                    campaign_losses.append({"faction": army.faction_id, "territory": territory.id, "troops_lost": lost})
+
+        from .regional_diplomacy import settle_regional_diplomacy, settle_submission_pressure
+
+        political_events = settle_submission_pressure(world_state, self.regional_diplomacy, move_results)
+
         # ── Step 6: Battle resolution ──
         food_before_battles = {fid: f.food for fid, f in world_state.factions.items()}
         self._end_inactive_sieges(world_state)
@@ -456,6 +474,7 @@ class TurnController:
                 changes["combat_food_delta"] = delta
                 changes["food_delta"] += delta
 
+        political_events.extend(settle_regional_diplomacy(world_state, battles, self.regional_diplomacy))
         # ── Step 7: Domestic execution ──
         command_outcomes = list(move_results)
         command_outcomes.extend({
@@ -604,7 +623,8 @@ class TurnController:
             climate_events=climate_events,
             resource_changes=resource_changes,
             battles=battles,
-            diplomatic_events=diplomatic_events,
+            diplomatic_events=diplomatic_events + political_events,
+            campaign_losses=campaign_losses,
             command_outcomes=command_outcomes,
             policy_events=policy_events,
             character_events=character_events,
@@ -1318,28 +1338,57 @@ class TurnController:
                         attacker = army_a
                         defender = army_b
 
+                    # An allied contingent defending the same city joins the owner's battle.
+                    # Settle it once and keep casualty accounting by formation.
+                    support = []
+                    defending_owner = next((a for a in armies if territory and a.faction_id == territory.owner_id
+                                            and a.location == location and a.total_troops), None)
+                    if (self.regional_diplomacy.get("coalition_defense") and defending_owner
+                            and defender.faction_id != defending_owner.faction_id
+                            and self._are_allies(world_state, defender.faction_id, defending_owner.faction_id)
+                            and not self._are_allies(world_state, attacker.faction_id, defending_owner.faction_id)):
+                        defender = defending_owner
+                    primary_pair = tuple(sorted([attacker.faction_id, defender.faction_id]))
+                    if primary_pair != pair and primary_pair in resolved_pairs:
+                        continue
+                    resolved_pairs.add(primary_pair)
                     if (territory and territory.owner_id == defender.faction_id and
                             attacker.siege_target == location):
                         combat = self._resolve_siege_battle(attacker, defender, territory, world_state)
                     else:
+                        if (self.regional_diplomacy.get("coalition_defense") and territory
+                                and territory.owner_id == defender.faction_id):
+                            support = [a for a in armies if a.location == location and a.total_troops
+                                       and a.faction_id not in (attacker.faction_id, defender.faction_id)
+                                       and self._are_allies(world_state, a.faction_id, defender.faction_id)
+                                       and not self._are_allies(world_state, a.faction_id, attacker.faction_id)]
+                            resolved_pairs.update(tuple(sorted([attacker.faction_id, a.faction_id])) for a in support)
                         combat = self.military_engine.resolve_battle(
                             attacker, defender, location, self.map_engine, self.char_engine,
+                            defender_support=support,
                         )
-                    # A beaten army leaves the hostile city, or surrenders if cut off.
-                    defeated = defender if combat.territory_captured else (
-                        attacker if combat.result in (BattleResult.DEFEAT, BattleResult.DECISIVE_DEFEAT) else None
+                    # A beaten formation leaves the hostile city, or surrenders if cut off.
+                    defeated = [defender, *support] if combat.territory_captured else (
+                        [attacker] if combat.result in (BattleResult.DEFEAT, BattleResult.DECISIVE_DEFEAT) else []
                     )
-                    if defeated and defeated.total_troops:
+                    for formation in defeated:
+                        if not formation.total_troops:
+                            continue
                         retreat = next((tid for tid in sorted(self.map_engine.get_neighbors(location))
-                                        if (world_state.territories[tid].owner_id == defeated.faction_id or
-                                            self._are_allies(world_state, defeated.faction_id, world_state.territories[tid].owner_id))), None)
-                        defeated.siege_target = ""
-                        defeated.garrison_troops = 0
+                                        if (world_state.territories[tid].owner_id == formation.faction_id or
+                                            self._are_allies(world_state, formation.faction_id, world_state.territories[tid].owner_id))), None)
+                        formation.siege_target = ""
+                        formation.garrison_troops = 0
                         if retreat:
-                            defeated.location = retreat
+                            formation.location = retreat
                         else:
-                            remaining = self.military_engine._apply_casualties(defeated, 1.0)
-                            losses = combat.defender_casualties if defeated is defender else combat.attacker_casualties
+                            remaining = self.military_engine._apply_casualties(formation, 1.0)
+                            if formation is attacker:
+                                losses = combat.attacker_casualties
+                            elif formation is defender:
+                                losses = combat.defender_casualties
+                            else:
+                                losses = combat.defender_support_casualties[formation.id]
                             for unit, count in remaining.items():
                                 losses[unit] = losses.get(unit, 0) + count
                     battles.append(combat)
@@ -1360,6 +1409,7 @@ class TurnController:
                     for _army, _casualties in [
                         (attacker, combat.attacker_casualties),
                         (defender, combat.defender_casualties),
+                        *((a, combat.defender_support_casualties[a.id]) for a in support),
                     ]:
                         fid = _army.faction_id
                         _f = world_state.factions.get(fid)

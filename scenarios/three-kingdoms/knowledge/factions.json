@@ -86,9 +86,10 @@
     "description": "汉室宗亲，以仁德取天下。势力代表蜀汉政权，匡扶汉室为旗帜。",
     "capital": "xinye",
     "starting_territories": [
-      "xinye"
+      "xinye",
+      "jiangxia"
     ],
-    "strength": 10000,
+    "strength": 20000,
     "economy": 35,
     "morale": 90,
     "intel_level": 60,
@@ -145,7 +146,7 @@
     "ruler_id": "liubiao",
     "color": "white",
     "npc_only": true,
-    "description": "荆州牧，保境安民。次要势力，不参与AI决策。",
+    "description": "荆州牧，保境安民，与刘备亲近，亦倾向归顺曹操以保存荆州。次要势力，不参与独立AI决策。",
     "capital": "xiangyang",
     "starting_territories": [
       "changsha",
@@ -154,12 +155,11 @@
       "jiangkou",
       "jiangling",
       "wuling",
-      "jiangxia",
       "xiangyang",
       "fancheng",
       "xiling"
     ],
-    "strength": 60000,
+    "strength": 50000,
     "economy": 70,
     "morale": 60,
     "intel_level": 55,

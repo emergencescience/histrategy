@@ -86,9 +86,10 @@ class RuleInterpreter:
         military = selected / "military.yaml"
         if military.is_file():
             with military.open(encoding="utf-8") as handle:
-                march = (yaml.safe_load(handle) or {}).get("quarterly_march")
-            if march:
-                self._rules["quarterly_march"] = march
+                military_rules = yaml.safe_load(handle) or {}
+            for name in ("quarterly_march", "campaign_environment", "regional_diplomacy"):
+                if name in military_rules:
+                    self._rules[name] = military_rules[name]
 
     @staticmethod
     def scenario_root() -> Path:

@@ -403,12 +403,44 @@ class NPCForecast:
                         )
                     ],
                 )
+            pressure = self.rules.get_constant("regional_diplomacy", {}).get("pressure", {})
+            if pressure.get("candidate") == actor:
+                pressure_frontier = [(src, dst) for _, src, dst, fid in frontier
+                                     if fid == self.rules.get_constant("regional_diplomacy")["observer"]
+                                     and dst in pressure["territories"]]
+                if pressure_frontier:
+                    src, dst = max(pressure_frontier, key=lambda pair: (available.get(pair[0], 0), pair))
+                    mobile = available.get(src, 0)
+                    if mobile >= pressure["minimum_troops"]:
+                        yield ("Seek regional submission through military pressure",
+                               [order("attack", source_territory=src, target_territory=dst,
+                                      amount=mobile, unit_type="all")])
+                    elif reserves and src != source:
+                        count, origin = reserves[0]
+                        if origin != src:
+                            yield ("Concentrate mobile troops on the frontier",
+                                   [order("move", source_territory=origin, destination=src,
+                                          amount=count, unit_type="all")])
             friendly = next((fid for _, _, _, fid in reversed(frontier) if own.relations.get(fid, 0) >= 0), None)
             if friendly:
                 yield (
                     "Seek a mutually acceptable alliance",
                     [order("negotiate", target_faction=friendly, action="form_alliance")],
                 )
+        if self.rules.get_constant("regional_diplomacy", {}) and own.allies:
+            # A mobile force can defend the allied corridor facing a common enemy.
+            mobile = {a.location: a.total_troops - a.stationed_garrison for a in world.armies.values()
+                      if a.faction_id == actor and a.total_troops > a.stationed_garrison}
+            allied_fronts = [(src, dst) for src, count in mobile.items() if count > 0
+                             for dst in world.territories[src].neighbors
+                             if world.territories[dst].owner_id in own.allies
+                             and any(own.relations.get(world.territories[n].owner_id, 0) < -20
+                                     for n in world.territories[dst].neighbors)]
+            if allied_fronts:
+                src, dst = max(allied_fronts, key=lambda pair: (mobile[pair[0]], pair))
+                yield ("Reinforce an allied frontier against a common enemy",
+                       [order("move", source_territory=src, destination=dst,
+                              amount=mobile[src], unit_type="all")])
         if city and own.population > own.strength_actual * 5:
             amount = min(1000, int(own.population * 0.01))
             if amount:
@@ -469,6 +501,8 @@ def candidate_strategy_label(title, language):
         "Concentrate mobile troops on the frontier": "向前线集结机动兵力",
         "Exploit an estimated weak hostile position": "进攻据估计较薄弱的敌方阵地",
         "Seek a mutually acceptable alliance": "寻求联盟",
+        "Seek regional submission through military pressure": "进军争取地方归附",
+        "Reinforce an allied frontier against a common enemy": "驰援盟友共同防御",
         "Limited mobilization": "适度扩军",
     }
     return titles.get(title, title)

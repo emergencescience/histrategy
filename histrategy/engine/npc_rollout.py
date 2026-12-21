@@ -131,17 +131,20 @@ class RollingNPCForecast(NPCForecast):
         for army in world.armies.values():
             if army.faction_id == self.rival:
                 strengths[army.location] = strengths.get(army.location, 0) + army.total_troops
+        defended = {self.actor}
+        if self.rules.get_constant("regional_diplomacy", {}):
+            defended.update(actor.allies)
         fronts = sorted(
             (source, target)
             for source in cities
             for target in world.territories[source].neighbors
-            if target in world.territories and world.territories[target].owner_id == self.actor
+            if target in world.territories and world.territories[target].owner_id in defended
         )
         if not fronts:
             return []
         source, target = max(fronts, key=lambda pair: (strengths.get(pair[0], 0), pair))
         defenders = sum(
-            a.total_troops for a in world.armies.values() if a.faction_id == self.actor and a.location == target
+            a.total_troops for a in world.armies.values() if a.faction_id in defended and a.location == target
         )
         available = strengths.get(source, 0) // 2
         if available > max(100, defenders * 1.25) and actor.relations.get(self.rival, 0) < 0:
@@ -182,6 +185,12 @@ class RollingNPCForecast(NPCForecast):
         opening_owned = set(opening.territories)
         territory = len(owned - opening_owned) * (1 + opening.aggression) - 3 * len(opening_owned - owned)
         core_loss = 5 if opening.capital in opening_owned and opening.capital not in owned else 0
+        if self.rules.get_constant("regional_diplomacy", {}):
+            for ally in opening.allies:
+                if ally in world.factions and ally in self.world.factions:
+                    lost = set(self.world.factions[ally].territories) - set(world.factions[ally].territories)
+                    territory -= 2 * len(lost)
+
         deficits = sum(
             m["treasury_unpaid"] / max(1, m["recurring_treasury_due"]) + m["food_unmet"] / max(1, m["food_demand"])
             for m in metrics
@@ -210,6 +219,8 @@ class RollingNPCForecast(NPCForecast):
             "Exploit an estimated weak hostile position",
             "Strengthen the threatened frontier",
             "Recall hostile expeditions",
+            "Seek regional submission through military pressure",
+            "Reinforce an allied frontier against a common enemy",
         }
         # An investment or deployment should be allowed to mature; test the next
         # matching action and one other alternative against the passive continuation.

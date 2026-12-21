@@ -28,8 +28,10 @@ def build_turn_controller(rules, *, rng=None, climate_system=None, strict_action
             ),
             recruitment_rules=RecruitmentRules.from_mapping(rules.get_constant("recruitment")),
             march_rules=rules.get_constant("quarterly_march", {}),
+            campaign_environment=rules.get_constant("campaign_environment", {}),
         ),
         decision_engine=DecisionEngine(), rng=rng, strict_actions=strict_actions,
+        regional_diplomacy=rules.get_constant("regional_diplomacy", {}),
         trace_reconciliation=trace_reconciliation,
     )
 

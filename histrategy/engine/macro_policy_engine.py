@@ -174,22 +174,6 @@ class MacroPolicyEngine:
         year = getattr(baseline, "year", ws.year) if baseline else ws.year
         lines.append(f"## 当前时间\n{year}年{season} | 第{quarter_number}季度\n")
 
-        # ── Historical narrative constraints (soft guidance, not hard blocks) ──
-        if quarter_number <= 2:
-            lines.append("## ⚠️ 历史背景约束 — 请作为NPC决策的重要参考")
-            if quarter_number == 1:
-                lines.append("- 曹操刚定河北，袁绍残部（袁尚、袁谭）及乌桓尚未彻底平定，北方根基未固。")
-                lines.append("- 此时若贸然南下攻击刘备，可能激怒刘表、打草惊蛇，促使荆襄各方提前联合。")
-                lines.append("- 且新野距宛城虽近，但刘备有关羽张飞为将，诸葛亮为辅，非轻易可取。")
-                lines.append("- 历史上曹操在彻底平定河北（207年）后才于208年南征。当前时序尚未到此。")
-                lines.append("- 建议NPC势力以征兵、屯田、外交为主，酝酿战略态势而非仓促开战。")
-            elif quarter_number == 2:
-                lines.append("- 北方局势稍稳但仍需警惕。袁氏残余与乌桓仍有扰动可能。")
-                lines.append("- 曹操可对刘表施加外交压力（diplomacy threaten），试探荆襄态度。")
-                lines.append("- 孙权正巩固江夏新占，不宜两面树敌。可继续整训水师。")
-                lines.append("- 小规模边缘战斗（NPC vs NPC）可以发生，但大规模诸侯之战需审慎。")
-            lines.append("")
-
         lines.append("## 玩家策令")
         lines.append(decision)
         lines.append("")

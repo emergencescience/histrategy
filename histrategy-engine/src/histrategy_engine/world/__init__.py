@@ -384,6 +384,8 @@ class CombatResult:
     defender_commander_captured: bool = False
 
     territory_captured: bool = False
+    defender_support_casualties: dict[str, dict[UnitType, int]] = field(default_factory=dict)
+    defender_support_factions: dict[str, str] = field(default_factory=dict)
 
 
 # ─── Events ────────────────────────────────────────────────────
@@ -448,6 +450,7 @@ class TurnResult:
     resource_changes: dict = field(default_factory=dict)
     battles: list[CombatResult] = field(default_factory=list)
     diplomatic_events: list[dict] = field(default_factory=list)
+    campaign_losses: list[dict] = field(default_factory=list)
     command_outcomes: list[dict] = field(default_factory=list)
     policy_events: list[dict] = field(default_factory=list)
     character_events: list[dict] = field(default_factory=list)

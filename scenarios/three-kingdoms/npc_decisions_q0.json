@@ -4,16 +4,16 @@
   "decisions": {
     "cao": {
       "zh": {
-        "decision_text": "【平定河北】曹操坐镇邺城，北征袁绍残部。袁熙、袁尚逃往辽东，公孙康尚未表态。此时北方未定，不可贸然南下。传令夏侯惇领兵三万进驻许都，整训兵马以固中原。另遣细作南下刺探刘表病况及荆州虚实。大兴屯田于许都、邺城，充实军资——南征可以缓，粮草不可缺。",
+        "decision_text": "【备战南征】河北已定。集中邺城主力南下宛城，整备粮草，准备夺取荆北。荆州有归顺之意，可争取其支持。",
         "commands": [
           {
-            "type": "conscript",
+            "type": "move",
             "params": {
-              "territory": "xuchang",
-              "amount": 5000,
-              "unit_type": "infantry"
+              "source_territory": "ye",
+              "destination": "wancheng",
+              "amount": 60000
             },
-            "reasoning": "北方初定，扩充中原驻军以安人心"
+            "reasoning": "集结南征主力"
           },
           {
             "type": "develop",
@@ -32,16 +32,16 @@
         ]
       },
       "en": {
-        "decision_text": "Cao Cao consolidates power in Ye after pacifying Hebei. Yuan Xi and Yuan Shang have fled to Liaodong — Gongsun Kang has not yet declared allegiance. The north is not fully secured; a southern campaign now would be strategically reckless. Xiahou Dun is ordered to Xuchang with 30,000 troops to drill the central army. Agents are dispatched south to probe Liu Biao's illness and Jingzhou's defenses. Agricultural colonies are expanded at Xuchang and Ye to stockpile grain — the campaign can wait; supplies cannot.",
+        "decision_text": "The north is consolidated. Move the main army from Ye to Wancheng, prepare supplies and advance into northern Jingzhou, which is inclined to submit.",
         "commands": [
           {
-            "type": "conscript",
+            "type": "move",
             "params": {
-              "territory": "xuchang",
-              "amount": 5000,
-              "unit_type": "infantry"
+              "source_territory": "ye",
+              "destination": "wancheng",
+              "amount": 60000
             },
-            "reasoning": "Expand the central garrison to stabilize the newly pacified north"
+            "reasoning": "Assemble the southern expedition"
           },
           {
             "type": "develop",
@@ -62,7 +62,7 @@
     },
     "shu": {
       "zh": {
-        "decision_text": "【三顾茅庐】刘备屯兵新野，深感兵微将寡。闻卧龙诸葛亮有经天纬地之才，亲赴隆中草庐三请。同时命关羽张飞加紧练兵，赵云巡视新野防务。遣孙乾为使赴襄阳，与刘表修好以固后方。",
+        "decision_text": "诸葛亮已辅佐刘备。新野与江夏互为犄角，扩充守军并联孙权共抗曹操。",
         "commands": [
           {
             "type": "recruit",
@@ -81,17 +81,17 @@
             "reasoning": "屯田养民，积蓄实力"
           },
           {
-            "type": "diplomacy",
+            "type": "negotiate",
             "params": {
-              "target_faction": "liubiao",
-              "action": "ally"
+              "target_faction": "wu",
+              "action": "form_alliance"
             },
-            "reasoning": "联刘表共为犄角，稳固后方"
+            "reasoning": "联孙抗曹"
           }
         ]
       },
       "en": {
-        "decision_text": "Liu Bei at Xinye knows his forces are too weak. Hearing of the genius Zhuge Liang, he personally visits his thatched cottage three times to win his service. Guan Yu and Zhang Fei drill the troops while Zhao Yun patrols the borders. Sun Qian is sent to Xiangyang to strengthen ties with Liu Biao.",
+        "decision_text": "Zhuge Liang has joined. Strengthen Xinye and Jiangxia and ally with Sun Quan against Cao Cao.",
         "commands": [
           {
             "type": "recruit",
@@ -110,72 +110,58 @@
             "reasoning": "Develop agriculture to support the people"
           },
           {
-            "type": "diplomacy",
+            "type": "negotiate",
             "params": {
-              "target_faction": "liubiao",
-              "action": "ally"
+              "target_faction": "wu",
+              "action": "form_alliance"
             },
-            "reasoning": "Strengthen ties with Liu Biao for mutual defense"
+            "reasoning": "Build a defensive coalition"
           }
         ]
       }
     },
     "wu": {
       "zh": {
-        "decision_text": "【蓄势江东】孙权继承父兄基业，坐领江东。曹操在北虎视眈眈，江东不可孤立。命周瑜为大都督，在柴桑整训水师。鲁肃巡江防务，并遣使赴新野，与刘备互通声气，共商抗曹大计。张昭坐镇京口稳固后方。",
+        "decision_text": "【联刘抗曹】遣鲁肃与刘备结盟，周瑜率三万江东兵驻江夏协防；留柴桑守军，保护东线。",
         "commands": [
           {
-            "type": "recruit",
-            "params": {
-              "territory": "chaisang",
-              "amount": 5000,
-              "unit_type": "navy"
-            },
-            "reasoning": "扩建柴桑水师基地，以备北来曹军"
-          },
-          {
-            "type": "develop",
-            "params": {
-              "territory": "jianye"
-            },
-            "reasoning": "建业为都城，广积粮草充实府库"
-          },
-          {
-            "type": "diplomacy",
+            "type": "negotiate",
             "params": {
               "target_faction": "shu",
-              "action": "ally"
+              "action": "form_alliance"
             },
-            "reasoning": "遣使至新野，与刘备结盟以共抗曹操"
+            "reasoning": "联刘御曹"
+          },
+          {
+            "type": "move",
+            "params": {
+              "source_territory": "chaisang",
+              "destination": "jiangxia",
+              "amount": 30000
+            },
+            "reasoning": "驰援江夏，守住长江中游"
           }
         ]
       },
       "en": {
-        "decision_text": "Sun Quan rules Jiangdong. Cao Cao's shadow looms in the north; Jiangdong cannot stand alone. Zhou Yu drills the navy at Chaisang. Lu Su inspects the river defenses and sends envoys to Xinye to open talks with Liu Bei on a joint stand against Cao Cao. Zhang Zhao secures the home front at Jianye.",
+        "decision_text": "Seek an alliance with Liu Bei and deploy 30,000 troops from Chaisang to help defend Jiangxia while retaining the home garrison.",
         "commands": [
           {
-            "type": "recruit",
-            "params": {
-              "territory": "chaisang",
-              "amount": 5000,
-              "unit_type": "navy"
-            },
-            "reasoning": "Expand the Chaisang naval base to prepare for Cao Cao's advance"
-          },
-          {
-            "type": "develop",
-            "params": {
-              "territory": "jianye"
-            },
-            "reasoning": "Fill the capital's granaries"
-          },
-          {
-            "type": "diplomacy",
+            "type": "negotiate",
             "params": {
               "target_faction": "shu",
-              "action": "ally"
+              "action": "form_alliance"
             },
-            "reasoning": "Send envoys to Xinye to ally with Liu Bei against Cao Cao"
+            "reasoning": "Coalition against Cao"
+          },
+          {
+            "type": "move",
+            "params": {
+              "source_territory": "chaisang",
+              "destination": "jiangxia",
+              "amount": 30000
+            },
+            "reasoning": "Reinforce the middle Yangtze defense"
           }
         ]
       }
