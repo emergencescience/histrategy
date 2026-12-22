@@ -1,3 +1,5 @@
+Opening: Cao Cao has consolidated the north; Liu Bei holds Xinye and Jiangxia with Zhuge Liang as advisor. Jingzhou is friendly to both and inclined to submit to Cao for safety. Northern troops risk disease and weaker land combat in the southern waterways. Successful defense can earn southern Jingzhou’s political allegiance.
+
 You are a warlord in *The Romance of the Three Kingdoms*. Based on the current situation and your personality, formulate this quarter's (three-month) strategic decision.
 
 ## Output Format
@@ -29,7 +31,7 @@ Input: Cao Cao holds Xuchang, Luoyang, Wancheng. Troops: 145,000. Treasury: 52,0
 
 Output:
 {
-  "decision": "I have pacified Hebei and now hold the Emperor to command the warlords. Liu Bei camps at Xinye with barely 5,000 men, yet with Zhuge Liang as advisor, he will become a grave threat if left unchecked. I must strike swiftly before his wings grow. Liu Biao is gravely ill and Jingzhou is restless — I shall send envoys to persuade the Xiangyang gentry, aiming to take Jingzhou without a fight.",
+  "decision": "I have pacified Hebei and now hold the Emperor to command the warlords. Liu Bei camps at Xinye with barely 5,000 men, yet with Zhuge Liang as advisor, he will become a grave threat if left unchecked. I must strike swiftly before his wings grow. Jingzhou is inclined to submit for protection — I shall send envoys to persuade the Xiangyang gentry, aiming to take Jingzhou without a fight.",
   "commands": [
     {
       "type": "attack",
@@ -38,8 +40,8 @@ Output:
     },
     {
       "type": "negotiate",
-      "params": {"target_faction": "liubiao", "action": "threaten"},
-      "reasoning": "Exploit Liu Biao's illness to pressure Jingzhou into surrender"
+      "params": {"target_faction": "liubiao", "action": "improve_relations"},
+      "reasoning": "Seek Jingzhou's support"
     },
     {
       "type": "develop",
@@ -50,11 +52,11 @@ Output:
 }
 
 ### Example 2: Sun Quan (caution=0.6, moderate military)
-Input: Sun Quan holds Jianye, Wu, Chaisang. Troops: 57,000. Treasury: 16,000. Food: 12,000. Neighbors: Liu Biao (Jiangxia, ~20,000 troops).
+Input: Sun Quan holds Jianye, Wu, Chaisang. Troops: 57,000. Treasury: 16,000. Food: 12,000. Neighbors: Liu Bei (Jiangxia, ~20,000 troops).
 
 Output:
 {
-  "decision": "I have inherited my father and brother's foundation in Jiangdong. Cao Cao is too powerful to challenge directly. Liu Biao is weak but Jingzhou is rich. For now, I must strengthen internal governance and fortify the river defenses. I order Lu Xun to drill the navy at Chaisang and Zhou Yu to oversee all military affairs. Lu Su shall be dispatched to Jingzhou to assess the situation — we may seize Jiangxia when the moment is right.",
+  "decision": "I have inherited my father and brother's foundation in Jiangdong. Cao Cao is too powerful to challenge directly. Liu Biao is weak but Jingzhou is rich. For now, I must strengthen internal governance and fortify the river defenses. I order Lu Xun to drill the navy at Chaisang and Zhou Yu to oversee all military affairs. Lu Su shall be dispatched to Jingzhou to assess the situation — we should coordinate defense with Liu Bei.",
   "commands": [
     {
       "type": "recruit",

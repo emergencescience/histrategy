@@ -11,9 +11,9 @@
 
 （三国初始领土 — 仅供参考。游戏进行中领土会变化，以系统注入的实时数据为准。）
 曹操初始领地: xuchang(许昌), luoyang(洛阳), ye(邺城), wancheng(宛城), changshan(常山), ji(蓟县), puyang(濮阳), beihai(北海), xiapi(下邳)
-刘备初始领地: xinye(新野)
+刘备初始领地: xinye(新野), jiangxia(江夏)
 孙权初始领地: jingkou(京口), jianye(秣陵), wu(吴郡), kuaiji(会稽), chaisang(柴桑), lujiang(庐江)
-刘表初始领地: xiangyang(襄阳), fancheng(樊城), jiangxia(江夏), jiangling(江陵), changsha(长沙), jiangkou(江口)
+刘表初始领地: xiangyang(襄阳), fancheng(樊城), jiangling(江陵), changsha(长沙), jiangkou(江口)
 刘璋初始领地: chengdu(成都), jiangzhou(江州)
 张鲁据汉中: hanshui(汉中)
 修筑城防使用 develop，params.focus=fortification。长期围城使用 attack，params.mode=siege；强攻使用 assault。

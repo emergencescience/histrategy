@@ -635,19 +635,24 @@ class ScenarioLoader:
                 mercy=personality.get("mercy", fd.get("mercy", 0.5)),
             )
 
-        # ── Build allies list from mutual positive relations ──
-        # Relations >= ALLIANCE_THRESHOLD are considered allies.
-        # Alliance is mutual: if nanming→zheng >= 30 AND zheng→nanming >= 30,
-        # both get each other in their allies list.
-        ALLIANCE_THRESHOLD = 20
+        # A scenario can explicitly distinguish friendly relations from a military alliance.
+        # Legacy scenarios retain their mutual-relation inference.
+        explicit_allies = {fid for fid, fd in factions_data.items() if "allies" in fd}
+        for fid in explicit_allies:
+            for other_fid in factions_data[fid]["allies"]:
+                if other_fid in factions and other_fid != fid:
+                    if other_fid not in factions[fid].allies:
+                        factions[fid].allies.append(other_fid)
+                    if fid not in factions[other_fid].allies:
+                        factions[other_fid].allies.append(fid)
         for fid, fs in factions.items():
+            if fid in explicit_allies:
+                continue
             for other_fid, rel in fs.relations.items():
                 other = factions.get(other_fid)
-                if other and rel >= ALLIANCE_THRESHOLD:
-                    other_rel = other.relations.get(fid, 0)
-                    if other_rel >= ALLIANCE_THRESHOLD:
-                        if other_fid not in fs.allies:
-                            fs.allies.append(other_fid)
+                if (other and other_fid not in explicit_allies and rel >= 20
+                        and other.relations.get(fid, 0) >= 20 and other_fid not in fs.allies):
+                    fs.allies.append(other_fid)
 
         return factions
 

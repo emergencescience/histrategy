@@ -18,6 +18,7 @@
 ## Branch and commit discipline
 
 - Check `git branch --show-current` and `git status --short` before editing; use the branch requested for the task.
+- Before starting development, fetch the latest `origin/main` and base the work on it while preserving any existing local changes.
 - Never bypass hooks with `--no-verify`, a disabled hooksPath, or equivalent environment overrides. Fix failures or report the blocker.
 - `.githooks/pre-commit` runs Ruff without auto-fixing and the full pytest suite. Install with `git config core.hooksPath .githooks`. Existing failing tests block commits until fixed; do not remove or skip them merely to commit.
 

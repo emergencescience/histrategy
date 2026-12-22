@@ -384,6 +384,8 @@ class CombatResult:
     defender_commander_captured: bool = False
 
     territory_captured: bool = False
+    defender_support_casualties: dict[str, dict[UnitType, int]] = field(default_factory=dict)
+    defender_support_factions: dict[str, str] = field(default_factory=dict)
 
 
 # ─── Events ────────────────────────────────────────────────────
@@ -448,6 +450,7 @@ class TurnResult:
     resource_changes: dict = field(default_factory=dict)
     battles: list[CombatResult] = field(default_factory=list)
     diplomatic_events: list[dict] = field(default_factory=list)
+    campaign_losses: list[dict] = field(default_factory=list)
     command_outcomes: list[dict] = field(default_factory=list)
     policy_events: list[dict] = field(default_factory=list)
     character_events: list[dict] = field(default_factory=list)
@@ -506,6 +509,7 @@ class WorldState:
     completed_events: list[str] = field(default_factory=list)
     averted_events: list[str] = field(default_factory=list)
     resource_units: dict[str, str] = field(default_factory=dict)
+    pending_regional_submissions: dict[str, dict] = field(default_factory=dict)
 
 
 WORLD_STATE_SNAPSHOT_SCHEMA_VERSION = 1
@@ -659,6 +663,7 @@ def _worldstate_from_dict(self, data: dict) -> None:
     self.scenario = data.get("scenario", "three-kingdoms")
     self.resource_units = data.get("resource_units", {})
     self.player_deviation = data.get("player_deviation", 0.0)
+    self.pending_regional_submissions = data.get("pending_regional_submissions", {})
     self.completed_events = data.get("completed_events", [])
     self.event_history = data.get("event_log", data.get("event_history", []))
 
@@ -820,6 +825,7 @@ def _worldstate_to_dict(self) -> dict:
         "resource_units": self.resource_units,
         "player_deviation": self.player_deviation,
         "completed_events": list(self.completed_events),
+        "pending_regional_submissions": self.pending_regional_submissions,
         "event_log": list(self.event_history),
         "event_history": list(self.event_history),
         "factions": factions_dict,

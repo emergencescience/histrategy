@@ -203,9 +203,10 @@ def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_p
                     "territory": "xuchang", "unit_type": "infantry", "amount": 100,
                 }}]
             elif fid == "wu":
-                orders = [{"type": "move", "params": {
-                    "source_territory": "chaisang", "destination": "jiangxia", "amount": 100,
-                }}]
+                orders = [{"type": "negotiate", "params": {"target_faction": "shu", "action": "form_alliance"}},
+                          {"type": "move", "params": {
+                              "source_territory": "chaisang", "destination": "jiangxia", "amount": 100,
+                          }}]
             slot.submit_decision("Scripted recruitment or allied reinforcement", orders)
         room_manager._persist_npc_decisions(room, slots)
 
@@ -222,8 +223,8 @@ def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_p
         ).json()
         rid = start["game_id"]
         opening_stats = client.get(f"/api/rooms/{rid}/turns").json()["opening_faction_stats"]
-        assert opening_stats["shu"]["troops"] == 10_000
-        assert opening_stats["shu"]["territories"] == 1
+        assert opening_stats["shu"]["troops"] == 20_000
+        assert opening_stats["shu"]["territories"] == 2
         assert opening_stats["shu"]["cultivated_hectares"] > 0
         for quarter in range(1, 5):
             room = room_manager._get_room(rid)

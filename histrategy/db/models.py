@@ -262,6 +262,7 @@ def deserialize_world_state(ws_data: dict) -> WorldState:
     ws.resource_units = dict(ws_data.get("resource_units", {}))
     ws.player_faction_id = ws_data.get("player_faction_id", "")
     ws.player_deviation = ws_data.get("player_deviation", 0.0)
+    ws.pending_regional_submissions = dict(ws_data.get("pending_regional_submissions", {}) or {})
     ws.completed_events = list(ws_data.get("completed_events", []) or [])
     ws.event_history = list(ws_data.get("event_history", ws_data.get("event_log", [])) or [])
 

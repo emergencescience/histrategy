@@ -42,65 +42,28 @@
       ],
       "butterfly_effects": {
         "triggered": [
-          "liubiao_death_208"
+          "jingzhou_southern_campaign_208"
         ],
         "if_averted": "刘备缺乏战略指导，赤壁之战可能失败"
       },
       "status": "historical"
     },
     {
-      "id": "liubiao_death_208",
-      "title": "刘表病亡，曹操南下",
+      "id": "jingzhou_southern_campaign_208",
+      "title": "荆州南征",
       "year": 208,
       "month": 3,
-      "category": "character_death",
-      "description": "荆州牧刘表病逝，次子刘琮继位。曹操趁荆州内乱率大军南下，刘琮举州投降，刘备被迫南逃。",
+      "category": "diplomatic",
+      "description": "曹操平定北方后可南下争取荆州。荆州既亲刘备，也倾向归顺实力强大的曹操。荆南归属随诸侯的实际战绩变化。",
       "participants": [
-        "liubiao",
-        "liucong",
         "caocao",
+        "liubiao",
         "liubei"
       ],
       "gravity": 0.9,
-      "preconditions": {
-        "liubiao_alive": true,
-        "liubiao_faction": "liubiao"
-      },
-      "outcomes": [
-        {
-          "id": "cao_takes_jingzhou",
-          "description": "曹操收编荆州水军，刘备南逃至江夏",
-          "effects": {
-            "jingzhou_owner": "cao",
-            "liubei_location": "jiangkou",
-            "liubiao_dead": true
-          }
-        },
-        {
-          "id": "liucong_resists",
-          "description": "刘琮据守襄阳抵抗，曹操围城",
-          "effects": {
-            "jingzhou_owner": "contested",
-            "liubiao_dead": true
-          }
-        },
-        {
-          "id": "liubei_inherits",
-          "description": "刘表临终托孤刘备，荆州归刘",
-          "effects": {
-            "jingzhou_owner": "liubei",
-            "game_divergence": "high",
-            "liubiao_dead": true
-          }
-        }
-      ],
-      "butterfly_effects": {
-        "triggered": [
-          "changban_208",
-          "red_cliffs_208"
-        ],
-        "if_averted": "荆州格局不变，曹操不会南下，赤壁之战不发生"
-      }
+      "preconditions": {},
+      "outcomes": [],
+      "butterfly_effects": {}
     },
     {
       "id": "changban_208",
@@ -117,7 +80,6 @@
       ],
       "gravity": 0.85,
       "preconditions": {
-        "liubiao_dead": true,
         "caocao_south": true,
         "liubei_fleeing": true
       },

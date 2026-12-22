@@ -8,7 +8,7 @@
   "year": 208,
   "season": "spring",
   "player_faction": "shu",
-  "description": "公元208年春。诸葛亮已出山辅佐刘备，隆中对策初定。曹操彻底平定北方，正于邺城集结大军准备南征；孙权厉兵秣马准备西讨黄祖，大战阴云密布。",
+  "description": "公元208年春。诸葛亮已辅佐刘备，刘备据新野、江夏，孙权雄踞江东。曹操平定北方，准备南征；荆州与刘备交好，亦倾向归顺曹操。",
   "factions": {
     "shu": {
       "name": "刘备",
@@ -16,11 +16,12 @@
       "ruler": "liubei",
       "capital": "xinye",
       "territories": [
-        "xinye"
+        "xinye",
+        "jiangxia"
       ],
-      "treasury": 12000,
-      "food": 12000,
-      "strength": 10000,
+      "treasury": 18000,
+      "food": 18000,
+      "strength": 20000,
       "tax_rate": 0.2,
       "morale_actual": 70,
       "tech_levels": {
@@ -31,7 +32,7 @@
       "relations": {
         "cao": -80,
         "wu": 20,
-        "liubiao": 40,
+        "liubiao": 55,
         "liuzhang": 10
       },
       "personality": {
@@ -43,9 +44,12 @@
         "mercy": 0.95
       },
       "advisor": "zhugeliang",
-      "field_army_location": "xinye",
+      "field_army_location": "jiangxia",
       "morale_baseline": 70,
-      "baseline_tax_rate": 0.2
+      "baseline_tax_rate": 0.2,
+      "allies": [
+        "wu"
+      ]
     },
     "cao": {
       "name": "曹操",
@@ -88,7 +92,7 @@
       "relations": {
         "shu": -80,
         "wu": -30,
-        "liubiao": -20,
+        "liubiao": 55,
         "liuzhang": -10
       },
       "personality": {
@@ -101,7 +105,8 @@
       },
       "field_army_location": "ye",
       "morale_baseline": 80,
-      "baseline_tax_rate": 0.35
+      "baseline_tax_rate": 0.35,
+      "allies": []
     },
     "wu": {
       "name": "孙权",
@@ -144,7 +149,10 @@
       },
       "field_army_location": "chaisang",
       "morale_baseline": 75,
-      "baseline_tax_rate": 0.3
+      "baseline_tax_rate": 0.3,
+      "allies": [
+        "shu"
+      ]
     },
     "liubiao": {
       "name": "刘表",
@@ -158,14 +166,13 @@
         "jiangkou",
         "jiangling",
         "wuling",
-        "jiangxia",
         "xiangyang",
         "fancheng",
         "xiling"
       ],
-      "treasury": 10000,
-      "food": 8000,
-      "strength": 60000,
+      "treasury": 4000,
+      "food": 2000,
+      "strength": 50000,
       "tax_rate": 0.3,
       "morale_actual": 50,
       "is_active_manually": true,
@@ -183,13 +190,14 @@
         "mercy": 0.6
       },
       "relations": {
-        "shu": 40,
-        "cao": -20,
+        "shu": 55,
+        "cao": 55,
         "wu": -10
       },
       "field_army_location": "xiangyang",
       "morale_baseline": 50,
-      "baseline_tax_rate": 0.3
+      "baseline_tax_rate": 0.3,
+      "allies": []
     },
     "liuzhang": {
       "name": "刘璋",
@@ -217,7 +225,8 @@
       },
       "field_army_location": "chengdu",
       "morale_baseline": 55,
-      "baseline_tax_rate": 0.3
+      "baseline_tax_rate": 0.3,
+      "allies": []
     },
     "zhanglu": {
       "name": "张鲁",
@@ -243,7 +252,8 @@
       },
       "field_army_location": "hanshui",
       "morale_baseline": 65,
-      "baseline_tax_rate": 0.25
+      "baseline_tax_rate": 0.25,
+      "allies": []
     }
   },
   "territories": {
@@ -255,22 +265,24 @@
       "terrain": "plains",
       "climate_zone": "central",
       "fertility": 6,
-      "garrison": 3000,
+      "garrison": 5000,
       "fortification": 25,
       "food_income_multiplier": 2.65,
       "tax_income_multiplier": 3.6
     },
     "jiangxia": {
       "name": "江夏",
-      "owner": "liubiao",
+      "owner": "shu",
       "population": 70000,
       "development": 30,
       "terrain": "river",
       "climate_zone": "central",
       "has_river": true,
       "fertility": 7,
-      "garrison": 4500,
-      "fortification": 25
+      "garrison": 6500,
+      "fortification": 25,
+      "tax_income_multiplier": 1.65,
+      "food_income_multiplier": 1.5
     },
     "xuchang": {
       "name": "许昌",
@@ -679,13 +691,7 @@
       "owner": "liuzhang"
     }
   },
-  "initial_events": [
-    {
-      "event_id": "liubiao_death_208",
-      "status": "pending",
-      "trigger_condition": "year >= 208 and liubiao is alive"
-    }
-  ],
+  "initial_events": [],
   "objectives": [
     {
       "id": "survive_cao_invasion",

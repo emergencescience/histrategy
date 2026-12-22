@@ -84,7 +84,7 @@ BUILTIN_CARDS: dict[str, KnowledgeCard] = {
         modern_scholarship="张作耀认为赤壁之战曹操失败的根本原因不是火攻，而是北方士兵不习水战、军中瘟疫流行、以及战略上的轻敌冒进。火攻只是压垮骆驼的最后一根稻草。",
         scholar="张作耀",
         scholar_work="《曹操传》",
-        engine_logic="赤壁触发条件: 曹操占襄阳 + 孙刘各自存活 + 208年冬季。结果由 LLM 根据兵力对比和随机因素推演。",
+        engine_logic="曹军深入南方按季度承担疾疫减员，水网陆军战力下降。孙刘可同城协防，战果由兵力、城防、地形与军队状态共同结算。",
         related_topics=["官渡之战", "夷陵之战", "孙权战略", "周瑜"],
     ),
     "三顾茅庐": KnowledgeCard(

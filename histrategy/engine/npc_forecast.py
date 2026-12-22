@@ -37,6 +37,11 @@ def observation(ws: WorldState, actor: str) -> WorldState:
     own.territories = sorted(tid for tid, city in projected.territories.items() if city.owner_id == actor)
     projected.settled_faction_ids = [actor]
     projected.armies = {aid: army for aid, army in projected.armies.items() if army.faction_id == actor}
+    # A faction can scout its own positions and adjacent strategic corridors.
+    # Foreign armies beyond this front remain aggregate estimates.
+    origins = set(own.territories) | {a.location for a in projected.armies.values() if a.total_troops}
+    visible = origins | {neighbor for tid in origins if tid in ws.territories
+                         for neighbor in ws.territories[tid].neighbors}
     projected.characters = {cid: char for cid, char in projected.characters.items() if char.faction_id == actor}
     opening = (ScenarioLoader(ws.scenario).load_initial_state() or {}).get("factions", {})
     if not isinstance(opening, dict):
@@ -50,6 +55,14 @@ def observation(ws: WorldState, actor: str) -> WorldState:
             "strength_actual", initial.get("strength", len(cities) * 5000)
         )
         estimated = max(0, int(estimate)) if faction.is_active else 0
+        contacts = {}
+        for army in ws.armies.values():
+            if army.faction_id == fid and army.location in visible and army.total_troops:
+                contacts.setdefault(army.location, []).append(army)
+        observed = sum(a.total_troops for armies in contacts.values() for a in armies)
+        hidden_cities = [city for city in cities if city not in visible]
+        remaining = max(0, estimated - observed) if hidden_cities else 0
+        estimated = observed + remaining
         projected.factions[fid] = FactionState(
             id=fid,
             name=faction.name,
@@ -63,22 +76,27 @@ def observation(ws: WorldState, actor: str) -> WorldState:
             morale_actual=faction.morale_estimated,
             treasury=0,
             food=0,
-            allies=[actor] if fid in own.allies else [],
+            allies=sorted(faction.allies),
             relations={actor: own.relations.get(fid, 0)},
         )
-        # Only the last known faction estimate and the public map are used.
-        # Evenly distributed stationary infantry is a declared counterfactual, not intelligence.
-        for index, city in enumerate(cities):
-            amount = estimated // len(cities) + (index < estimated % len(cities))
+        for city, armies in sorted(contacts.items()):
+            units = {}
+            for army in armies:
+                for unit, count in army.units.items():
+                    units[unit] = units.get(unit, 0) + count
+            aid = f"observed-{fid}-{city}"
+            projected.armies[aid] = Army(
+                aid, fid, city, units=units, morale=faction.morale_estimated,
+                garrison_troops=sum(a.stationed_garrison for a in armies),
+            )
+        # Distribute only the unobserved remainder, preserving known concentrations.
+        for index, city in enumerate(hidden_cities):
+            amount = remaining // len(hidden_cities) + (index < remaining % len(hidden_cities))
             if amount:
                 aid = f"estimated-{fid}-{city}"
                 projected.armies[aid] = Army(
-                    aid,
-                    fid,
-                    city,
-                    units={UnitType.INFANTRY: amount},
-                    morale=faction.morale_estimated,
-                    garrison_troops=amount,
+                    aid, fid, city, units={UnitType.INFANTRY: amount},
+                    morale=faction.morale_estimated, garrison_troops=amount,
                 )
         for city in cities:
             territory = projected.territories[city]
@@ -108,6 +126,7 @@ def observation_hash(ws: WorldState, actor: str) -> str:
             "armies",
             "territories",
             "characters",
+            "pending_regional_submissions",
         )
     }
     payload["rules_version"] = rules_version(ws.scenario)
@@ -388,7 +407,8 @@ class NPCForecast:
                     [order("move", source_territory=origin, destination=source, amount=count, unit_type="all")],
                 )
             defenders = sum(
-                a.total_troops for a in world.armies.values() if a.location == target and a.faction_id == enemy
+                a.total_troops for a in world.armies.values() if a.location == target and (a.faction_id == enemy or
+                    a.faction_id in world.factions[enemy].allies and a.faction_id not in own.allies)
             )
             if available.get(source, 0) > max(100, defenders * 1.5) and own.relations.get(enemy, 0) < -30:
                 yield (
@@ -403,12 +423,48 @@ class NPCForecast:
                         )
                     ],
                 )
+            pressure = self.rules.get_constant("regional_diplomacy", {}).get("pressure", {})
+            if pressure.get("candidate") == actor:
+                pressure_frontier = [(src, dst) for _, src, dst, fid in frontier
+                                     if fid == self.rules.get_constant("regional_diplomacy")["observer"]
+                                     and dst in pressure["territories"]]
+                if pressure_frontier:
+                    src, dst = max(pressure_frontier, key=lambda pair: (available.get(pair[0], 0), pair))
+                    mobile = available.get(src, 0)
+                    if mobile >= pressure["minimum_troops"]:
+                        yield ("Seek regional submission through military pressure",
+                               [order("attack", source_territory=src, target_territory=dst,
+                                      amount=mobile, unit_type="all")])
+                    elif reserves and src != source:
+                        count, origin = reserves[0]
+                        if origin != src:
+                            yield ("Concentrate mobile troops on the frontier",
+                                   [order("move", source_territory=origin, destination=src,
+                                          amount=count, unit_type="all")])
             friendly = next((fid for _, _, _, fid in reversed(frontier) if own.relations.get(fid, 0) >= 0), None)
             if friendly:
                 yield (
                     "Seek a mutually acceptable alliance",
                     [order("negotiate", target_faction=friendly, action="form_alliance")],
                 )
+        if self.rules.get_constant("regional_diplomacy", {}) and own.allies:
+            # A mobile force can defend the allied corridor facing a common enemy.
+            mobile = {a.location: a.total_troops - a.stationed_garrison for a in world.armies.values()
+                      if a.faction_id == actor and a.total_troops > a.stationed_garrison}
+            allied_fronts = [(src, dst) for src, count in mobile.items() if count > 0
+                             for dst in world.territories[src].neighbors
+                             if world.territories[dst].owner_id in own.allies
+                             and any(own.relations.get(world.territories[n].owner_id, 0) < -20
+                                     for n in world.territories[dst].neighbors)]
+            if allied_fronts:
+                src, dst = max(allied_fronts, key=lambda pair: (mobile[pair[0]], pair))
+                yield ("Reinforce an allied frontier against a common enemy",
+                       [order("move", source_territory=src, destination=dst,
+                              amount=mobile[src], unit_type="all")])
+        for observer, pending in world.pending_regional_submissions.items():
+            if pending.get("target") == actor and observer in world.factions:
+                yield ("Negotiate regional incorporation",
+                       [order("negotiate", target_faction=observer, action="improve_relations")])
         if city and own.population > own.strength_actual * 5:
             amount = min(1000, int(own.population * 0.01))
             if amount:
@@ -444,7 +500,7 @@ class NPCForecast:
             "rules_version": rules_version(self.scenario),
             "resource_units": self.world.resource_units,
             "assumptions": [
-                "Opponents hold. Their forces are estimated and evenly stationed in public owned cities.",
+                "Opponents hold. Frontline sightings retain local forces and alliances; unseen forces are estimated.",
                 "Normal weather versus one hypothetical drought; actual future weather is unknown.",
             ],
             "candidates": [c.packet() for c in self.candidates],
@@ -469,6 +525,9 @@ def candidate_strategy_label(title, language):
         "Concentrate mobile troops on the frontier": "向前线集结机动兵力",
         "Exploit an estimated weak hostile position": "进攻据估计较薄弱的敌方阵地",
         "Seek a mutually acceptable alliance": "寻求联盟",
+        "Seek regional submission through military pressure": "进军争取地方归附",
+        "Negotiate regional incorporation": "协商接管归附地区",
+        "Reinforce an allied frontier against a common enemy": "驰援盟友共同防御",
         "Limited mobilization": "适度扩军",
     }
     return titles.get(title, title)
@@ -486,4 +545,7 @@ def validate_cached_orders(ws, actor, orders):
     planner = NPCForecast(ws, actor)
     baseline = planner.evaluate("hold", "Continue current policies and rest", [])
     reviewed = planner.evaluate("cached", "Cached orders", orders, baseline)
-    return reviewed if reviewed.eligible else planner.build().select()
+    # A previously prefetched assault can become suicidal when a visible army reinforces the target.
+    doomed = any(battle.get("attacker") == actor and battle.get("result") == "decisive_defeat"
+                 for battle in reviewed.forecasts["normal"]["battles"])
+    return reviewed if reviewed.eligible and not doomed else planner.build().select()

@@ -13,7 +13,16 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from ..settlement_factors import public_support_index, recruitment_factor, recruitment_food_per_unit
-from ..world import Army, BattleResult, CombatResult, Season, TerrainType, Territory, UnitType, WorldState
+from ..world import (
+    Army,
+    BattleResult,
+    CombatResult,
+    Season,
+    TerrainType,
+    Territory,
+    UnitType,
+    WorldState,
+)
 from .march import MarchRules, plan_march
 
 if TYPE_CHECKING:
@@ -95,7 +104,8 @@ class SupplyStatus:
 class MilitaryEngine:
     """Handles recruitment, movement, combat resolution, and supply."""
 
-    def __init__(self, territory_recruitment_rules=None, recruitment_rules=None, march_rules=None):
+    def __init__(self, territory_recruitment_rules=None, recruitment_rules=None, march_rules=None,
+                 campaign_environment=None):
         from ..rules.interpreter import RuleInterpreter
         from .recruitment import RecruitmentRules, TerritoryRecruitmentRules
 
@@ -105,6 +115,7 @@ class MilitaryEngine:
         )
         self.recruitment_rules = recruitment_rules or RecruitmentRules.from_mapping(rules.get_constant("recruitment"))
         self.march_rules = MarchRules(**march_rules) if march_rules else None
+        self.campaign_environment = campaign_environment or {}
 
     # ── Recruitment ──
 
@@ -345,6 +356,28 @@ class MilitaryEngine:
                 speeds.append(UNIT_STATS[unit_type]["speed"])
         return min(speeds) if speeds else 1.0
 
+    def campaign_exposed(self, army: Army, territory: Territory) -> bool:
+        rules = self.campaign_environment
+        return (army.faction_id in rules.get("factions", [])
+                and (territory.id in rules.get("territories", [])
+                     or territory.climate_zone in rules.get("climate_zones", [])))
+
+    def campaign_attrition(self, army: Army, territory: Territory, season: Season) -> int:
+        if not self.campaign_exposed(army, territory):
+            return 0
+        rate = self.campaign_environment.get("seasonal_attrition", {}).get(season.value, 0)
+        return sum(self._apply_casualties(army, rate).values())
+
+    def water_combat_factor(self, army: Army, territory: Territory) -> float:
+        if not self.campaign_exposed(army, territory) or not (
+            territory.terrain_type in (TerrainType.RIVER, TerrainType.WETLAND, TerrainType.COAST)
+            or territory.has_river or territory.has_coast
+        ):
+            return 1.0
+        navy_share = army.units.get(UnitType.NAVY, 0) / max(1, army.total_troops)
+        land_factor = self.campaign_environment.get("water_land_power", 1.0)
+        return land_factor + (1 - land_factor) * navy_share
+
     # ── Battle resolution ──
 
     def resolve_battle(
@@ -354,8 +387,10 @@ class MilitaryEngine:
         location: str,
         map_engine: MapEngine,
         char_engine: CharacterEngine | None = None,
+        defender_support: list[Army] | None = None,
     ) -> CombatResult:
         terrain = map_engine.get_terrain(location)
+        defender_support = defender_support or []
 
         # Calculate base power
         atk_power = self._calculate_power(attacker, is_attack=True, terrain=terrain)
@@ -376,6 +411,17 @@ class MilitaryEngine:
 
         # Only the local owner can use the city walls in an assault.
         territory = map_engine.territories.get(location)
+        if territory:
+            atk_power *= self.water_combat_factor(attacker, territory)
+            def_power *= self.water_combat_factor(defender, territory)
+        for ally in defender_support:
+            power = self._calculate_power(ally, is_attack=False, terrain=terrain)
+            power *= self._aggregate_terrain_mod(ally, location, map_engine, "defense")
+            if char_engine and ally.commander_id:
+                power *= char_engine.get_commander_bonus(ally.commander_id)
+            if territory:
+                power *= self.water_combat_factor(ally, territory)
+            def_power += power
         if territory and territory.owner_id == defender.faction_id:
             def_power *= map_engine.get_fortification_bonus(location)
 
@@ -393,12 +439,13 @@ class MilitaryEngine:
         # against infantry-heavy defenders (historical: Eight Banners vs Ming infantry)
         atk_cav = attacker.units.get(UnitType.CAVALRY, 0)
         atk_total = attacker.total_troops
-        def_cav = defender.units.get(UnitType.CAVALRY, 0)
-        def_total = defender.total_troops
+        def_cav = sum(a.units.get(UnitType.CAVALRY, 0) for a in [defender, *defender_support])
+        def_total = sum(a.total_troops for a in [defender, *defender_support])
         atk_cav_ratio = atk_cav / max(atk_total, 1)
         def_cav_ratio = def_cav / max(def_total, 1)
 
-        if atk_cav_ratio > 0.25 and def_cav_ratio < 0.15:
+        if (atk_cav_ratio > 0.25 and def_cav_ratio < 0.15
+                and (not territory or self.water_combat_factor(attacker, territory) == 1.0)):
             # Cavalry charge against infantry: +30% power
             atk_power *= 1.30
         if atk_cav_ratio > 0.35 and terrain == TerrainType.PLAINS:
@@ -407,7 +454,7 @@ class MilitaryEngine:
 
         # ── Navy vs non-navy coastal advantage ──
         atk_navy = attacker.units.get(UnitType.NAVY, 0)
-        def_navy = defender.units.get(UnitType.NAVY, 0)
+        def_navy = sum(a.units.get(UnitType.NAVY, 0) for a in [defender, *defender_support])
         if atk_navy > 0 and def_navy == 0:
             t = map_engine.territories.get(location)
             if t and (t.has_coast or t.has_river):
@@ -435,15 +482,18 @@ class MilitaryEngine:
         # Apply casualties
         atk_casualties = self._apply_casualties(attacker, atk_loss_pct)
         def_casualties = self._apply_casualties(defender, def_loss_pct)
+        support_losses = {a.id: self._apply_casualties(a, def_loss_pct) for a in defender_support}
 
         # Military morale belongs to the fighting formations, separate from
         # faction public support and its domestic effects.
         if result in (BattleResult.VICTORY, BattleResult.DECISIVE_VICTORY):
             attacker.morale = min(100, attacker.morale + 5)
-            defender.morale = max(0, defender.morale - 8)
+            for formation in [defender, *defender_support]:
+                formation.morale = max(0, formation.morale - 8)
         elif result in (BattleResult.DEFEAT, BattleResult.DECISIVE_DEFEAT):
             attacker.morale = max(0, attacker.morale - 8)
-            defender.morale = min(100, defender.morale + 5)
+            for formation in [defender, *defender_support]:
+                formation.morale = min(100, formation.morale + 5)
 
         territory_captured = result in (BattleResult.DECISIVE_VICTORY, BattleResult.VICTORY)
         if territory and territory.owner_id == defender.faction_id and territory_captured:
@@ -460,6 +510,8 @@ class MilitaryEngine:
             attacker_casualties=atk_casualties,
             defender_casualties=def_casualties,
             territory_captured=territory_captured,
+            defender_support_casualties=support_losses,
+            defender_support_factions={a.id: a.faction_id for a in defender_support},
         )
 
     def _calculate_power(

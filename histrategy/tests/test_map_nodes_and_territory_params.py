@@ -71,7 +71,8 @@ def test_initial_state_lists_new_nodes(initial_state):
     cao = set(factions["cao"]["territories"])
     liubiao = set(factions["liubiao"]["territories"])
     assert {"shouchun", "hefei", "chenliu", "jinyang"} <= cao
-    assert {"guiyang", "lingling", "wuling", "fancheng", "jiangxia", "xiling"} <= liubiao
+    assert {"guiyang", "lingling", "wuling", "fancheng", "xiling"} <= liubiao
+    assert "jiangxia" in factions["shu"]["territories"]
 
 
 def test_initial_state_territories_all_exist(territories):
@@ -153,8 +154,9 @@ def test_loader_gives_cao_the_eastern_anchor():
         assert tid in ws.territories, f"{tid} not in world state"
         assert ws.territories[tid].owner_id == "cao"
     assert {"hefei", "shouchun", "chenliu", "jinyang"} <= set(ws.factions["cao"].territories)
-    for tid in ("guiyang", "lingling", "wuling", "fancheng", "jiangxia", "xiling"):
+    for tid in ("guiyang", "lingling", "wuling", "fancheng", "xiling"):
         assert ws.territories[tid].owner_id == "liubiao"
+    assert ws.territories["jiangxia"].owner_id == "shu"
 
 
 # ── 5. keyword fallback: name boundaries + target position ─────────────────

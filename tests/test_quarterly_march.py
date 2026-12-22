@@ -105,7 +105,7 @@ def test_quarter_budget_prevents_chaining_moves_beyond_ninety_days():
 
 def test_real_scenario_march_metadata_and_receipt():
     world = ScenarioLoader('three-kingdoms').build_world_state('cao')
-    assert world.factions['shu'].treasury == 12000
+    assert world.factions['shu'].treasury == 18000
     controller = EngineServices(scenario=world.scenario).turn_controller
     assert set(world.territories) <= set(controller.military_engine.march_rules.coordinates)
     result = controller.execute_turn(world, [Command('move', {'source_territory': 'ye', 'destination': 'changshan',

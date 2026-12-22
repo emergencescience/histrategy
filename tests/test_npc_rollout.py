@@ -137,3 +137,13 @@ def test_advisor_receives_multi_quarter_forecast(opening, monkeypatch):
     assert "Multi-quarter V2 forecast" in captured[0]
     assert "trajectory_columns" in captured[0]
     assert len(captured) == 1
+
+
+def test_mobilization_stress_can_include_allied_relief(opening):
+    planner = build_strategy_planner(opening, "cao")
+    orders = [{"type": "attack", "params": {"target_territory": "jiangxia"}}]
+    relief = planner._allied_reinforcement(planner.initial, orders)
+    assert relief and relief[0]["faction_id"] == "wu"
+    assert relief[0]["params"]["destination"] == "jiangxia"
+    assert relief[0]["params"]["source_territory"] in opening.territories["jiangxia"].neighbors
+    assert not planner._allied_reinforcement(planner.initial, [])

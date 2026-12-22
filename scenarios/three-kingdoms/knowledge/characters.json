@@ -196,9 +196,9 @@
     "name": "刘表",
     "alias": "景升",
     "title": "刘表",
-    "faction": "liu_biao",
+    "faction": "liubiao",
     "birth": 142,
-    "death": 208,
+    "death": null,
     "personality": ["守成之主", "温和", "犹豫不决"],
     "skills": ["治理", "文化"],
     "description": "荆州牧，据长江天险，坐拥荆襄九郡，但无大志。"

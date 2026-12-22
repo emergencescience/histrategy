@@ -154,3 +154,33 @@ quarterly_march:
     chenliu: [34.72, 114.50]
     jinyang: [37.73, 112.48]
     jingkou: [32.20, 119.45]
+
+# Gameplay calibration for northern troops stationed in the southern climate and
+# middle-Yangtze waterways. Rates are expected quarterly non-combat losses, not
+# historical epidemic counts. Naval units retain their own water capability.
+campaign_environment:
+  factions: [cao]
+  climate_zones: [south]
+  territories: [jiangxia, jiangkou, jiangling, xiling]
+  seasonal_attrition: {spring: 0.03, summer: 0.08, autumn: 0.06, winter: 0.03}
+  water_land_power: 0.55
+
+# One regional diplomatic reaction per opposing pair per quarter. Local troops
+# and land follow a political submission; the faction-level treasury stays put.
+regional_diplomacy:
+  coalition_defense: true
+  observer: liubiao
+  candidates: [shu, cao, wu]
+  defense_locations: [xinye, jiangxia, jiangkou, jiangling, xiling, xiangyang, fancheng,
+                      changsha, guiyang, lingling, wuling]
+  minimum_attacker_losses: 1000
+  relation_shift: 25
+  submission_relation: 75
+  submission_margin: 30
+  submission_territories: [changsha, guiyang, lingling, wuling]
+  pressure:
+    candidate: cao
+    territories: [xiangyang, fancheng, jiangling, jiangkou, xiling]
+    minimum_relation: 50
+    minimum_troops: 8000
+    force_ratio: 1.0

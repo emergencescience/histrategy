@@ -94,16 +94,22 @@ class RollingNPCForecast(NPCForecast):
         opening = (ScenarioLoader(world.scenario).load_initial_state() or {}).get("factions", {})
         if isinstance(opening, list):
             opening = {entry["id"]: entry for entry in opening if "id" in entry}
-        data = opening.get(self.rival, {})
-        # Scale the public scenario opening by the number of currently controlled cities.
-        share = len(faction.territories) / max(1, len(data.get("territories", [])))
-        faction.treasury = max(0, int(data.get("treasury", 0) * share))
-        faction.food = max(0, int(data.get("food", 0) * share))
-        faction.tax_rate = data.get("tax_rate", faction.tax_rate)
-        faction.morale_baseline = faction.morale_actual
-        faction.baseline_tax_rate = faction.tax_rate
-        faction.population_floor = data.get("population", 0) or 0
-        faction.tech_levels = deepcopy(data.get("tech_levels", {}))
+        # Known coalition partners may provide a reinforcing expedition in the stress case.
+        # Use public opening balances for them too, while keeping their economy outside settlement.
+        coalition = {self.rival, *faction.allies} - {self.actor, *world.factions[self.actor].allies}
+        for fid in sorted(coalition):
+            if fid not in world.factions:
+                continue
+            member = world.factions[fid]
+            data = opening.get(fid, {})
+            share = len(member.territories) / max(1, len(data.get("territories", [])))
+            member.treasury = max(0, int(data.get("treasury", 0) * share))
+            member.food = max(0, int(data.get("food", 0) * share))
+            member.tax_rate = data.get("tax_rate", member.tax_rate)
+            member.morale_baseline = member.morale_actual
+            member.baseline_tax_rate = member.tax_rate
+            member.population_floor = data.get("population", 0) or 0
+            member.tech_levels = deepcopy(data.get("tech_levels", {}))
         world.settled_faction_ids = [self.actor, self.rival]
         return world
 
@@ -131,17 +137,20 @@ class RollingNPCForecast(NPCForecast):
         for army in world.armies.values():
             if army.faction_id == self.rival:
                 strengths[army.location] = strengths.get(army.location, 0) + army.total_troops
+        defended = {self.actor}
+        if self.rules.get_constant("regional_diplomacy", {}):
+            defended.update(actor.allies)
         fronts = sorted(
             (source, target)
             for source in cities
             for target in world.territories[source].neighbors
-            if target in world.territories and world.territories[target].owner_id == self.actor
+            if target in world.territories and world.territories[target].owner_id in defended
         )
         if not fronts:
             return []
         source, target = max(fronts, key=lambda pair: (strengths.get(pair[0], 0), pair))
         defenders = sum(
-            a.total_troops for a in world.armies.values() if a.faction_id == self.actor and a.location == target
+            a.total_troops for a in world.armies.values() if a.faction_id in defended and a.location == target
         )
         available = strengths.get(source, 0) // 2
         if available > max(100, defenders * 1.25) and actor.relations.get(self.rival, 0) < 0:
@@ -152,11 +161,39 @@ class RollingNPCForecast(NPCForecast):
             return order("move", source_territory=origin, destination=source, amount=amount, unit_type="all")
         return []
 
+    def _allied_reinforcement(self, world, orders):
+        """Stress-test one nearby, politically eligible relief army if the actor attacks."""
+        if not self.rules.get_constant("regional_diplomacy", {}).get("coalition_defense"):
+            return []
+        for order in orders:
+            if order["type"] != "attack":
+                continue
+            destination = order["params"].get("target_territory")
+            city = world.territories.get(destination)
+            if not city or city.owner_id not in world.factions:
+                continue
+            allies = set(world.factions[city.owner_id].allies) - {self.actor, *world.factions[self.actor].allies}
+            forces = {}
+            for army in world.armies.values():
+                if (army.faction_id in allies and army.location in city.neighbors
+                        and world.territories[army.location].owner_id == army.faction_id):
+                    key = (army.faction_id, army.location)
+                    forces[key] = forces.get(key, 0) + army.total_troops
+            if forces:
+                (fid, origin), count = max(forces.items(), key=lambda item: (item[1], item[0]))
+                if count >= 200:
+                    return [{"type": "move", "faction_id": fid,
+                             "params": {"source_territory": origin, "destination": destination,
+                                        "amount": count // 2, "unit_type": "all"}}]
+        return []
+
     def _advance(self, world, orders, response, weather, depth):
         if not world.factions[self.actor].is_active:
             orders = []
         commands, errors = self.normalize(world, orders)
         opponent = self._opponent_orders(world, response)
+        if response == "mobilize":
+            opponent.extend(self._allied_reinforcement(world, commands))
         next_world, metrics = self.simulate(
             world,
             commands,
@@ -182,6 +219,12 @@ class RollingNPCForecast(NPCForecast):
         opening_owned = set(opening.territories)
         territory = len(owned - opening_owned) * (1 + opening.aggression) - 3 * len(opening_owned - owned)
         core_loss = 5 if opening.capital in opening_owned and opening.capital not in owned else 0
+        if self.rules.get_constant("regional_diplomacy", {}):
+            for ally in opening.allies:
+                if ally in world.factions and ally in self.world.factions:
+                    lost = set(self.world.factions[ally].territories) - set(world.factions[ally].territories)
+                    territory -= 2 * len(lost)
+
         deficits = sum(
             m["treasury_unpaid"] / max(1, m["recurring_treasury_due"]) + m["food_unmet"] / max(1, m["food_demand"])
             for m in metrics
@@ -210,6 +253,9 @@ class RollingNPCForecast(NPCForecast):
             "Exploit an estimated weak hostile position",
             "Strengthen the threatened frontier",
             "Recall hostile expeditions",
+            "Seek regional submission through military pressure",
+            "Negotiate regional incorporation",
+            "Reinforce an allied frontier against a common enemy",
         }
         # An investment or deployment should be allowed to mature; test the next
         # matching action and one other alternative against the passive continuation.
@@ -363,9 +409,9 @@ class RollingNPCForecast(NPCForecast):
             "resource_units": self.world.resource_units,
             "modeled_rival": self.rival,
             "assumptions": [
-                "Opponent armies use public strength estimates; only the modeled bordering rival responds.",
+                "Frontline forces and alliances are visible; unseen forces use public estimates.",
                 "Rival food/treasury are public scenario opening estimates scaled by owned cities.",
-                "Rival holds, mobilizes/attacks if locally advantaged, or develops agriculture each quarter.",
+                "Rival holds, mobilizes/attacks or develops; mobilization may include nearby allied relief.",
                 "Normal weather versus a hypothetical first-quarter drought at the actor's capital.",
                 "Trajectory rows are ordered quarters; cells use trajectory_columns. Identical cases share rows.",
                 "First-quarter screening receipts are shown separately; adverse is omitted when identical.",

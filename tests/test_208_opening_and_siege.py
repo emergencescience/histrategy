@@ -14,9 +14,9 @@ from histrategy.server.api import create_app
 def test_opening_ownership_and_stationed_strength_are_coherent():
     world = ScenarioLoader("three-kingdoms").build_world_state("shu")
     assert world.factions["wu"].capital == "jingkou"
-    assert world.factions["shu"].territories == ["xinye"]
+    assert set(world.factions["shu"].territories) == {"xinye", "jiangxia"}
     assert world.territories["hanshui"].owner_id == "zhanglu"
-    assert world.territories["jiangxia"].owner_id == "liubiao"
+    assert world.territories["jiangxia"].owner_id == "shu"
     assert "nanjun" not in world.territories and "nanchang" not in world.territories
     for fid, faction in world.factions.items():
         armies = [a for a in world.armies.values() if a.faction_id == fid]
@@ -61,7 +61,7 @@ def test_siege_is_persisted_blockaded_and_lifted_on_withdrawal():
     city = world.territories["xinye"]
     assert result.battles and not result.battles[0].territory_captured
     assert city.siege_quarters == 1 and city.siege_food > 0
-    assert world.factions["shu"].food == 0  # all of its remaining grain is isolated in its only city
+    assert world.factions["shu"].food > city.siege_food  # Jiangxia retains its share of faction grain
     stock = city.siege_food
     world = deserialize_world_state(_serialize_world_state(world))
     controller.execute_turn(world, [], world.year, world.turn_number)
@@ -118,7 +118,7 @@ def test_normal_v2_opening_balances_eight_quarters(monkeypatch):
     world = ScenarioLoader("three-kingdoms").build_world_state("shu")
     assert world.resource_units == {"food": "tonne", "treasury": "gram_gold_equivalent"}
     assert world.factions["cao"].treasury == 100_000
-    assert world.factions["shu"].food == 12_000
+    assert world.factions["shu"].food == 18_000
     controller = EngineServices(scenario=world.scenario).turn_controller
     monkeypatch.setattr(controller.domestic_engine.climate, "roll_all",
                         lambda territories, *args: dict.fromkeys(territories, ClimateEvent.NORMAL))
