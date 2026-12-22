@@ -13,6 +13,28 @@ RECEIPT_KEY = "settlement_receipt"
 RECEIPT_SCHEMA = 2
 
 
+def npc_settlement_memory(receipt, faction_id):
+    """Participants know their own battles, exposure losses and public transfers."""
+    receipt = receipt or {}
+    battles = [
+        battle for battle in receipt.get("battles", [])
+        if faction_id in (battle.get("attacker"), battle.get("defender"))
+        or any(row.get("faction") == faction_id for row in battle.get("allied_defender_losses", []))
+    ]
+    diplomacy = [
+        event for event in receipt.get("diplomatic_events", [])
+        if faction_id in (event.get("source"), event.get("target"))
+        or event.get("type") in ("regional_submission", "regional_submission_pending", "regional_submission_cancelled")
+    ]
+    return {
+        "battles": battles,
+        "campaign_losses": [event for event in receipt.get("campaign_losses", [])
+                            if event.get("faction") == faction_id],
+        "territory_changes": receipt.get("captures", []),
+        "diplomatic_events": diplomacy,
+    }
+
+
 def ownership_snapshot(world_state: WorldState) -> dict[str, str]:
     """Return the authoritative territory owner map without inferring missing owners."""
     return {tid: str(getattr(territory, "owner_id", "") or "") for tid, territory in world_state.territories.items()}
@@ -391,6 +413,16 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
             delta = event["relation_delta"]
             lines.append(f"- Regional relations: {observer} toward {candidate} {delta:+d}."
                          if is_en else f"- 地方外交：{observer}对{candidate}的好感{delta:+d}。")
+        elif event["type"] == "regional_submission_pending":
+            owner, candidate = faction_name(event["source"]), faction_name(event["target"])
+            cities = ", ".join(territory_name(tid) for tid in event["territories"])
+            lines.append(f"- Political pledge: {owner}'s {cities} seek incorporation into {candidate}; "
+                         "negotiation remains."
+                         if is_en else f"- 归附意向：{owner}的{cities}愿归附{candidate}，待后续外交接管。")
+        elif event["type"] == "regional_submission_cancelled":
+            owner, candidate = faction_name(event["source"]), faction_name(event["target"])
+            lines.append(f"- Political pledge cancelled: {owner} withdrew its pledge to {candidate}."
+                         if is_en else f"- 归附意向取消：{owner}撤回对{candidate}的归附意向。")
         elif event["type"] == "regional_submission":
             owner, candidate = faction_name(event["source"]), faction_name(event["target"])
             cities = ", ".join(territory_name(tid) for tid in event["territories"])

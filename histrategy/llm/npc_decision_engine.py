@@ -427,13 +427,14 @@ class NPCDecisionEngine:
         if planner is not None:
             from histrategy.parser.territory_catalog import json_schema_response_format
 
-            context = self._build_planning_context(ws, faction_id, faction, turn_memory, planner)
+            context = self._build_planning_context(ws, faction_id, faction, turn_memory, planner, room_id=room_id)
             system_prompt = (
                 "You are the historical faction's strategic ruler. Select exactly one eligible candidate ID "
                 f"from the {planner.horizon}-quarter deterministic forecast. Judge survival, local force feasibility, "
                 "recurring treasury and food, diplomatic goals and actor personality. Maintain a useful "
                 "multi-quarter strategy and correct rejected actions. Compare terminal ranges, worst-case deficits "
                 "and the conditional followups. Only submit the selected candidate's first-quarter orders. "
+                "Use actual battle and disease losses to revise plans after setbacks. Consider enemy allied forces. "
                 "Never claim that forecast results or later actions have already happened. Explain the current "
                 "decision and intended longer-term strategy briefly in "
                 + ("Chinese." if self.language == "zh" else "English.")
@@ -506,7 +507,7 @@ class NPCDecisionEngine:
 
         return decision, commands
 
-    def _build_planning_context(self, ws, faction_id, faction, turn_memory, planner):
+    def _build_planning_context(self, ws, faction_id, faction, turn_memory, planner, *, room_id=""):
         """Public ownership, actor-specific state, and real engine forecasts."""
         from histrategy_engine.policies import active_policy_ids
 
@@ -527,10 +528,28 @@ class NPCDecisionEngine:
         memory = [{"quarter": item.get("quarter", item.get("turn")), "settled": item.get("npc_public_events", []),
                    "own_strategy_intent": item.get("npc_decisions", {}).get(faction_id, ""),
                    "own_submitted_orders": item.get("npc_orders", {}).get(faction_id, []),
-                   "own_outcomes": item.get("npc_command_outcomes", {}).get(faction_id, [])}
+                   "own_outcomes": item.get("npc_command_outcomes", {}).get(faction_id, []),
+                   "actual_settlement": item.get("npc_settlement_memory", {}).get(faction_id, {})}
                   for item in turn_memory[-3:]]
+        # Old rooms have receipts but lack the newer actor-specific memory fields.
+        if room_id and any(not item["actual_settlement"] for item in memory):
+            try:
+                from histrategy.db.models import get_quarter_turns
+                from histrategy.engine.settlement_receipt import RECEIPT_KEY, npc_settlement_memory
+
+                for row in get_quarter_turns(room_id, limit=3):
+                    delta = row.get("macro_delta") or {}
+                    if isinstance(delta, str):
+                        delta = json.loads(delta)
+                    for item in memory:
+                        # Legacy summaries use the post-settlement turn number.
+                        if item["quarter"] == row["quarter_number"] + 1 and not item["actual_settlement"]:
+                            item["actual_settlement"] = npc_settlement_memory(delta.get(RECEIPT_KEY), faction_id)
+            except Exception:
+                logger.debug("Could not recover legacy NPC battle memory", exc_info=True)
         context = json.dumps({"actor_state": own, "public_ownership": public_map,
-                              "neighbor_strength_estimates": estimates, "recent_settled_memory": memory},
+                              "neighbor_strength_estimates": estimates, "recent_settled_memory": memory,
+                              "pending_regional_submissions": ws.pending_regional_submissions},
                              ensure_ascii=False)
         context += military_decision_context(ws, faction_id)
         if self._history_engine is not None:

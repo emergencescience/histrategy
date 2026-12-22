@@ -61,17 +61,19 @@ def settle_submission_pressure(world, rules, move_results):
     return []
 
 
-def settle_regional_diplomacy(world, battles, rules):
+def settle_regional_diplomacy(world, battles, rules, diplomatic_events=()):
     if not rules:
         return []
     observer_id = rules["observer"]
     observer = world.factions.get(observer_id)
     if not observer or not observer.is_active:
+        world.pending_regional_submissions.pop(observer_id, None)
         return []
     candidates = set(rules["candidates"])
     locations = set(rules["defense_locations"])
     events = []
     successful_pairs = set()
+    defense_sites = {}
     for battle in battles:
         defender, loser = battle.defender_id, battle.attacker_id
         if battle.location not in locations or battle.location not in world.territories:
@@ -87,6 +89,7 @@ def settle_regional_diplomacy(world, battles, rules):
                 or sum(battle.attacker_casualties.values()) < rules["minimum_attacker_losses"]):
             continue
         successful_pairs.add((winner, loser))
+        defense_sites.setdefault(winner, battle.location)
 
     # Simultaneous victories in opposing directions offset rather than depend on iteration order.
     shifts = {}
@@ -102,13 +105,48 @@ def settle_regional_diplomacy(world, battles, rules):
         events.append({"type": "regional_influence", "source": observer_id, "target": candidate,
                        "relation_delta": after - before, "relation_after": after})
 
-    # Only a successful defender can earn submission through military protection.
-    for winner in sorted({winner for winner, _ in successful_pairs}):
-        relation = observer.relations.get(winner, 0)
-        rival_relation = max((observer.relations.get(fid, 0) for fid in candidates - {winner}), default=-100)
-        if relation < rules["submission_relation"] or relation - rival_relation < rules["submission_margin"]:
-            continue
-        event = _transfer_region(world, observer_id, winner, rules["submission_territories"])
-        if event:
-            events.append(event)
+    def eligible(candidate):
+        relation = observer.relations.get(candidate, 0)
+        rival = max((observer.relations.get(fid, 0) for fid in candidates - {candidate}), default=-100)
+        return relation >= rules["submission_relation"] and relation - rival >= rules["submission_margin"]
+
+    remaining = [tid for tid in rules["submission_territories"]
+                 if tid in world.territories and world.territories[tid].owner_id == observer_id]
+    pending = world.pending_regional_submissions.get(observer_id)
+    if pending and not remaining:
+        world.pending_regional_submissions.pop(observer_id)
+        pending = None
+    if pending:
+        winner = pending["target"]
+        site = world.territories.get(pending["location"])
+        if (winner not in world.factions or not eligible(winner) or not site
+                or site.owner_id != winner or not world.factions[winner].is_active):
+            world.pending_regional_submissions.pop(observer_id)
+            events.append({"type": "regional_submission_cancelled", "source": observer_id, "target": winner})
+        elif pending["turn"] < world.turn_number:
+            # Require successful diplomatic contact after the pledge and an uncontested base.
+            negotiated = any(e["source"] == winner and e["target"] == observer_id
+                             and e["type"] in ("relations_improved", "alliance_formed", "alliance_maintained")
+                             for e in diplomatic_events)
+            allies = world.factions[winner].allies
+            contested = any(a.location == site.id and a.total_troops
+                            and a.faction_id not in {winner, *allies} for a in world.armies.values())
+            if negotiated and not contested:
+                event = _transfer_region(world, observer_id, winner, rules["submission_territories"])
+                if event:
+                    events.append(event)
+                    if set(event["territories"]) == set(remaining):
+                        world.pending_regional_submissions.pop(observer_id)
+
+    # The successful battle earns a pledge; incorporation is a later diplomatic action.
+    if observer_id not in world.pending_regional_submissions:
+        remaining = [tid for tid in remaining if world.territories[tid].owner_id == observer_id]
+        for winner in sorted(defense_sites):
+            if remaining and eligible(winner):
+                world.pending_regional_submissions[observer_id] = {
+                    "target": winner, "turn": world.turn_number, "location": defense_sites[winner],
+                }
+                events.append({"type": "regional_submission_pending", "source": observer_id,
+                               "target": winner, "territories": remaining})
+                break
     return events

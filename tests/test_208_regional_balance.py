@@ -58,16 +58,27 @@ def test_northern_submission_and_southern_coalition_victory():
     assert world.factions["liubiao"].relations["cao"] == 30
     assert world.factions["shu"].relations["liubiao"] == 80
     assert world.factions["cao"].relations["liubiao"] == 30
-    assert all(world.territories[tid].owner_id == "shu" for tid in ("changsha", "guiyang", "lingling", "wuling"))
+    jingnan = ("changsha", "guiyang", "lingling", "wuling")
+    assert all(world.territories[tid].owner_id == "liubiao" for tid in jingnan)
+    assert any(e["type"] == "regional_submission_pending" for e in winter.diplomatic_events)
+    assert world.pending_regional_submissions["liubiao"]["target"] == "shu"
+    receipt = build_settlement_receipt(world, 4, before, baseline=winter)
+    from histrategy.db.models import _serialize_world_state, deserialize_world_state
+    world = deserialize_world_state(_serialize_world_state(world))
+    following = controller.execute_turn(world, [
+        order("shu", "negotiate", target_faction="liubiao", action="improve_relations"),
+    ], 209, 5)
+    assert any(e["type"] == "regional_submission" for e in following.diplomatic_events)
+    assert all(world.territories[tid].owner_id == "shu" for tid in jingnan)
+    assert not world.pending_regional_submissions
     assert world.territories["jiangxia"].owner_id == "shu"
     assert world.factions["liubiao"].strength_actual == previous["liubiao"] - 7000
     assert world.factions["shu"].strength_actual == previous["shu"] + 7000 - sum(battle.defender_casualties.values())
     for fid in previous:
         assert world.factions[fid].strength_actual == sum(a.total_troops for a in world.armies.values()
                                                          if a.faction_id == fid)
-    receipt = build_settlement_receipt(world, 4, before, baseline=winter)
     rendered = render_receipt_section(receipt, world)
-    assert "水土不服" in rendered and "盟军协防" in rendered and "政治归附" in rendered
+    assert "水土不服" in rendered and "盟军协防" in rendered and "归附意向" in rendered
 
 
 def test_other_scenarios_do_not_inherit_the_three_kingdoms_rules():
@@ -75,3 +86,23 @@ def test_other_scenarios_do_not_inherit_the_three_kingdoms_rules():
         controller = EngineServices(scenario=scenario).turn_controller
         assert not controller.regional_diplomacy
         assert not controller.military_engine.campaign_environment
+
+
+def test_pledge_waits_for_diplomacy_and_is_cancelled_if_the_base_is_lost():
+    from histrategy_engine.turn.regional_diplomacy import settle_regional_diplomacy
+
+    world = ScenarioLoader("three-kingdoms").build_world_state("shu")
+    rules = EngineServices(scenario=world.scenario).turn_controller.regional_diplomacy
+    world.factions["liubiao"].relations.update(shu=80, cao=30)
+    world.pending_regional_submissions["liubiao"] = {"target": "shu", "turn": 1, "location": "jiangxia"}
+    world.turn_number = 2
+    assert not settle_regional_diplomacy(world, [], rules)
+    assert world.pending_regional_submissions["liubiao"]["target"] == "shu"
+    assert world.territories["changsha"].owner_id == "liubiao"
+    world.territories["jiangxia"].owner_id = "cao"
+    events = settle_regional_diplomacy(world, [], rules, [
+        {"type": "relations_improved", "source": "shu", "target": "liubiao"},
+    ])
+    assert events[0]["type"] == "regional_submission_cancelled"
+    assert world.territories["changsha"].owner_id == "liubiao"
+    assert not world.pending_regional_submissions

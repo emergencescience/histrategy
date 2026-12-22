@@ -474,7 +474,9 @@ class TurnController:
                 changes["combat_food_delta"] = delta
                 changes["food_delta"] += delta
 
-        political_events.extend(settle_regional_diplomacy(world_state, battles, self.regional_diplomacy))
+        political_events.extend(settle_regional_diplomacy(
+            world_state, battles, self.regional_diplomacy, diplomatic_events,
+        ))
         # ── Step 7: Domestic execution ──
         command_outcomes = list(move_results)
         command_outcomes.extend({

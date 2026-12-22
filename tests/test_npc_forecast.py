@@ -122,3 +122,45 @@ def test_singleflight_reuses_result_across_concurrent_requests(world, monkeypatc
         results = list(pool.map(lambda _: worker(), range(2)))
     assert results == [("hold", []), ("hold", [])]
     assert len(calls) == 1
+
+
+def test_frontline_intelligence_preserves_foreign_allied_armies(world):
+    from histrategy_engine.world import Army, UnitType, sync_faction_territories
+
+    from histrategy.engine.npc_forecast import observation, validate_cached_orders
+
+    world.territories["xinye"].owner_id = "cao"
+    for tid in ("changsha", "guiyang", "lingling", "wuling"):
+        world.territories[tid].owner_id = "shu"
+    sync_faction_territories(world)
+    world.armies = {
+        "cao_field": Army("cao_field", "cao", "xinye", units={UnitType.INFANTRY: 21000}, garrison_troops=0),
+        "shu_field": Army("shu_field", "shu", "jiangxia", units={UnitType.INFANTRY: 16000}),
+        "wu_relief": Army("wu_relief", "wu", "jiangxia", units={UnitType.NAVY: 22000}),
+        "wu_hidden": Army("wu_hidden", "wu", "kuaiji", units={UnitType.INFANTRY: 15000}),
+    }
+    world.factions["cao"].strength_actual = 21000
+    projected = observation(world, "cao")
+    assert sum(a.total_troops for a in projected.armies.values() if a.location == "jiangxia") == 38000
+    assert "wu" in projected.factions["shu"].allies
+    revised = deepcopy(world)
+    revised.armies["wu_hidden"].units[UnitType.INFANTRY] += 99999
+    assert observation_hash(revised, "cao") == observation_hash(world, "cao")
+    orders = [{"type": "attack", "params": {"source_territory": "xinye",
+                                           "target_territory": "jiangxia", "amount": 21000}}]
+    candidate = NPCForecast(world, "cao").evaluate("old", "Old attack", orders)
+    assert candidate.forecasts["normal"]["battles"][0]["result"] == "decisive_defeat"
+    assert validate_cached_orders(world, "cao", orders).id != "cached"
+
+
+def test_npc_settlement_memory_includes_actual_battle_and_campaign_losses():
+    from histrategy.engine.settlement_receipt import npc_settlement_memory
+
+    battle = {"attacker": "cao", "defender": "shu", "combat_result": "DEFEAT",
+              "attacker_losses": 13623, "allied_defender_losses": [{"faction": "wu", "troops_lost": 2549}]}
+    disease = {"faction": "cao", "territory": "jiangxia", "troops_lost": 1403}
+    receipt = {"battles": [battle], "campaign_losses": [disease]}
+    for fid in ("cao", "shu", "wu"):
+        assert npc_settlement_memory(receipt, fid)["battles"] == [battle]
+    assert npc_settlement_memory(receipt, "cao")["campaign_losses"] == [disease]
+    assert not npc_settlement_memory(receipt, "liuzhang")["battles"]

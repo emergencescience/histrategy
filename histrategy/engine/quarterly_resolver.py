@@ -1138,6 +1138,8 @@ def _build_turn_summary(
         parts.append(narrative_str)
     parts.append(f"→ {events_str}")
 
+    from .settlement_receipt import npc_settlement_memory
+
     return {
         "outcome_summary": " ".join(parts),
         "npc_decisions": {fid: text[:600] for fid, text in all_decisions.items()},
@@ -1146,6 +1148,9 @@ def _build_turn_summary(
             for fid, commands in (results.all_commands or {}).items()
         },
         "npc_public_events": [e.get("title", "") for e in results.history_events[:4]],
+        "npc_settlement_memory": {
+            fid: npc_settlement_memory(results.settlement_receipt, fid) for fid in all_decisions
+        },
         "npc_command_outcomes": {
             fid: [
                 {key: o[key] for key in ("action", "status", "reason", "territory", "amount", "to", "path") if key in o}
