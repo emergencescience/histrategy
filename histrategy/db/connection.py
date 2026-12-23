@@ -252,6 +252,15 @@ CREATE TABLE IF NOT EXISTS game_room (
     updated_at      TEXT DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS operator_audit_log (
+    id              TEXT PRIMARY KEY,
+    actor           TEXT DEFAULT '',
+    action          TEXT NOT NULL,
+    room_ref        TEXT DEFAULT '',
+    created_at      TEXT DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_operator_audit_created ON operator_audit_log(created_at);
+
 CREATE TABLE IF NOT EXISTS npc_decision_cache (
     room_id TEXT NOT NULL REFERENCES game_room(id) ON DELETE CASCADE,
     quarter_number INTEGER NOT NULL,
@@ -386,6 +395,13 @@ CREATE TABLE IF NOT EXISTS event_tracks (
 );
 CREATE INDEX IF NOT EXISTS idx_event_tracks_room ON event_tracks(room_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_event_tracks_event ON event_tracks(event, created_at);
+
+-- Operator analytics creation-window indexes; must stay after table definitions.
+CREATE INDEX IF NOT EXISTS idx_game_room_created_at ON game_room(created_at);
+CREATE INDEX IF NOT EXISTS idx_game_room_scenario_created ON game_room(scenario, created_at);
+CREATE INDEX IF NOT EXISTS idx_quarter_turn_created_at ON quarter_turn(created_at);
+CREATE INDEX IF NOT EXISTS idx_llm_call_log_created_at ON llm_call_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_event_tracks_created_at ON event_tracks(created_at);
 
 CREATE TABLE IF NOT EXISTS council_proposal (
     id TEXT PRIMARY KEY,

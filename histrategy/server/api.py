@@ -25,6 +25,8 @@ import time as _time
 import uuid
 from typing import Any
 
+from fastapi import FastAPI, Request
+
 from histrategy.server.advisor_service import AdvisorRequest, advise_json, stream_advice
 
 _log = _std_logging.getLogger("histrategy.sse")
@@ -96,8 +98,6 @@ def create_app(llm_provider: str | None = None) -> Any:
 
         _detected = _detect_provider()
         _llm_provider = _detected.get("name") or None
-
-    from fastapi import FastAPI
 
     app = FastAPI(
         title="三國志略 API",
@@ -286,7 +286,9 @@ def create_app(llm_provider: str | None = None) -> Any:
             (
                 uuid.uuid4().hex,
                 str(body.get("room_id") or "")[:64],
-                str(body.get("faction_id") or "")[:32],
+                # The web client historically sent "faction"; accept both so
+                # historical event rows keep their faction dimension.
+                str(body.get("faction_id") or body.get("faction") or "")[:32],
                 body.get("quarter_number") if isinstance(body.get("quarter_number"), int) else None,
                 event,
                 max(0, min(text_len, 100000)),
@@ -326,6 +328,65 @@ def create_app(llm_provider: str | None = None) -> Any:
             body.get("turn"),
         )
         return {"ok": True}
+
+    # ── Admin analytics (ADMIN-only, audited, redacted) ────────────────────
+    # Limited to UserRole.ADMIN ("admin" in emergence-orchestrator). Either a
+    # server-side X-Operator-Token matching HISTRATEGY_OPERATOR_TOKEN, or a
+    # trusted-proxy-injected X-User-Id + X-User-Role=admin when the deployment
+    # opts in via HISTRATEGY_OPERATOR_TRUST_PROXY_USER_ID=1 and the direct peer
+    # is loopback/private. Fail closed. See operator_analytics.py.
+    @app.get("/api/operator/histrategy/overview")
+    def api_operator_overview(
+        request: Request,
+        days: int = 30,
+        x_user_id: str = Header(default="", alias="X-User-Id"),
+        x_user_role: str = Header(default="", alias="X-User-Role"),
+        x_operator_token: str = Header(default="", alias="X-Operator-Token"),
+    ):
+        from histrategy.server.operator_analytics import (
+            audit,
+            build_overview,
+            require_admin,
+        )
+
+        actor = require_admin(
+            x_user_id,
+            x_user_role,
+            x_operator_token,
+            (request.client.host if request.client else ""),
+        )
+        audit(actor, "overview", "")
+        return build_overview(days=days)
+
+    @app.get("/api/operator/histrategy/rooms/{room_id}")
+    def api_operator_room(
+        room_id: str,
+        request: Request,
+        x_user_id: str = Header(default="", alias="X-User-Id"),
+        x_user_role: str = Header(default="", alias="X-User-Role"),
+        x_operator_token: str = Header(default="", alias="X-Operator-Token"),
+    ):
+        from fastapi import HTTPException
+
+        from histrategy.server.operator_analytics import (
+            audit,
+            build_room_detail,
+            redact_room_ref,
+            require_admin,
+        )
+
+        actor = require_admin(
+            x_user_id,
+            x_user_role,
+            x_operator_token,
+            (request.client.host if request.client else ""),
+        )
+        detail = build_room_detail(room_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="Room not found")
+        audit(actor, "room_detail", detail["room_ref"])
+        _ = redact_room_ref  # re-exported for callers/tests convenience
+        return detail
 
     # ═══════════════════════════════════════════════════════════
     # Multiplayer Room API (/api/rooms)
