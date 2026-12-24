@@ -46,6 +46,7 @@ Open [the local game room UI](http://127.0.0.1:8080/mp) or [the API docs](http:/
 - To use an OpenAI-compatible endpoint, set `OPENAI_API_BASE`, `OPENAI_API_KEY`, and `OPENAI_API_MODEL` in the server environment.
 - To enable Southern Ming for self-hosting, set `HISTRATEGY_ALLOW_RETIRED_SCENARIOS=1` before starting the server.
 - To use PostgreSQL, install with `'.[web,db]'` in place of `'.[web]'` and set `HISTRATEGY_DATABASE_URL` to the connection URL.
+- For local operator analytics, set `HISTRATEGY_PROXY_KEY` in the server environment and send the same value in `X-Histrategy-Proxy-Key` to `/api/operator/histrategy/overview` or `/api/operator/histrategy/rooms/{room_id}`. No local user ID or role is required; never expose this service key in a public browser client.
 
 ### Run with Docker Compose
 

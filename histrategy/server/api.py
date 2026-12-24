@@ -25,7 +25,7 @@ import time as _time
 import uuid
 from typing import Any
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 
 from histrategy.server.advisor_service import AdvisorRequest, advise_json, stream_advice
 
@@ -329,63 +329,33 @@ def create_app(llm_provider: str | None = None) -> Any:
         )
         return {"ok": True}
 
-    # ── Admin analytics (ADMIN-only, audited, redacted) ────────────────────
-    # Limited to UserRole.ADMIN ("admin" in emergence-orchestrator). Either a
-    # server-side X-Operator-Token matching HISTRATEGY_OPERATOR_TOKEN, or a
-    # trusted-proxy-injected X-User-Id + X-User-Role=admin when the deployment
-    # opts in via HISTRATEGY_OPERATOR_TRUST_PROXY_USER_ID=1 and the direct peer
-    # is loopback/private. Fail closed. See operator_analytics.py.
+    # ── Orchestrator-proxied analytics (game-level aggregates, redacted) ───
+    # ADMIN authorization remains in the Orchestrator. Histrategy only checks
+    # the shared X-Histrategy-Proxy-Key service credential and never consumes
+    # user identity or role headers for these routes.
     @app.get("/api/operator/histrategy/overview")
     def api_operator_overview(
-        request: Request,
         days: int = 30,
-        x_user_id: str = Header(default="", alias="X-User-Id"),
-        x_user_role: str = Header(default="", alias="X-User-Role"),
-        x_operator_token: str = Header(default="", alias="X-Operator-Token"),
+        x_histrategy_proxy_key: str = Header(default="", alias="X-Histrategy-Proxy-Key"),
     ):
-        from histrategy.server.operator_analytics import (
-            audit,
-            build_overview,
-            require_admin,
-        )
+        from histrategy.server.operator_analytics import build_overview, require_proxy_key
 
-        actor = require_admin(
-            x_user_id,
-            x_user_role,
-            x_operator_token,
-            (request.client.host if request.client else ""),
-        )
-        audit(actor, "overview", "")
+        require_proxy_key(x_histrategy_proxy_key)
         return build_overview(days=days)
 
     @app.get("/api/operator/histrategy/rooms/{room_id}")
     def api_operator_room(
         room_id: str,
-        request: Request,
-        x_user_id: str = Header(default="", alias="X-User-Id"),
-        x_user_role: str = Header(default="", alias="X-User-Role"),
-        x_operator_token: str = Header(default="", alias="X-Operator-Token"),
+        x_histrategy_proxy_key: str = Header(default="", alias="X-Histrategy-Proxy-Key"),
     ):
         from fastapi import HTTPException
 
-        from histrategy.server.operator_analytics import (
-            audit,
-            build_room_detail,
-            redact_room_ref,
-            require_admin,
-        )
+        from histrategy.server.operator_analytics import build_room_detail, require_proxy_key
 
-        actor = require_admin(
-            x_user_id,
-            x_user_role,
-            x_operator_token,
-            (request.client.host if request.client else ""),
-        )
+        require_proxy_key(x_histrategy_proxy_key)
         detail = build_room_detail(room_id)
         if detail is None:
             raise HTTPException(status_code=404, detail="Room not found")
-        audit(actor, "room_detail", detail["room_ref"])
-        _ = redact_room_ref  # re-exported for callers/tests convenience
         return detail
 
     # ═══════════════════════════════════════════════════════════

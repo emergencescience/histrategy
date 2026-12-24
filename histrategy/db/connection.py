@@ -116,6 +116,12 @@ def init_db():
                         except Exception as _stmt_err:
                             logger.warning("Schema statement skipped: %s", str(_stmt_err)[:100])
                 conn.commit()
+        # Remove the retired analytics audit store from existing installations.
+        if _IS_SQLITE:
+            conn.execute("DROP TABLE IF EXISTS operator_audit_log")
+        else:
+            with conn.cursor() as cur:
+                cur.execute("DROP TABLE IF EXISTS operator_audit_log")
         # Existing installations need the new lifecycle column as well as new ones.
         with_status = "ALTER TABLE llm_call_log ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'"
         if _IS_SQLITE:
@@ -251,15 +257,6 @@ CREATE TABLE IF NOT EXISTS game_room (
     created_at      TEXT DEFAULT '',
     updated_at      TEXT DEFAULT ''
 );
-
-CREATE TABLE IF NOT EXISTS operator_audit_log (
-    id              TEXT PRIMARY KEY,
-    actor           TEXT DEFAULT '',
-    action          TEXT NOT NULL,
-    room_ref        TEXT DEFAULT '',
-    created_at      TEXT DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_operator_audit_created ON operator_audit_log(created_at);
 
 CREATE TABLE IF NOT EXISTS npc_decision_cache (
     room_id TEXT NOT NULL REFERENCES game_room(id) ON DELETE CASCADE,

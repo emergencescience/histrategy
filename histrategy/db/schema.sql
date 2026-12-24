@@ -24,18 +24,6 @@ CREATE TABLE IF NOT EXISTS game_room (
     updated_at      TEXT DEFAULT ''
 );
 
--- ═══════════════════════════════════════════════════════════
--- operator_audit_log: who viewed the OPERATOR analytics panel
--- ═══════════════════════════════════════════════════════════
-CREATE TABLE IF NOT EXISTS operator_audit_log (
-    id              TEXT PRIMARY KEY,
-    actor           TEXT DEFAULT '',
-    action          TEXT NOT NULL,
-    room_ref        TEXT DEFAULT '',
-    created_at      TEXT DEFAULT ''
-);
-CREATE INDEX IF NOT EXISTS idx_operator_audit_created ON operator_audit_log(created_at);
-
 CREATE TABLE IF NOT EXISTS npc_decision_cache (
     room_id TEXT NOT NULL REFERENCES game_room(id) ON DELETE CASCADE,
     quarter_number INTEGER NOT NULL,
