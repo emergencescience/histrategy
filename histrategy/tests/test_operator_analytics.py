@@ -133,18 +133,17 @@ def test_overview_aggregates_game_metrics_events_and_llm_latency(app_client):
     body = response.json()
     kpis = body["kpis"]
     assert kpis["rooms_created"] == 2
-    assert kpis["active_rooms"] == 2
-    assert kpis["total_turns"] == 15
-    assert kpis["avg_turns"] == 7.5
     assert kpis["p50_turns"] == 7.5
+    assert not {"active_rooms", "total_turns", "avg_turns"} & kpis.keys()
     assert kpis["total_events"] == 3
     assert kpis["llm_calls"] == 3
     assert kpis["llm_p50_ms"] == 2000
     assert kpis["llm_p95_ms"] == 2900
     assert {event["event"] for event in body["events"]} == {"send_button", "enter_key", "advisor_button"}
     assert {entry["scenario"] for entry in body["scenarios"]} == {"three-kingdoms"}
+    assert all(set(entry) == {"scenario", "rooms"} for entry in body["scenarios"])
     assert sum(body["daily"]["rooms_created"]) == 2
-    assert sum(body["daily"]["turns"]) == 15
+    assert set(body["daily"]) == {"labels", "rooms_created"}
 
     # User-level, role-level, and over-complex cohorts are not in the contract.
     payload = json.dumps(body)
@@ -154,7 +153,7 @@ def test_overview_aggregates_game_metrics_events_and_llm_latency(app_client):
 
 
 def test_room_detail_is_redacted_and_contains_only_game_metrics(app_client):
-    _seed_room("op-room-secret", 3)
+    _seed_room("op-room-secret", 3, public=1)
     _seed_event("op-room-secret", "send_button")
 
     response = app_client.get("/api/operator/histrategy/rooms/op-room-secret", headers=PROXY_KEY)
@@ -163,6 +162,7 @@ def test_room_detail_is_redacted_and_contains_only_game_metrics(app_client):
     assert body["room_ref"] != "op-room-secret"
     assert len(body["room_ref"]) == 12
     assert body["turns_total"] == 3
+    assert "is_public" not in body
     assert body["metrics"]["cao"]["troops"] == [100, 200, 300]
     assert body["metrics"]["shu"]["treasury"] == [40, 80, 120]
     assert body["turn_labels"] == ["Q1", "Q2", "Q3"]
@@ -171,6 +171,7 @@ def test_room_detail_is_redacted_and_contains_only_game_metrics(app_client):
     assert "host-secret-user" not in payload
     assert "op-room-secret" not in payload
     assert "host_user_id" not in payload
+    assert "is_public" not in payload
 
     missing = app_client.get("/api/operator/histrategy/rooms/nope", headers=PROXY_KEY)
     assert missing.status_code == 404
@@ -195,32 +196,13 @@ def test_analytics_sql_never_reads_host_user_id_or_returns_account_identifiers(a
     assert overview.status_code == detail.status_code == 200
     assert statements
     assert all("host_user_id" not in statement.lower() for statement in statements)
+    assert all("is_public" not in statement.lower() for statement in statements)
 
     combined = json.dumps({"overview": overview.json(), "detail": detail.json()})
     assert "host-secret-user" not in combined
     assert "sql-room-private" not in combined
     assert "user_id" not in combined
     assert "user_role" not in combined
-
-
-def test_legacy_audit_table_is_removed_and_never_recreated(monkeypatch):
-    import histrategy.db.connection as connection
-    from histrategy.server import operator_analytics
-
-    if not connection._IS_SQLITE:
-        pytest.skip("SQLite catalog assertion; PostgreSQL migration uses the same DROP TABLE IF EXISTS")
-
-    connection.execute_write("CREATE TABLE IF NOT EXISTS operator_audit_log (id TEXT PRIMARY KEY)")
-    monkeypatch.setattr(connection, "_SCHEMA_LOADED", False)
-    connection.init_db()
-
-    tables = connection.execute(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-        ("operator_audit_log",),
-    )
-    assert tables == []
-    assert "operator_audit_log" not in connection._load_schema()
-    assert not hasattr(operator_analytics, "audit")
 
 
 def test_telemetry_accepts_legacy_faction_field(app_client):

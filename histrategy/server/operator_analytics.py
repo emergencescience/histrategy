@@ -80,7 +80,7 @@ def _rows(sql: str, params: tuple = ()) -> list[dict[str, Any]]:
 
 
 def build_overview(days: int = 30) -> dict[str, Any]:
-    """Aggregate room, turn, scenario, event, and server-side LLM metrics."""
+    """Aggregate room, event, and server-side LLM metrics for the UTC window."""
     cutoff, labels = _range_window(days)
 
     room_rows = _rows(
@@ -89,12 +89,6 @@ def build_overview(days: int = 30) -> dict[str, Any]:
         (cutoff,),
     )
     rooms_by_day = {str(row["day"]): int(row["c"]) for row in room_rows}
-    turn_rows = _rows(
-        "SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS c FROM quarter_turn "
-        "WHERE created_at >= ? GROUP BY day",
-        (cutoff,),
-    )
-    turns_by_day = {str(row["day"]): int(row["c"]) for row in turn_rows}
 
     # Deliberately select only game-level room data; never read host_user_id.
     cohort = _rows(
@@ -107,23 +101,15 @@ def build_overview(days: int = 30) -> dict[str, Any]:
     scenario_map: dict[str, dict[str, Any]] = {}
     for row in cohort:
         name = str(row.get("scenario") or "unknown")
-        entry = scenario_map.setdefault(name, {"scenario": name, "rooms": 0, "turns_total": 0})
+        entry = scenario_map.setdefault(name, {"scenario": name, "rooms": 0})
         entry["rooms"] += 1
-        entry["turns_total"] += int(row.get("quarter_number") or 0)
     scenarios = [
         {
             "scenario": entry["scenario"],
             "rooms": entry["rooms"],
-            "avg_turns": _round(entry["turns_total"] / entry["rooms"]) if entry["rooms"] else 0.0,
         }
         for entry in sorted(scenario_map.values(), key=lambda item: item["rooms"], reverse=True)
     ]
-
-    active_rows = _rows(
-        "SELECT COUNT(DISTINCT room_id) AS c FROM quarter_turn WHERE created_at >= ?",
-        (cutoff,),
-    )
-    active_rooms = int(active_rows[0]["c"]) if active_rows else 0
 
     event_rows = _rows(
         "SELECT event, COUNT(*) AS c FROM event_tracks WHERE created_at >= ? "
@@ -165,9 +151,6 @@ def build_overview(days: int = 30) -> dict[str, Any]:
         "generated_at": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
         "kpis": {
             "rooms_created": rooms_created,
-            "active_rooms": active_rooms,
-            "total_turns": sum(turns_by_day.values()),
-            "avg_turns": _round(sum(turn_counts) / rooms_created, 1) if rooms_created else None,
             "p50_turns": _round(_percentile(turn_counts, 50)),
             "total_events": sum(event["count"] for event in events),
             "llm_calls": total_calls,
@@ -178,13 +161,13 @@ def build_overview(days: int = 30) -> dict[str, Any]:
         "daily": {
             "labels": labels,
             "rooms_created": [rooms_by_day.get(day, 0) for day in labels],
-            "turns": [turns_by_day.get(day, 0) for day in labels],
         },
         "scenarios": scenarios,
         "events": events,
         "llm": {"by_type": llm_by_type},
         "notes": [
-            "Room KPIs cover rooms created inside the selected UTC window; active rooms include older rooms.",
+            "Room counts and p50 quarter counts cover rooms created inside the selected UTC window.",
+            "Daily room counts use UTC calendar dates.",
             "LLM latency is server-side llm_call_log.latency_ms for completed calls.",
             "Legacy rows with empty created_at are excluded from ranged queries.",
         ],
@@ -221,9 +204,9 @@ def build_room_detail(room_id: str) -> dict[str, Any] | None:
     """Return a redacted single-room view with numeric game metrics only."""
     from histrategy.db.connection import execute_one
 
-    # Never select host_user_id or another player/account identifier.
+    # Select only room metadata required for game-level analytics; never read host_user_id.
     room = execute_one(
-        "SELECT id, scenario, phase, year, season, quarter_number, is_public, "
+        "SELECT id, scenario, phase, year, season, quarter_number, "
         "created_at, updated_at FROM game_room WHERE id = ?",
         (room_id,),
     )
@@ -263,7 +246,6 @@ def build_room_detail(room_id: str) -> dict[str, Any] | None:
         "season": room.get("season") or "",
         "current_quarter": int(room.get("quarter_number") or 0),
         "turns_total": len(turns),
-        "is_public": bool(int(room.get("is_public") or 0)),
         "created_at": room.get("created_at") or "",
         "updated_at": room.get("updated_at") or "",
         "turn_labels": turn_labels,

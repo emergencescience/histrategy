@@ -173,8 +173,6 @@ CREATE INDEX IF NOT EXISTS idx_event_tracks_room ON event_tracks(room_id, create
 CREATE INDEX IF NOT EXISTS idx_event_tracks_event ON event_tracks(event, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_game_room_created_at ON game_room(created_at);
-CREATE INDEX IF NOT EXISTS idx_game_room_scenario_created ON game_room(scenario, created_at);
-CREATE INDEX IF NOT EXISTS idx_quarter_turn_created_at ON quarter_turn(created_at);
 CREATE INDEX IF NOT EXISTS idx_llm_call_log_created_at ON llm_call_log(created_at);
 CREATE INDEX IF NOT EXISTS idx_event_tracks_created_at ON event_tracks(created_at);
 

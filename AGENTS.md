@@ -22,6 +22,12 @@
 - Never bypass hooks with `--no-verify`, a disabled hooksPath, or equivalent environment overrides. Fix failures or report the blocker.
 - `.githooks/pre-commit` runs Ruff without auto-fixing and the full pytest suite. Install with `git config core.hooksPath .githooks`. Existing failing tests block commits until fixed; do not remove or skip them merely to commit.
 
+## Analytics authorization boundary
+
+- The Orchestrator owns user authentication and ADMIN authorization. Analytics routes must not accept or forward `user_id` or `user_role`; they use only the trusted service-to-service credential and remain game-level.
+- If user-level analytics is ever needed, aggregate, minimize, and anonymize it at the Orchestrator.
+- This principle does not change existing gameplay endpoints, which currently use user context and `host_user_id`; preserve that behavior unless separately reviewed.
+
 ## Referencing files and tests
 
 - Use exact repository-relative file paths and test names in reviews and reports. Avoid nicknames and invented abbreviations for files or test groups.
