@@ -387,6 +387,11 @@ CREATE TABLE IF NOT EXISTS event_tracks (
 CREATE INDEX IF NOT EXISTS idx_event_tracks_room ON event_tracks(room_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_event_tracks_event ON event_tracks(event, created_at);
 
+-- Date-window indexes for ranged analytics queries; keep after table definitions.
+CREATE INDEX IF NOT EXISTS idx_game_room_created_at ON game_room(created_at);
+CREATE INDEX IF NOT EXISTS idx_llm_call_log_created_at ON llm_call_log(created_at);
+CREATE INDEX IF NOT EXISTS idx_event_tracks_created_at ON event_tracks(created_at);
+
 CREATE TABLE IF NOT EXISTS council_proposal (
     id TEXT PRIMARY KEY,
     room_id TEXT NOT NULL REFERENCES game_room(id) ON DELETE CASCADE,

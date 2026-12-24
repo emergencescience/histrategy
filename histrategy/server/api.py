@@ -25,6 +25,8 @@ import time as _time
 import uuid
 from typing import Any
 
+from fastapi import FastAPI
+
 from histrategy.server.advisor_service import AdvisorRequest, advise_json, stream_advice
 
 _log = _std_logging.getLogger("histrategy.sse")
@@ -96,8 +98,6 @@ def create_app(llm_provider: str | None = None) -> Any:
 
         _detected = _detect_provider()
         _llm_provider = _detected.get("name") or None
-
-    from fastapi import FastAPI
 
     app = FastAPI(
         title="三國志略 API",
@@ -286,7 +286,9 @@ def create_app(llm_provider: str | None = None) -> Any:
             (
                 uuid.uuid4().hex,
                 str(body.get("room_id") or "")[:64],
-                str(body.get("faction_id") or "")[:32],
+                # The web client historically sent "faction"; accept both so
+                # historical event rows keep their faction dimension.
+                str(body.get("faction_id") or body.get("faction") or "")[:32],
                 body.get("quarter_number") if isinstance(body.get("quarter_number"), int) else None,
                 event,
                 max(0, min(text_len, 100000)),
@@ -326,6 +328,35 @@ def create_app(llm_provider: str | None = None) -> Any:
             body.get("turn"),
         )
         return {"ok": True}
+
+    # ── Orchestrator-proxied analytics (game-level aggregates, redacted) ───
+    # ADMIN authorization remains in the Orchestrator. Histrategy only checks
+    # the shared X-Histrategy-Proxy-Key service credential and never consumes
+    # user identity or role headers for these routes.
+    @app.get("/api/operator/histrategy/overview")
+    def api_operator_overview(
+        days: int = 30,
+        x_histrategy_proxy_key: str = Header(default="", alias="X-Histrategy-Proxy-Key"),
+    ):
+        from histrategy.server.operator_analytics import build_overview, require_proxy_key
+
+        require_proxy_key(x_histrategy_proxy_key)
+        return build_overview(days=days)
+
+    @app.get("/api/operator/histrategy/rooms/{room_id}")
+    def api_operator_room(
+        room_id: str,
+        x_histrategy_proxy_key: str = Header(default="", alias="X-Histrategy-Proxy-Key"),
+    ):
+        from fastapi import HTTPException
+
+        from histrategy.server.operator_analytics import build_room_detail, require_proxy_key
+
+        require_proxy_key(x_histrategy_proxy_key)
+        detail = build_room_detail(room_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="Room not found")
+        return detail
 
     # ═══════════════════════════════════════════════════════════
     # Multiplayer Room API (/api/rooms)
