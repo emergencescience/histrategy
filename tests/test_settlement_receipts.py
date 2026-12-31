@@ -24,7 +24,6 @@ from histrategy.engine.quarterly_resolver import QuarterlyResolver
 from histrategy.engine.settlement_receipt import RECEIPT_KEY, build_settlement_receipt, receipt_narrative_facts
 from histrategy.engine.state_applier import StateApplier
 from histrategy.llm.narrative import NarrativeEngine
-from histrategy.llm.narrative_context import format_baseline_for_narrative
 from histrategy.server import room_manager
 from histrategy.server.api import create_app
 
@@ -78,61 +77,6 @@ def _battle_world():
         "city": Territory(id="city", name="City", owner_id="defender", neighbors=["home"]),
     }
     return ws
-
-
-def test_vacant_city_occupation_is_distinct_from_combat():
-    from histrategy_engine.map import MapEngine
-    from histrategy_engine.world import BattleResult
-
-    ws = _battle_world()
-    ws.armies["occupier"] = Army(
-        id="occupier", faction_id="attacker", location="city", units={UnitType.INFANTRY: 100}
-    )
-    controller = TurnController(MapEngine(ws.territories), None, None, MilitaryEngine(), None)
-    before = {"home": "attacker", "city": "defender"}
-
-    battles = controller._resolve_all_battles(ws)
-    (occupation,) = battles
-    assert occupation.result is BattleResult.UNOPPOSED_OCCUPATION
-    assert occupation.territory_captured
-    assert ws.territories["city"].owner_id == "attacker"
-    assert not occupation.attacker_casualties and not occupation.defender_casualties
-
-    baseline = SimpleNamespace(battles=battles)
-    receipt = build_settlement_receipt(ws, 1, before, baseline=baseline)
-    assert receipt["battles"][0]["status"] == "unopposed_occupation"
-    assert receipt["casualties"]["troops_lost"] == 0
-    assert receipt["captures"] == [{"territory": "city", "attacker": "attacker", "defender": "defender"}]
-    assert "无抵抗占领" in format_baseline_for_narrative(baseline)
-    report = NarrativeEngine(language="zh").generate_global_narrative(ws, {}, baseline, settlement_receipt=receipt)
-    assert "无抵抗占领" in report
-    assert "已记录战损" not in report
-
-    # The occupation still occurred if another faction reclaimed the city this quarter.
-    ws.territories["city"].owner_id = "defender"
-    reversed_receipt = build_settlement_receipt(ws, 1, before, baseline=baseline)
-    assert not reversed_receipt["captures"]
-    assert not reversed_receipt["failed_captures"]
-    assert reversed_receipt["battles"][0]["status"] == "unopposed_occupation"
-
-
-def test_room_turns_labels_new_and_legacy_occupations(client):
-    room_id = _start(client)
-    legacy = {"battle_id": "occupation-city-1", "location": "city", "result": "victory",
-              "attacker_id": "shu", "defender_id": "cao", "territory_captured": True}
-    new = dict(legacy, battle_id="occupation-city-2", result="unopposed_occupation")
-    without_casualties = dict(legacy, battle_id="battle_city", attacker_casualties={}, defender_casualties={})
-    models.save_quarter_turn(room_id, 1, 207, "春", {}, baseline_result={"battles": [legacy, without_casualties]})
-    models.save_quarter_turn(room_id, 2, 207, "夏", {}, baseline_result={"battles": [new]})
-
-    response = client.get(f"/api/rooms/{room_id}/turns")
-    assert response.status_code == 200
-    turns = {turn["quarter_number"]: turn for turn in response.json()["turns"]}
-    for quarter in (1, 2):
-        assert turns[quarter]["settlement"]["unopposed_occupations"] == [
-            {"territory": "city", "attacker": "shu", "defender": "cao"}
-        ]
-    assert json.loads(models.get_quarter_turns(room_id)[1]["baseline_result"])["battles"][0]["result"] == "victory"
 
 
 @pytest.mark.parametrize("strength,captured", [(100000, True), (100, False)])

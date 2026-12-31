@@ -9,8 +9,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from histrategy.engine.settlement_receipt import is_unopposed_occupation
-
 if TYPE_CHECKING:
     from histrategy_engine.world import WorldState
 
@@ -26,15 +24,12 @@ def format_baseline_for_narrative(baseline, ws: WorldState | None = None) -> str
     # ── Battles (with territory changes) ──
     battles = _safe_attr(baseline, "battles", [])
     if battles:
-        lines.append("### 本季战事与占领 (Battles and Occupations — authoritative)")
+        lines.append("### 本季战事 (Actual Battles — authoritative)")
         for b in battles:
             # Normalize attributes (CombatResult or dict)
             atk = _safe_attr(b, "attacker_id", _safe_dict(b, "attacker_id", "?"))
             dfd = _safe_attr(b, "defender_id", _safe_dict(b, "defender_id", "?"))
             loc = _safe_attr(b, "location", _safe_dict(b, "location", "?"))
-            if is_unopposed_occupation(b):
-                lines.append(f"- 无抵抗占领：{loc}：{dfd or '无主'} → {atk}")
-                continue
             result = _safe_attr(b, "result", _safe_dict(b, "result", "?"))
             captured = _safe_attr(b, "territory_captured", _safe_dict(b, "territory_captured", False))
             atk_loss = _format_casualties(_safe_attr(b, "attacker_casualties", _safe_dict(b, "attacker_casualties", {})))

@@ -74,7 +74,6 @@ class UnitType(Enum):
 class BattleResult(Enum):
     DECISIVE_VICTORY = "decisive_victory"
     VICTORY = "victory"
-    UNOPPOSED_OCCUPATION = "unopposed_occupation"
     DRAW = "draw"
     DEFEAT = "defeat"
     DECISIVE_DEFEAT = "decisive_defeat"
