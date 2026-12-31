@@ -404,4 +404,21 @@ CREATE TABLE IF NOT EXISTS council_proposal (
     commands TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS advisor_request (
+    id TEXT PRIMARY KEY,
+    room_id TEXT NOT NULL REFERENCES game_room(id) ON DELETE CASCADE,
+    faction_id TEXT NOT NULL,
+    quarter_number INTEGER NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('council', 'query')),
+    lang TEXT NOT NULL,
+    goal TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'started' CHECK (status IN ('started', 'completed', 'failed', 'cancelled')),
+    analysis_markdown TEXT,
+    plans TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_advisor_request_room_quarter
+    ON advisor_request(room_id, quarter_number, created_at);
 """

@@ -38,8 +38,12 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
     connection.init_db()
     connection.execute_write("INSERT INTO game_room (id) VALUES (?)", ("advisor-test",))
     calls = []
+    raw_goal = f"  {goal}\n" if goal else ""
 
     def provider(request):
+        assert connection.execute("SELECT goal, status FROM advisor_request") == [
+            {"goal": raw_goal, "status": "started"}
+        ]
         pending = connection.execute("SELECT status, call_type FROM llm_call_log")
         assert pending == [{"status": "started", "call_type": "advisor"}]
         payload = json.loads(request.content)
@@ -83,7 +87,7 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
                 json={
                     "faction_id": "shu",
                     "lang": "zh",
-                    "goal": goal,
+                    "goal": raw_goal,
                 },
             ) as response:
                 assert response.status_code == 200
@@ -92,6 +96,9 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
         assert frames[-1] == "[DONE]"
         assert len(calls) == 1 and calls[0]["stream"] is True
         decoded = [json.loads(frame) for frame in frames[:-1]]
+        (request,) = connection.execute("SELECT * FROM advisor_request")
+        assert (request["room_id"], request["faction_id"], request["quarter_number"]) == ("advisor-test", "shu", 7)
+        assert (request["goal"], request["lang"], request["mode"]) == (raw_goal, "zh", "council")
         if not provider_fails and not invalid:
             text_chunks = [frame for frame in decoded if isinstance(frame, str)]
             assert "".join(text_chunks) == proposal_payload(goal)["analysis_markdown"]
@@ -107,11 +114,22 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
                 assert structured["custom"] is None
             saved = connection.execute("SELECT * FROM council_proposal")
             assert len(saved) == 2
+            assert request["status"] == "completed"
+            assert request["analysis_markdown"] == "".join(text_chunks)
+            plans = json.loads(request["plans"])
+            assert [plan["tier"] for plan in plans] == ["top", "custom" if goal else "bottom"]
+            for plan in plans:
+                proposal = next(p for p in saved if p["id"] == plan["suggestion_id"])
+                assert plan["title"] == proposal["title"]
+                assert plan["decision"] == proposal["decision"]
+                assert plan["commands"] == json.loads(proposal["commands"])
             assert structured["strategies"][0]["suggestion_id"] in {p["id"] for p in saved}
             assert json.loads(saved[0]["commands"])[0]["type"] in {"develop", "defend"}
         if provider_fails or invalid:
             assert not connection.execute("SELECT * FROM council_proposal")
             assert any(isinstance(frame, dict) and "error" in frame for frame in decoded)
+            assert request["status"] == "failed"
+            assert request["plans"] is None
         assert not any(isinstance(frame, dict) and frame.get("type") == "parsed_commands" for frame in decoded)
         logs = connection.execute("SELECT call_type, faction_id, quarter_number, error, status FROM llm_call_log")
         assert len(logs) == 1

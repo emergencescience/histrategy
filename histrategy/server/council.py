@@ -11,6 +11,7 @@ import uuid
 from jsonschema import ValidationError, validate
 
 from histrategy.db.connection import execute_one, execute_write, transaction
+from histrategy.db.models import finish_advisor_request
 from histrategy.parser.intent import IntentParser, _intent_orders_schema, _uses_v2_actions
 from histrategy.parser.territory_catalog import json_schema_response_format, load_territory_catalog
 from histrategy.server.json_markdown import MarkdownFieldDecoder, unique_json_object
@@ -167,7 +168,7 @@ def checked_commands(commands, room, faction_id, *, tier=None):
     return result
 
 
-def generate_proposals(advisor, room, faction_id, local_state, personality, query, goal):
+def generate_proposals(advisor, room, faction_id, local_state, personality, query, goal, *, request_id=None):
     """Yield decoded Markdown previews, then persist and publish validated choices."""
     goal = goal.strip()
     schema = proposal_schema(room)
@@ -337,6 +338,7 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
         raise ValueError("World changed while the council was deliberating; ask again")
     plans = [{**p, "commands": verified[p["tier"]], "suggestion_id": str(uuid.uuid4())}
              for p in data["plans"]]
+    plans.sort(key=lambda p: expected.index(p["tier"]))
     with transaction():
         for p in plans:
             execute_write(
@@ -346,8 +348,11 @@ def generate_proposals(advisor, room, faction_id, local_state, personality, quer
                 (p["suggestion_id"], room.id, faction_id, quarter, snapshot, p["tier"], p["title"],
                  p["decision"], json.dumps(p["commands"], ensure_ascii=False)),
             )
+        if request_id is not None and not finish_advisor_request(
+            request_id, "completed", analysis=analysis, plans=plans,
+        ):
+            raise ValueError("Advisor request is no longer active")
     strategies = [p for p in plans if p["tier"] != "custom"]
-    strategies.sort(key=lambda p: expected.index(p["tier"]))
     custom = next((p for p in plans if p["tier"] == "custom"), None)
     if advisor._language == "zh":
         labels = {"top": "军师建议" if goal else "偏进取的策略", "bottom": "偏保守的策略"}
