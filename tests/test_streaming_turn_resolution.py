@@ -262,7 +262,32 @@ def test_read_only_question_has_no_proposals_or_world_changes(client, monkeypatc
     }).text
     assert "粮草充足" in frames and "[DONE]" in frames
     assert not connection.execute("SELECT * FROM council_proposal WHERE room_id=?", (room_id,))
+    (request,) = connection.execute("SELECT * FROM advisor_request WHERE room_id=?", (room_id,))
+    assert request["mode"] == "query" and request["goal"] == "粮草够吗？"
+    assert request["status"] == "completed" and request["plans"] is None
+    assert request["analysis_markdown"] == "粮草充足，可先休养。可以问策后再决定。"
     assert state_hash(room_manager._get_room(room_id)) == before
+
+
+def test_closed_advisor_stream_keeps_input_without_partial_output(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from histrategy.server.advisor_service import AdvisorRequest, stream_advice
+
+    room_id = _start(client)
+    monkeypatch.setattr("histrategy.llm.adapter.LLMAdapter", lambda: SimpleNamespace(is_available=True))
+    monkeypatch.setattr(
+        "histrategy.llm.advisor.StrategicAdvisor.advise_player_stream",
+        lambda *args, **kwargs: iter(["先休养。" * 20]),
+    )
+    advice = stream_advice(room_id, AdvisorRequest(mode="query", goal="如何恢复粮草？"))
+    try:
+        assert isinstance(next(advice), str)
+    finally:
+        advice.close()
+    assert connection.execute(
+        "SELECT goal, status, analysis_markdown, plans FROM advisor_request WHERE room_id=?", (room_id,)
+    ) == [{"goal": "如何恢复粮草？", "status": "cancelled", "analysis_markdown": None, "plans": None}]
 
 
 def test_sun_quan_council_to_chronicle(client, monkeypatch):
@@ -335,3 +360,20 @@ def test_json_and_sse_advisor_share_model_prompts_and_persist_proposals(client, 
     assert result["strategies"][0]["command"] == frame["strategies"][0]["command"]
     assert result["strategies"][0]["suggestion_id"] != frame["strategies"][0]["suggestion_id"]
     assert len(connection.execute("SELECT * FROM council_proposal WHERE room_id=?", (room,))) == 4
+    requests = connection.execute(
+        "SELECT id, goal, status, plans FROM advisor_request WHERE room_id=? AND quarter_number=1 ORDER BY created_at",
+        (room,),
+    )
+    assert len(requests) == 2 and requests[0]["id"] != requests[1]["id"]
+    for request, output in zip(requests, (result, frame), strict=True):
+        assert request["goal"] == "Defend" and request["status"] == "completed"
+        assert json.loads(request["plans"])[1]["suggestion_id"] == output["custom"]["suggestion_id"]
+
+    # A request and its two selectable plans must become visible together.
+    monkeypatch.setattr("histrategy.server.council.finish_advisor_request", lambda *args, **kwargs: False)
+    failure = client.post(f"/api/rooms/{room}/advisor", json=body).json()
+    assert not failure["ok"]
+    assert len(connection.execute("SELECT id FROM council_proposal WHERE room_id=?", (room,))) == 4
+    assert connection.execute(
+        "SELECT goal, plans FROM advisor_request WHERE room_id=? AND status='failed'", (room,)
+    ) == [{"goal": "Defend", "plans": None}]

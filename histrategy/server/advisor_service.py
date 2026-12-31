@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
+from contextlib import closing
 from dataclasses import dataclass
 from typing import Any, Literal
 
 from pydantic import BaseModel
+
+from histrategy.db.models import finish_advisor_request, start_advisor_request
 
 _log = logging.getLogger("histrategy.sse")
 
@@ -168,13 +171,14 @@ def advise_json(room_id: str, request: AdvisorRequest) -> dict:
     """Collect the same validated events as SSE into a single JSON response."""
     chunks = []
     result = {}
-    for event in stream_advice(room_id, request):
-        if isinstance(event, str):
-            chunks.append(event)
-        elif "error" in event:
-            return {"ok": False, "error": event["error"]}
-        elif event.get("type") == "strategies":
-            result = event
+    with closing(stream_advice(room_id, request)) as events:
+        for event in events:
+            if isinstance(event, str):
+                chunks.append(event)
+            elif "error" in event:
+                return {"ok": False, "error": event["error"]}
+            elif event.get("type") == "strategies":
+                result = event
     if request.mode == "council" and not result:
         return {"ok": False, "error": "Council response missing validated proposals"}
     # Keep the legacy multiplayer UI's suggestions field as a presentation alias.
@@ -203,8 +207,15 @@ def stream_advice(room_id: str, request: AdvisorRequest):
     from histrategy.server.council import generate_proposals
     from histrategy.server.text_stream import buffered_events, buffered_text
 
+    request_id = None
+    completed = False
+    failure_status = "failed"
     try:
         ctx = prepare_advisor(room_id, request)
+        request_id = start_advisor_request(
+            ctx.room.id, ctx.faction_id, ctx.room.quarter_number + 1,
+            request.mode, ctx.advisor._language, request.goal,
+        )
         if not ctx.available:
             raise AdvisorRequestError("LLM not available")
         goal = request.goal.strip()
@@ -213,16 +224,32 @@ def stream_advice(room_id: str, request: AdvisorRequest):
                 "\nAnswer this question only. Do not issue orders or produce selectable strategies. "
                 "This conversation cannot change world state."
             )
-            yield from buffered_text(
+            chunks = []
+            with closing(buffered_text(
                 ctx.advisor.advise_player_stream(ctx.local_state, ctx.personality, question)
-            )
+            )) as answer:
+                for text in answer:
+                    chunks.append(text)
+                    yield text
+            finish_advisor_request(request_id, "completed", analysis="".join(chunks))
         else:
             query = council_query(ctx.advisor._language, goal)
             yield from buffered_events(generate_proposals(
-                ctx.advisor, ctx.room, ctx.faction_id, ctx.local_state, ctx.personality, query, goal
+                ctx.advisor, ctx.room, ctx.faction_id, ctx.local_state, ctx.personality, query, goal,
+                request_id=request_id,
             ))
+        completed = True
+    except GeneratorExit:
+        failure_status = "cancelled"
+        raise
     except AdvisorRequestError as exc:
         yield {"error": str(exc)}
     except Exception:
         _log.exception("Council proposal generation failed")
         yield {"error": "Council unavailable or proposal invalid; please ask again"}
+    finally:
+        if request_id is not None and not completed:
+            try:
+                finish_advisor_request(request_id, failure_status)
+            except Exception:
+                _log.exception("Could not finalize advisor request %s", request_id)

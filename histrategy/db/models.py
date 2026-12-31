@@ -510,6 +510,28 @@ def save_quarter_turn(
     return turn_id
 
 
+def start_advisor_request(room_id: str, faction_id: str, quarter_number: int, mode: str, lang: str, goal: str) -> str:
+    """Save the API input before calling the advisor."""
+    request_id = str(uuid.uuid4())
+    execute_write(
+        """INSERT INTO advisor_request (id, room_id, faction_id, quarter_number, mode, lang, goal, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (request_id, room_id, faction_id, quarter_number, mode, lang, goal, datetime.now(timezone.utc).isoformat()),
+    )
+    return request_id
+
+
+def finish_advisor_request(
+    request_id: str, status: str, *, analysis: str | None = None, plans: list[dict] | None = None,
+) -> bool:
+    """Update a request once, including its final validated output when available."""
+    return bool(execute_write(
+        """UPDATE advisor_request SET status = ?, analysis_markdown = ?, plans = ?
+           WHERE id = ? AND status = 'started'""",
+        (status, analysis, json_dumps(plans) if plans is not None else None, request_id),
+    ))
+
+
 def get_quarter_token_usage(room_id: str, quarter_number: int) -> dict | None:
     """Aggregate audited model usage, including deferred calls that have finished."""
     usage = execute_one(
