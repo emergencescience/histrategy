@@ -1300,7 +1300,7 @@ class TurnController:
                     from ..world import sync_faction_territories
 
                     battles.append(CombatResult(f"occupation-{location}-{world_state.turn_number}", location,
-                                                attacker.faction_id, city.owner_id, BattleResult.VICTORY,
+                                                attacker.faction_id, city.owner_id, BattleResult.UNOPPOSED_OCCUPATION,
                                                 territory_captured=True))
                     winner = world_state.factions.get(attacker.faction_id)
                     loser = world_state.factions.get(city.owner_id)

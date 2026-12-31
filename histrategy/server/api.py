@@ -650,6 +650,7 @@ def create_app(llm_provider: str | None = None) -> Any:
             get_quarter_turns,
             get_turn_deltas,
         )
+        from histrategy.engine.settlement_receipt import is_unopposed_occupation
         from histrategy.server.room_manager import _get_faction_names, _get_room
 
         raw_turns = get_quarter_turns(room_id, limit=max(1, min(limit, 10000)))
@@ -738,6 +739,13 @@ def create_app(llm_provider: str | None = None) -> Any:
 
             macro = _safe_json_loads(row.get("macro_delta")) or {}
             receipt = macro.get("settlement_receipt") if isinstance(macro, dict) else None
+            baseline = _safe_json_loads(row.get("baseline_result"))
+            battles = baseline.get("battles") if isinstance(baseline, dict) else None
+            occupations = [
+                {"territory": battle["location"], "attacker": battle["attacker_id"], "defender": battle["defender_id"]}
+                for battle in (battles or [])
+                if isinstance(battle, dict) and is_unopposed_occupation(battle)
+            ]
             if isinstance(receipt, dict):
                 from histrategy_engine.policies import POLICY_CATALOG
 
@@ -760,6 +768,8 @@ def create_app(llm_provider: str | None = None) -> Any:
                     "captures": receipt.get("captures", []),
                     "policy_events": policy_events,
                 }
+            if occupations:
+                turn.setdefault("settlement", {})["unopposed_occupations"] = occupations
 
             # Merge faction stats — only if not already present from turn save
             # (V3 _extract_state_changes now embeds faction_stats directly)

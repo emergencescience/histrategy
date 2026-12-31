@@ -6,6 +6,8 @@ from collections import Counter
 from copy import deepcopy
 from typing import TYPE_CHECKING
 
+from histrategy_engine.world import BattleResult
+
 if TYPE_CHECKING:
     from histrategy_engine.world import WorldState
 
@@ -44,6 +46,18 @@ def _battle_value(battle, key, default=None):
     return battle.get(key, default) if isinstance(battle, dict) else getattr(battle, key, default)
 
 
+def is_unopposed_occupation(battle) -> bool:
+    result = _battle_value(battle, "result")
+    if result in (BattleResult.UNOPPOSED_OCCUPATION, BattleResult.UNOPPOSED_OCCUPATION.value):
+        return True
+    # Older turns stored the generic victory enum with an occupation-specific ID.
+    return (
+        result in (BattleResult.VICTORY, BattleResult.VICTORY.value, BattleResult.VICTORY.name)
+        and _battle_value(battle, "territory_captured") is True
+        and str(_battle_value(battle, "battle_id", "")).startswith("occupation-")
+    )
+
+
 def build_settlement_receipt(
     world_state: WorldState,
     quarter_turn: int,
@@ -65,6 +79,7 @@ def build_settlement_receipt(
         attacker = str(getattr(combat, "attacker_id", "") or "")
         defender = str(getattr(combat, "defender_id", "") or before.get(location, ""))
         captured = bool(location and after.get(location) == attacker and before.get(location) != attacker)
+        unopposed = is_unopposed_occupation(combat)
         attacker_losses = int(sum((getattr(combat, "attacker_casualties", {}) or {}).values()))
         defender_losses = int(sum((getattr(combat, "defender_casualties", {}) or {}).values()))
         support_losses = getattr(combat, "defender_support_casualties", {}) or {}
@@ -85,8 +100,13 @@ def build_settlement_receipt(
                 for aid, losses in support_losses.items()
             ],
         }
+        if unopposed:
+            entry.update(
+                status=BattleResult.UNOPPOSED_OCCUPATION.value,
+                combat_result=BattleResult.UNOPPOSED_OCCUPATION.name,
+            )
         battles.append(entry)
-        if not captured:
+        if not captured and not unopposed:
             blocked.append(entry)
     baseline_battle_count = len(battles)
     macro_battles = (macro_delta or {}).get("battle_results")
@@ -283,6 +303,15 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
         return territory_display_name(tid, world_state, is_en)
 
     lines = ["## Settlement receipt (authoritative)" if is_en else "## 本季结算实录（权威）"]
+    occupations = [
+        (event["location"], event["attacker"], event["defender"])
+        for event in receipt.get("battles", [])
+        if event.get("status") == BattleResult.UNOPPOSED_OCCUPATION.value
+    ]
+    for location, attacker, defender in occupations:
+        label = "Unopposed occupation" if is_en else "无抵抗占领"
+        previous = faction_name(defender) if defender else ("unclaimed" if is_en else "无主")
+        lines.append(f"- {label}: {territory_name(location)}: {previous} → {faction_name(attacker)}")
     if changes_only:
         before = receipt.get("before_owners", {})
         after = receipt.get("final_owners", {})
@@ -299,7 +328,9 @@ def render_receipt_section(receipt: dict | None, world_state: WorldState | None 
         submissions = {tid for event in receipt.get("diplomatic_events", [])
                        if event["type"] == "regional_submission" for tid in event["territories"]}
         for capture in receipt.get("captures", []):
-            if capture["territory"] in submissions:
+            if capture["territory"] in submissions or (
+                capture["territory"], capture["attacker"], capture["defender"]
+            ) in occupations:
                 continue
             if is_en:
                 lines.append(

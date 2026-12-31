@@ -479,7 +479,11 @@ class MilitaryEngine:
             result = BattleResult.DECISIVE_DEFEAT
             atk_loss_pct, def_loss_pct = 0.50, 0.05
 
-        # Apply casualties
+        # One side can only inflict losses in proportion to the power it brings.
+        # Use the same rate for the entire defending coalition so reinforcements
+        # share the opposing force's casualty budget.
+        atk_loss_pct = self._engagement_loss_rate(atk_loss_pct, atk_power, def_power)
+        def_loss_pct = self._engagement_loss_rate(def_loss_pct, def_power, atk_power)
         atk_casualties = self._apply_casualties(attacker, atk_loss_pct)
         def_casualties = self._apply_casualties(defender, def_loss_pct)
         support_losses = {a.id: self._apply_casualties(a, def_loss_pct) for a in defender_support}
@@ -566,6 +570,15 @@ class MilitaryEngine:
             weighted_mod += mod * count
 
         return weighted_mod / total_count
+
+    @staticmethod
+    def _engagement_loss_rate(nominal_rate: float, own_power: float, opposing_power: float) -> float:
+        if opposing_power <= 0:
+            return 0.0
+        # A force with no effective power can still take its nominal losses.
+        if own_power <= 0:
+            return nominal_rate
+        return min(nominal_rate, opposing_power / own_power)
 
     def _apply_casualties(self, army: Army, loss_pct: float) -> dict[UnitType, int]:
         """Apply percentage losses to an army, distributed across unit types."""

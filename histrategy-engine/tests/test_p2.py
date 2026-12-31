@@ -5,7 +5,6 @@ Coverage target: >= 80%
 """
 
 import pytest
-
 from histrategy_engine import (
     Army,
     Character,
@@ -539,6 +538,46 @@ class TestMovement:
 
 
 class TestBattle:
+    def test_q44_four_soldiers_cannot_inflict_garrison_scale_losses(self, military_engine, map_engine):
+        attacker = Army(id="probe", faction_id="wu", location="t1", units={UnitType.INFANTRY: 4})
+        defender = Army(id="garrison", faction_id="cao", location="t1", units={UnitType.INFANTRY: 33_240})
+
+        battle = military_engine.resolve_battle(attacker, defender, "t1", map_engine)
+
+        assert battle.result.value == "decisive_defeat"
+        assert not battle.territory_captured
+        assert sum(battle.attacker_casualties.values()) == 2
+        assert 33_236 <= defender.total_troops <= 33_240
+
+    def test_repeated_probes_share_a_bounded_loss_rate_across_defenders(self, military_engine, map_engine):
+        defender = Army(id="garrison", faction_id="cao", location="t1", units={UnitType.INFANTRY: 24_000})
+        support = Army(id="allies", faction_id="liu", location="t1", units={UnitType.INFANTRY: 9_240})
+        probes = (102, 500, 4, 100, 100)
+
+        for troops in probes:
+            attacker = Army(id="probe", faction_id="wu", location="t1", units={UnitType.INFANTRY: troops})
+            before = defender.total_troops + support.total_troops
+            battle = military_engine.resolve_battle(attacker, defender, "t1", map_engine, defender_support=[support])
+
+            assert battle.result.value == "decisive_defeat"
+            assert not battle.territory_captured
+            losses = sum(battle.defender_casualties.values()) + sum(battle.defender_support_casualties[support.id].values())
+            assert losses <= troops
+            assert defender.total_troops + support.total_troops == before - losses
+
+        assert defender.total_troops + support.total_troops >= 33_240 - sum(probes)
+
+    def test_even_battle_keeps_nominal_losses(self, military_engine):
+        territory = Territory(id="field", name="Field", owner_id="neutral", terrain_type=TerrainType.PLAINS)
+        attacker = Army(id="atk", faction_id="cao", location="field", units={UnitType.INFANTRY: 1_000}, morale=90)
+        defender = Army(id="def", faction_id="wu", location="field", units={UnitType.INFANTRY: 1_000}, morale=60)
+
+        battle = military_engine.resolve_battle(attacker, defender, "field", MapEngine({"field": territory}))
+
+        assert battle.result.value == "draw"
+        assert sum(battle.attacker_casualties.values()) == 150
+        assert sum(battle.defender_casualties.values()) == 150
+
     def test_basic_battle_resolution(self, military_engine, map_engine, char_engine):
         attacker = Army(
             id="atk",
