@@ -491,6 +491,47 @@ class NPCForecast:
     def select(self, candidate_id=None):
         return next((c for c in self.eligible if c.id == candidate_id), max(self.eligible, key=lambda c: c.score))
 
+    def compact_prompt(self, language: str) -> str:
+        """Summarize the existing forecasts without changing scores or eligibility."""
+        lines = [
+            f"\n{self.horizon}-quarter conditional forecasts, not settled events.",
+            "Figures use the actor's stated resource units. Larger score is better.",
+            "Worst shortages cover every modeled scenario and quarter; possible city changes are unions.",
+        ]
+        for candidate in self.eligible:
+            if candidate.rollout:
+                paths = list(candidate.rollout["scenarios"].values())
+                followups = candidate.rollout["followups"]
+            else:
+                paths = [[result] for result in candidate.forecasts.values()]
+                followups = []
+            ends = [path[-1] for path in paths]
+            quarters = [quarter for path in paths for quarter in path]
+            ranges = ", ".join(
+                f"{metric}={min(row[metric] for row in ends)}..{max(row[metric] for row in ends)}"
+                for metric in ("treasury", "food", "troops", "public_support")
+            )
+            worst_food = max(row["food_unmet"] for row in quarters)
+            worst_treasury = max(row["treasury_unpaid"] for row in quarters)
+            gains = sorted({city for row in quarters for city in row["cities_gained"]})
+            losses = sorted({city for row in quarters for city in row["cities_lost"]})
+            title = candidate_strategy_label(candidate.title, language)
+            orders = json.dumps(candidate.commands, ensure_ascii=False, separators=(",", ":"))
+            lines.extend([
+                f"- {candidate.id} | {title} | score={candidate.score:.3f} | first-quarter orders: {orders}",
+                f"  Terminal ranges: {ranges}. Worst unpaid treasury={worst_treasury}; "
+                f"worst unmet food={worst_food}. Possible cities gained={gains}; lost={losses}.",
+            ])
+            if candidate.reasons:
+                lines.append("  Warnings: " + "; ".join(candidate.reasons))
+            if followups:
+                lines.append("  Conditional followups: " + "; ".join(
+                    f"Q+{step['quarter_offset']} {candidate_strategy_label(step['strategy'], language)} "
+                    + json.dumps(step["orders"], ensure_ascii=False, separators=(",", ":"))
+                    for step in followups
+                ))
+        return "\n".join(lines)
+
     def prompt(self):
         packet = {
             "schema_version": 1,

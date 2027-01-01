@@ -58,7 +58,10 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
             f"data: {json.dumps({'choices': [{'delta': {'content': character}}]})}\n\n"
             for character in json.dumps(reply, ensure_ascii=False)
         )
-        usage = {"choices": [], "usage": {"prompt_tokens": 30, "completion_tokens": 20, "total_tokens": 50}}
+        usage = {"choices": [], "usage": {
+            "prompt_tokens": 30, "completion_tokens": 20, "total_tokens": 50,
+            "completion_tokens_details": {"reasoning_tokens": 5},
+        }}
         return httpx.Response(200, text=content_frames + f"data: {json.dumps(usage)}\n\ndata: [DONE]\n\n")
 
     adapter = LLMAdapter(api_key="fake-key-no-network", api_base="https://provider.invalid", model="mock")
@@ -131,11 +134,14 @@ def test_advisor_stream_has_no_intent_parse_fanout(tmp_path, monkeypatch, goal, 
             assert request["status"] == "failed"
             assert request["plans"] is None
         assert not any(isinstance(frame, dict) and frame.get("type") == "parsed_commands" for frame in decoded)
-        logs = connection.execute("SELECT call_type, faction_id, quarter_number, error, status FROM llm_call_log")
+        logs = connection.execute(
+            "SELECT call_type, faction_id, quarter_number, error, status, reasoning_tokens FROM llm_call_log"
+        )
         assert len(logs) == 1
         assert logs[0]["call_type"] == "advisor"
         assert logs[0]["faction_id"] == "shu" and logs[0]["quarter_number"] == 7
         assert bool(logs[0]["error"]) is provider_fails
         assert logs[0]["status"] == ("error" if provider_fails else "completed")
+        assert logs[0]["reasoning_tokens"] == (0 if provider_fails else 5)
     finally:
         adapter.client.close()
