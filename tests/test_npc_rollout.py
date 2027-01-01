@@ -93,6 +93,35 @@ def test_rollout_is_pure_and_opponent_response_uses_only_estimated_state(opening
     assert developed.factions["cao"].treasury != held.factions["cao"].treasury
 
 
+@pytest.mark.parametrize("horizon", [1, 2])
+def test_compact_npc_prompt_keeps_eligible_ids_and_worst_case_risk(opening, monkeypatch, horizon):
+    monkeypatch.setenv("HISTRATEGY_NPC_PROMPT_FORMAT", "compact")
+    planner = build_strategy_planner(opening, "cao", horizon=horizon)
+    eligible = [candidate.id for candidate in planner.eligible]
+
+    class Model:
+        is_available = True
+        thinking = "enabled"
+
+        def chat_structured(self, messages, **kwargs):
+            prompt = messages[1]["content"]
+            assert len(prompt) < len(planner.prompt()) + len(prompt.split("-quarter conditional forecasts")[0])
+            assert kwargs["response_format"]["json_schema"]["schema"]["properties"]["candidate_id"]["enum"] == eligible
+            assert kwargs["max_tokens"] == 3072
+            for candidate in planner.eligible:
+                candidate_text = prompt.split(f"- {candidate.id} | ", 1)[1].split("\n- ", 1)[0]
+                if candidate.rollout:
+                    quarters = [row for path in candidate.rollout["scenarios"].values() for row in path]
+                else:
+                    quarters = list(candidate.forecasts.values())
+                assert f"worst unmet food={max(row['food_unmet'] for row in quarters)}." in candidate_text
+            return {"candidate_id": "hold", "decision": "休整"}
+
+    engine = NPCDecisionEngine(Model(), scenario=opening.scenario)
+    _, commands = engine._generate_llm(opening, "cao", opening.factions["cao"], [], None, planner=planner)
+    assert commands == planner.select("hold").commands
+
+
 @pytest.mark.parametrize("horizon", [3, 4])
 def test_supported_horizons_and_risk_ranges(opening, horizon):
     p = build_strategy_planner(opening, "shu", horizon=horizon)

@@ -44,6 +44,7 @@ python -m uvicorn histrategy.server.api:create_app --factory --host 127.0.0.1 --
 Open [the local game room UI](http://127.0.0.1:8080/mp) or [the API docs](http://127.0.0.1:8080/docs). The server stores rooms in `.histrategy-data/histrategy.db` with the command above. Without a model key, you can test the local server with deterministic settlement and fallback chronicles.
 
 - To use an OpenAI-compatible endpoint, set `OPENAI_API_BASE`, `OPENAI_API_KEY`, and `OPENAI_API_MODEL` in the server environment.
+- To use a separate NPC endpoint, set `NPC_API_BASE`, `NPC_API_KEY`, and `NPC_API_MODEL` together. A partial override uses the shared endpoint. Set `HISTRATEGY_NPC_THINKING=enabled` or `disabled` to override the NPC thinking setting. V2 NPCs can use the shorter forecast with `HISTRATEGY_NPC_PROMPT_FORMAT=compact`. Advisor and narrator requests continue to use the shared endpoint.
 - To enable Southern Ming for self-hosting, set `HISTRATEGY_ALLOW_RETIRED_SCENARIOS=1` before starting the server.
 - To use PostgreSQL, install with `'.[web,db]'` in place of `'.[web]'` and set `HISTRATEGY_DATABASE_URL` to the connection URL.
 - For local operator analytics, set `HISTRATEGY_PROXY_KEY` in the server environment and send the same value in `X-Histrategy-Proxy-Key` to `/api/operator/histrategy/overview` or `/api/operator/histrategy/rooms/{room_id}`. No local user ID or role is required; never expose this service key in a public browser client.

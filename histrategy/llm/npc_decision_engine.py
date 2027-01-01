@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -461,7 +462,7 @@ class NPCDecisionEngine:
             messages,
             response_format=response_format,
             temperature=temperature,
-            max_tokens=1600,
+            max_tokens=3072 if getattr(self.llm, "thinking", None) == "enabled" else 1600,
             metadata={
                 "category": "npc_decision",
                 "faction_id": faction_id,
@@ -556,6 +557,8 @@ class NPCDecisionEngine:
             history = self._history_engine.get_active_context(planner.world)
             if history:
                 context += "\nHistorical possibilities: " + history
+        if os.environ.get("HISTRATEGY_NPC_PROMPT_FORMAT", "").strip().lower() == "compact":
+            return context + planner.compact_prompt(self.language)
         return context + planner.prompt()
 
     def _generate_heuristic(

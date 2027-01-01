@@ -132,21 +132,24 @@ def collect_all_decisions(
             source="llm",
         )
     major_ai = [s for s in room.major_ai_slots() if s.faction_id not in results]
-    if major_ai and llm:
-        _collect_ai_decisions_parallel(
-            major_ai,
-            world_state,
-            llm,
-            turn_memory or [],
-            results,
-            room_id=getattr(room, "id", ""),
-            quarter_number=getattr(room, "quarter_number", 0),
-            scenario=getattr(room, "scenario", None),
-            lang=lang,
-        )
-    elif major_ai:
-        # LLM not available → heuristic fallback for major NPCs too
-        for slot in major_ai:
+    if major_ai:
+        from histrategy.llm.adapter import npc_adapter
+
+        with npc_adapter(llm) as npc_llm:
+            if npc_llm is not None:
+                _collect_ai_decisions_parallel(
+                    major_ai,
+                    world_state,
+                    npc_llm,
+                    turn_memory or [],
+                    results,
+                    room_id=getattr(room, "id", ""),
+                    quarter_number=getattr(room, "quarter_number", 0),
+                    scenario=getattr(room, "scenario", None),
+                    lang=lang,
+                )
+    for slot in major_ai:
+        if slot.faction_id not in results:
             decision, commands = _generate_heuristic_decision(
                 world_state,
                 slot.faction_id,

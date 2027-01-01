@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from contextlib import contextmanager
 from urllib.parse import urlparse
 
 import httpx
@@ -19,7 +20,7 @@ from .prompt_loader import KNOWN_PROMPTS
 
 
 def detect_provider() -> dict:
-    """Read the single supported endpoint/key/model configuration."""
+    """Read the default endpoint, key and model."""
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     base = os.environ.get("OPENAI_API_BASE", "https://api.openai.com/v1").strip()
     model = os.environ.get("OPENAI_API_MODEL", "").strip()
@@ -27,6 +28,30 @@ def detect_provider() -> dict:
         "name": "openai-compatible" if key and base and model else None,
         "api_key": key, "api_base": base, "model": model, "supports_json_mode": True,
     }
+
+
+@contextmanager
+def npc_adapter(default: LLMAdapter | None):
+    """Use a complete per-NPC endpoint override without changing the shared client."""
+    import logging
+
+    config = tuple(os.environ.get(f"NPC_API_{field}", "").strip() for field in ("KEY", "BASE", "MODEL"))
+    thinking = os.environ.get("HISTRATEGY_NPC_THINKING", "").strip().lower()
+    if (any(config) and not all(config)) or thinking not in {"", "enabled", "disabled"}:
+        logging.getLogger(__name__).warning("Invalid NPC LLM override; using shared settings")
+        yield default
+        return
+    if not any(config) and not thinking:
+        yield default
+        return
+    if not any(config) and default is not None:
+        config = (default.api_key, default.api_base, default.model)
+    routed = LLMAdapter(*config, provider="openai-compatible", thinking=thinking or None)
+    try:
+        yield routed
+    finally:
+        if routed.client is not None:
+            routed.client.close()
 
 
 class LLMAdapter:
@@ -38,6 +63,8 @@ class LLMAdapter:
         api_base: str | None = None,
         model: str | None = None,
         provider: str | None = None,
+        *,
+        thinking: str | None = None,
     ):
         import logging
 
@@ -57,6 +84,8 @@ class LLMAdapter:
         # setting; changing configuration syntax must not enable reasoning work.
         endpoint_host = urlparse(self.api_base).hostname or ""
         self._disable_thinking = endpoint_host.endswith(".volces.com")
+        self.thinking = thinking
+        self._json_object_only = endpoint_host == "api.deepseek.com"
         self.last_call_stats = None
         # Cumulative token counters (thread-safe for GIL-protected int increments)
         self.total_prompt_tokens = 0
@@ -324,6 +353,11 @@ class LLMAdapter:
                         cached_tokens = pt_details.get("cached_tokens", 0) or 0
                     if not cached_tokens:
                         cached_tokens = usage.get("prompt_cache_hit_tokens", 0) or 0
+                    completion_details = usage.get("completion_tokens_details") or {}
+                    reasoning_tokens = (
+                        completion_details.get("reasoning_tokens") or 0
+                        if isinstance(completion_details, dict) else 0
+                    )
                     return {
                         "provider": self.provider_name,
                         "model": self.model,
@@ -331,7 +365,7 @@ class LLMAdapter:
                         "prompt_tokens": prompt_tokens or 1,
                         "completion_tokens": completion_tokens or 1,
                         "total_tokens": total_tokens or 1,
-                        "reasoning_tokens": 0,
+                        "reasoning_tokens": reasoning_tokens,
                         "cached_tokens": cached_tokens,
                     }
                 prompt_chars = sum(len(str(m.get("content", ""))) for m in messages)
@@ -481,14 +515,25 @@ class LLMAdapter:
         }
 
         # Doubao Seed: disable reasoning tokens for faster responses
-        if self._disable_thinking:
-            payload["thinking"] = {"type": "disabled"}
+        if self.thinking or self._disable_thinking:
+            payload["thinking"] = {"type": self.thinking or "disabled"}
+        if self.thinking == "enabled" and self._disable_thinking:
+            payload["max_completion_tokens"] = payload.pop("max_tokens")
 
         # JSON mode for supported providers
         use_json_mode = response_format and self.supports_json
         schema_requested = bool(
             response_format and response_format.get("type") == "json_schema"
         )
+        if schema_requested and self._json_object_only:
+            contract = json.dumps(response_format["json_schema"]["schema"], ensure_ascii=False, separators=(",", ":"))
+            messages = [
+                *messages,
+                {"role": "user", "content": "\nReturn only a JSON object matching this output schema:\n" + contract},
+            ]
+            payload["messages"] = messages
+            response_format = {"type": "json_object"}
+            schema_requested = False
         # OpenAI/DeepSeek use response_format, others may not
         if use_json_mode:
             if response_format:
