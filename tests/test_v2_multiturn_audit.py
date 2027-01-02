@@ -183,6 +183,7 @@ def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_p
     from fastapi.testclient import TestClient
 
     from histrategy.db import connection, models
+    from histrategy.engine.settlement_receipt import territory_troop_snapshot
     from histrategy.server import room_manager
     from histrategy.server.api import create_app
     from histrategy.server.council import state_hash
@@ -228,6 +229,7 @@ def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_p
         assert opening_stats["shu"]["cultivated_hectares"] > 0
         for quarter in range(1, 5):
             room = room_manager._get_room(rid)
+            troops_before = territory_troop_snapshot(room.world_state)
             sid = str(uuid.uuid4())
             commands = [
                 {
@@ -280,6 +282,16 @@ def test_single_player_api_four_attacks_persist_battles_and_survive_reload(tmp_p
             assert len(npc_recruits) == 1 and npc_recruits[0]["status"] == "applied"
             macro = record["macro_delta"]
             macro = json.loads(macro) if isinstance(macro, str) else macro
+            saved_troops = macro["settlement_receipt"]["territory_troops"]
+            assert saved_troops["before"] == troops_before
+            assert saved_troops["after"] == territory_troop_snapshot(reloaded.world_state)
+            replay = client.get(f"/api/rooms/{rid}/turns?limit=1").json()["turns"][0]["settlement"]["replay_map"]
+            assert replay["before"]["troops"]["xinye"] == troops_before["xinye"]
+            assert replay["after"]["troops"]["xinye"] == saved_troops["after"]["xinye"]
+            assert any(
+                movement["faction"] == "shu" and movement["path"] == ["xinye", "wancheng"]
+                for movement in replay["movements"]
+            )
             metrics = macro["settlement_receipt"]["command_metrics"]
             assert metrics["by_faction"]["cao"]["accepted"] == 1
             assert metrics["by_faction"]["cao"]["rejection_rate"] == 0

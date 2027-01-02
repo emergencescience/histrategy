@@ -745,6 +745,8 @@ def create_app(llm_provider: str | None = None) -> Any:
             if isinstance(receipt, dict):
                 from histrategy_engine.policies import POLICY_CATALOG
 
+                from histrategy.engine.settlement_receipt import replay_map_from_receipt
+
                 policy_events = []
                 for event in receipt.get("policy_events") or []:
                     if not isinstance(event, dict) or event.get("faction_id") in npc_only_ids:
@@ -763,6 +765,7 @@ def create_app(llm_provider: str | None = None) -> Any:
                 turn["settlement"] = {
                     "captures": receipt.get("captures", []),
                     "policy_events": policy_events,
+                    "replay_map": replay_map_from_receipt(receipt, npc_only_ids),
                 }
 
             # Merge faction stats — only if not already present from turn save

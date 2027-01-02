@@ -687,20 +687,14 @@ def get_room_status(room_id: str, faction_id: str | None = None) -> dict:
     world = getattr(room, "world_state", None)
     city_details = {}
     if world is not None:
-        stationed_troops: dict[str, int] = {}
-        field_troops: dict[str, int] = {}
-        for army in world.armies.values():
-            territory = world.territories.get(army.location)
-            if territory is not None and territory.owner_id == army.faction_id:
-                stationed_troops[army.location] = stationed_troops.get(army.location, 0) + army.stationed_garrison
-                field_troops[army.location] = field_troops.get(army.location, 0) + army.total_troops - army.stationed_garrison
+        from histrategy.engine.settlement_receipt import territory_troop_snapshot
+
+        troops = territory_troop_snapshot(world)
         for tid, territory in world.territories.items():
             owner = world.factions.get(territory.owner_id)
-            garrison = stationed_troops.get(tid, 0)
             city_details[tid] = {
                 "population": territory.population,
-                "garrison": garrison,
-                "field_troops": field_troops.get(tid, 0),
+                **troops[tid],
                 "fortification": territory.fortification,
                 "pending_fortification": territory.pending_fortification,
                 "siege_quarters": territory.siege_quarters,

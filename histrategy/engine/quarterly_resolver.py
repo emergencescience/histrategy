@@ -159,7 +159,12 @@ class QuarterlyResolver:
         # Capture authoritative ownership before every settlement path. The receipt
         # compares this map with post-StateApplier ownership, not model claims.
         from . import narrative_evidence
-        from .settlement_receipt import RECEIPT_KEY, build_settlement_receipt, ownership_snapshot
+        from .settlement_receipt import (
+            RECEIPT_KEY,
+            build_settlement_receipt,
+            ownership_snapshot,
+            territory_troop_snapshot,
+        )
 
         evidence_before = narrative_evidence.snapshot(world_state)
         development_before = {tid: t.development for tid, t in world_state.territories.items()}
@@ -170,6 +175,7 @@ class QuarterlyResolver:
             prior_evidence = []
         previous_territories = dict(world_state.territories)
         _before_owners = ownership_snapshot(world_state)
+        troops_before = territory_troop_snapshot(world_state)
         _before_snapshots = _snapshot_factions(world_state)
 
         # Submitted structured commands use command validation even when the
@@ -467,6 +473,10 @@ class QuarterlyResolver:
             applied_summary,
             state_deltas=_compute_state_deltas(_before_snapshots, world_state),
         )
+        settlement_receipt["territory_troops"] = {
+            "before": troops_before,
+            "after": territory_troop_snapshot(world_state),
+        }
         if v2:
             from .settlement_receipt import summarize_command_execution
 

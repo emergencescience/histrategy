@@ -40,6 +40,62 @@ def ownership_snapshot(world_state: WorldState) -> dict[str, str]:
     return {tid: str(getattr(territory, "owner_id", "") or "") for tid, territory in world_state.territories.items()}
 
 
+def territory_troop_snapshot(world_state: WorldState) -> dict[str, dict[str, int]]:
+    """Count the owner's stationed and mobile troops at every territory."""
+    snapshot = {tid: {"garrison": 0, "field_troops": 0} for tid in world_state.territories}
+    for army in world_state.armies.values():
+        territory = world_state.territories.get(army.location)
+        if not territory or territory.owner_id != army.faction_id:
+            continue
+        city = snapshot[army.location]
+        city["garrison"] += army.stationed_garrison
+        city["field_troops"] += army.total_troops - army.stationed_garrison
+    return snapshot
+
+
+def replay_map_from_receipt(receipt: dict, hidden_factions: set[str]) -> dict:
+    """Project saved, observable map facts without exposing raw command outcomes."""
+    troop_snapshots = receipt.get("territory_troops") or {}
+
+    def snapshot(owners_key: str, troops_key: str) -> dict:
+        saved = receipt.get(owners_key)
+        owners = {
+            tid: faction for tid, faction in saved.items()
+            if isinstance(faction, str) and faction not in hidden_factions
+        } if isinstance(saved, dict) else None
+        saved_troops = troop_snapshots.get(troops_key)
+        troops = {
+            tid: {"garrison": counts["garrison"], "field_troops": counts["field_troops"]}
+            for tid, counts in saved_troops.items()
+            if tid in owners and isinstance(counts, dict)
+            and all(type(counts.get(key)) is int and counts[key] >= 0 for key in ("garrison", "field_troops"))
+        } if isinstance(saved_troops, dict) and owners is not None else None
+        return {"owners": owners, "troops": troops}
+
+    movements = []
+    for outcome in receipt.get("command_outcomes") or []:
+        if not isinstance(outcome, dict) or outcome.get("success") is not True:
+            continue
+        if outcome.get("command_type") not in {"move", "attack", "defend", "withdraw"}:
+            continue
+        faction, path = outcome.get("faction_id"), outcome.get("path")
+        if not isinstance(faction, str) or not faction or faction in hidden_factions:
+            continue
+        if not isinstance(path, list) or len(path) < 2 or not all(isinstance(tid, str) and tid for tid in path):
+            continue
+        if path[0] != outcome.get("from") or path[-1] != outcome.get("to") or path[0] == path[-1]:
+            continue
+        arrived = outcome.get("arrived_troops")
+        if type(arrived) is not int or arrived < 0:
+            continue
+        movements.append({"faction": faction, "path": path, "arrived_troops": arrived})
+    return {
+        "before": snapshot("before_owners", "before"),
+        "after": snapshot("final_owners", "after"),
+        "movements": movements,
+    }
+
+
 def _battle_value(battle, key, default=None):
     return battle.get(key, default) if isinstance(battle, dict) else getattr(battle, key, default)
 
