@@ -144,6 +144,34 @@ def test_turns_return_settlement_links_from_the_persisted_receipt(client, monkey
     assert settlement["captures"] == captures
     assert len(settlement["policy_events"]) == 1
     assert settlement["policy_events"][0]["name"] == "水利建设"
+    assert settlement["replay_map"]["before"]["troops"] is None
+    assert settlement["replay_map"]["after"]["troops"] is None
+
+
+def test_replay_projection_uses_traversed_path_and_keeps_hidden_orders_private():
+    from histrategy.engine.settlement_receipt import replay_map_from_receipt
+
+    move = {"command_type": "move", "faction_id": "cao", "success": True,
+            "from": "xuchang", "to": "wancheng", "requested_destination": "xinye",
+            "path": ["xuchang", "runan", "wancheng"], "arrived_troops": 650,
+            "params": {"private": "order metadata"}}
+    receipt = {
+        "before_owners": {"xuchang": "cao", "xinye": "hidden"},
+        "territory_troops": {"before": {
+            "xuchang": {"garrison": 0, "field_troops": 680},
+            "xinye": {"garrison": 1, "field_troops": 0},
+        }},
+        "command_outcomes": [move, {**move, "success": False}, {**move, "faction_id": "hidden"},
+                             {**move, "path": ["xuchang", "xinye"]}],
+    }
+    replay = replay_map_from_receipt(receipt, {"hidden"})
+    assert replay["before"] == {
+        "owners": {"xuchang": "cao"},
+        "troops": {"xuchang": {"garrison": 0, "field_troops": 680}},
+    }
+    assert replay["movements"] == [{
+        "faction": "cao", "path": ["xuchang", "runan", "wancheng"], "arrived_troops": 650,
+    }]
 
 
 def test_policies_endpoint_uses_live_policy_state_and_blockers(client, monkeypatch):
